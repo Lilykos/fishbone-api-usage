@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- **A clearer listing.** The cover shows the name at the same size as the other fishbone plugins, with a plainer line about what the plugin does.
+
 ## 1.0.0
 
 The first release of fishbone API Usage: your OpenRouter and DeepSeek balances, spend and days left, in Orca's sidebar.

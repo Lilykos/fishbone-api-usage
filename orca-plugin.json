@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "fishbone-api-usage",
   "name": "fishbone API Usage",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "OpenRouter and DeepSeek side by side in Orca's sidebar: what's left on each account and how long it lasts. Spend history, models and keys for OpenRouter; DeepSeek's spend is worked out from its balance. Read-only; keys stay in Orca's encrypted secret store.",
   "author": {
     "name": "Lilykos",
