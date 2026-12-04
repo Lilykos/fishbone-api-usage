@@ -1,0 +1,67 @@
+<div align="center">
+
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/fishbone/wordmark-full-dark.svg">
+    <img src="branding/fishbone/wordmark-full.svg" width="368" alt="fishbone API Usage">
+  </picture>
+</h1>
+
+**What's left on your [OpenRouter](https://openrouter.ai) and [DeepSeek](https://platform.deepseek.com) accounts, and how long it lasts, in your [Orca](https://orca.dev) sidebar.**
+
+[![Release](https://img.shields.io/github/v/release/Lilykos/fishbone-api-usage?color=5b4fd6)](https://github.com/Lilykos/fishbone-api-usage/releases)
+[![Panel checks](https://github.com/Lilykos/fishbone-api-usage/actions/workflows/test.yml/badge.svg)](https://github.com/Lilykos/fishbone-api-usage/actions/workflows/test.yml)
+[![Orca](https://img.shields.io/badge/Orca-1.4.274%2B-5b4fd6)](https://orca.dev)
+[![License: MIT](https://img.shields.io/badge/license-MIT-5b4fd6)](LICENSE)
+
+</div>
+
+fishbone API Usage shows OpenRouter and DeepSeek side by side: the money left on each account, and how long it lasts at your current spend.
+
+<img src="images/screenshot-overview.png" alt="Overview: $45.84 left across 2 accounts, with OpenRouter and DeepSeek cards side by side showing balance, today, this month and days left">
+
+## Install
+
+Needs Orca 1.4.274 or later.
+
+1. Run `orca plugin install Lilykos/fishbone-api-usage` and approve what it can access.
+2. Open the panel and connect an account. Either one is enough; you can add the other later.
+   - OpenRouter needs a **management key** (OpenRouter Settings › Management Keys).
+   - DeepSeek needs an **API key**.
+
+Coming from OpenRouter Usage? fishbone API Usage is a separate plugin, so it starts with its own keys, settings and history: connect your accounts again. You can keep both installed or remove the old one.
+
+## What each provider reports
+
+| | OpenRouter | DeepSeek |
+|---|---|---|
+| Balance | Reported | Reported |
+| Spend today and this month | Reported | Worked out (≈) |
+| Spend by day, models, tokens | Reported | No |
+| API keys and their limits | Reported | No |
+| Days left | Worked out (~) | Worked out (~) |
+
+DeepSeek reports only its balance. Its spend is worked out from how the balance drops between readings, and marked ≈.
+
+<table>
+  <tr>
+    <td width="50%"><img src="images/screenshot-openrouter.png" alt="The OpenRouter tab: balance and spend, a 30-day spend chart with one day selected, and that day's models"><br><sub><b>OpenRouter, day by day</b></sub></td>
+    <td width="50%"><img src="images/screenshot-deepseek.png" alt="The DeepSeek tab: balance, spend worked out from it and marked ≈, and spend per day for 14 days"><br><sub><b>DeepSeek, from its balance</b></sub></td>
+  </tr>
+</table>
+
+## Features
+
+- One headline: the money left across your accounts, and the shorter runway.
+- A card per account with balance, today, this month and days left, each marked reported or worked out.
+- OpenRouter: spend or tokens by day, the models behind each day, and your keys with their limits.
+- DeepSeek: spend per day, the balance trend, and whether it can make calls.
+- Today's spend in the status bar, and alerts for low balances and budgets.
+
+## Privacy
+
+Keys stay in Orca's encrypted secret store and never reach the panel. The plugin only sends read-only requests, to OpenRouter and DeepSeek. Your history stays on your machine.
+
+## Credits and licence
+
+The wordmark is set in [Antonio](https://github.com/googlefonts/antonioFont) by The Antonio Project Authors, under the [SIL Open Font License 1.1](branding/fishbone/ANTONIO-OFL.txt). The plugin is [MIT](LICENSE) licensed.

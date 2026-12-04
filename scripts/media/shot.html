@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>screenshot</title>
+<link rel="stylesheet" href="poster.css">
+<style>
+  html, body, .stage { width: 1600px; height: 1000px; }
+  .title { left: 96px; top: 120px; width: 700px; font-size: 80px; }
+  .caption { left: 100px; top: 360px; width: 640px; font-size: 30px; }
+  .frame { left: 880px; top: 90px; width: 600px; height: 820px; }
+  .sea { height: 150px; }
+  .sig { left: 96px; bottom: 36px; --logo: 52px; }
+</style></head>
+<body><div class="stage">
+  <h1 class="title" id="t"></h1>
+  <p class="caption" id="c"></p>
+  <div class="frame" id="frame"><iframe title="panel"></iframe></div>
+  <div class="sea" id="sea"></div>
+  <div class="sig"><img src="../../branding/fishbone/wordmark-full-dark.svg" alt="fishbone API Usage"></div>
+</div>
+<script src="wave.js"></script>
+<script>
+  // ?t= title, &c= caption, &h= the panel's preview hash, &w= the panel's width in px (the sidebar width it is drawn at).
+  const q = new URLSearchParams(location.search);
+  document.getElementById('t').textContent = q.get('t') || '';
+  document.getElementById('c').textContent = q.get('c') || '';
+  sea(document.getElementById('sea'), 1600, 150);
+  panel(document.getElementById('frame'), q.get('h') || 'dark', +(q.get('w') || 400));
+</script></body></html>

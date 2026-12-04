@@ -1,0 +1,2683 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+<title>fishbone API Usage</title>
+<style>
+/* ==== fishbone UI tokens, v1 ====
+   A verbatim copy of fishbone-branding/fishbone-tokens.css (see UI-GUIDELINES.md), inlined rather than
+   loaded with <link>: this panel is one self-contained file by design (its CSP allows inline styles
+   only, and scripts/check-panel.mjs renders edited copies of it from a temp folder). Keep it in sync
+   with that file; the panel's own rules come after it and win where they differ.
+   Every colour comes from Orca's --orca-* variables, except the status colours, which Orca doesn't
+   expose. The fallbacks are Orca's default light theme. */
+:root {
+  /* Surfaces and text */
+  --fb-bg: var(--orca-background, #ffffff);
+  --fb-surface-1: var(--orca-card, var(--fb-bg));
+  --fb-surface-2: var(--orca-muted, var(--fb-surface-1));
+  --fb-fg: var(--orca-foreground, #0a0a0a);
+  --fb-fg-muted: var(--orca-muted-foreground, #696969);
+  --fb-border: var(--orca-border, #e5e5e5);
+  --fb-divider: color-mix(in srgb, var(--fb-border) 75%, var(--fb-fg));
+  --fb-accent: var(--orca-primary, #171717);
+  --fb-accent-fg: var(--orca-primary-foreground, #fafafa);
+  --fb-ring: var(--orca-ring, #a1a1a1);
+  --fb-header-wash: color-mix(in srgb, var(--fb-accent) 6%, transparent);
+
+  /* Status: the same meaning in every fishbone plugin (guide §3.2). Fills, not text colours. */
+  --fb-success: #30a46c;
+  --fb-warning: #e2a336;
+  --fb-danger: var(--orca-destructive, #e5484d);
+  --fb-info: #3b82f6;
+
+  /* Ink: the status colour mixed with the foreground, for small text on a tint. */
+  --fb-success-ink: color-mix(in srgb, var(--fb-success) 50%, var(--fb-fg));
+  --fb-warning-ink: color-mix(in srgb, var(--fb-warning) 50%, var(--fb-fg));
+  --fb-danger-ink: color-mix(in srgb, var(--fb-danger) 50%, var(--fb-fg));
+  --fb-info-ink: color-mix(in srgb, var(--fb-info) 50%, var(--fb-fg));
+
+  /* Type */
+  --fb-font: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
+  --fb-mono: var(--orca-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+
+  /* Space and shape */
+  --fb-space-1: 2px;
+  --fb-space-2: 4px;
+  --fb-space-3: 6px;
+  --fb-space-4: 8px;
+  --fb-space-5: 10px;
+  --fb-space-6: 12px;
+  --fb-space-7: 16px;
+  --fb-space-8: 20px;
+  --fb-space-9: 24px;
+  --fb-radius-xs: 4px;
+  --fb-radius-sm: 6px;
+  --fb-radius-md: 8px;
+  --fb-radius-lg: 12px;
+  --fb-radius-pill: 999px;
+
+  /* Elevation (light; dark below) */
+  --fb-raised: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 2px -1px rgba(0, 0, 0, 0.06), 0 2px 4px rgba(0, 0, 0, 0.04);
+  --fb-floating: 0 12px 40px rgba(0, 0, 0, 0.35);
+  --fb-backdrop: rgba(0, 0, 0, 0.45);
+
+  /* Motion */
+  --fb-ease: cubic-bezier(0.2, 0, 0, 1);
+  --fb-dur-press: 120ms;
+  --fb-dur-exit: 150ms;
+  --fb-dur-enter: 300ms;
+}
+
+html.dark {
+  --fb-info: #60a5fa;
+  --fb-raised: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* Base page: Orca injects no base CSS into html panels. */
+html, body {
+  margin: 0;
+  background: var(--fb-bg);
+  color: var(--fb-fg);
+  font: 400 12px/18px var(--fb-font);
+  -webkit-font-smoothing: antialiased;
+}
+body { padding-bottom: 56px; } /* clear of Orca's floating button */
+html { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
+
+:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+
+.fb-num { font-variant-numeric: tabular-nums; }
+.fb-label { font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; color: var(--fb-fg-muted); }
+
+/* The state recipe (guide §3.2): a tint, an inset ring, and ink text. Set --fb-tone to a status fill. */
+.fb-tone {
+  background: color-mix(in srgb, var(--fb-tone) 14%, var(--fb-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fb-tone) 32%, transparent);
+  color: color-mix(in srgb, var(--fb-tone) 50%, var(--fb-fg));
+}
+.fb-tone[data-tone="success"] { --fb-tone: var(--fb-success); }
+.fb-tone[data-tone="warning"] { --fb-tone: var(--fb-warning); }
+.fb-tone[data-tone="danger"]  { --fb-tone: var(--fb-danger); }
+.fb-tone[data-tone="info"]    { --fb-tone: var(--fb-info); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-property: opacity !important;
+    transition-duration: 150ms !important;
+  }
+}
+/* ==== end of the fishbone tokens ==== */
+
+/* Every colour below comes from the fishbone tokens above (guide §3). Only two things are derived here:
+   the chart ramp, one hue from the info blue (guide §5.5), and each provider's identity colour, used only
+   for small marks (a dot, an initial), never to tint a card: the accounts get equal weight (guide §3.5). */
+:root {
+  color-scheme: light;
+  --bar: var(--fb-info);
+  --bar-soft: color-mix(in srgb, var(--fb-info) 35%, var(--fb-bg));
+  --bar-today: color-mix(in srgb, var(--fb-info) 62%, var(--fb-bg));
+  --h0: var(--fb-surface-2);
+  --h1: color-mix(in srgb, var(--fb-info) 28%, var(--fb-bg));
+  --h2: color-mix(in srgb, var(--fb-info) 52%, var(--fb-bg));
+  --h3: color-mix(in srgb, var(--fb-info) 76%, var(--fb-bg));
+  --h4: var(--fb-info);
+  --id-openrouter: #2a78d6;
+  --id-deepseek: #14867a;
+}
+html:not(.light) { color-scheme: dark; --id-openrouter: #3987e5; --id-deepseek: #2fb8a6; }
+
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--fb-bg); color: var(--fb-fg); }
+/* The page scrolls without a scrollbar: one appearing and disappearing would shift the whole layout. */
+html, body { scrollbar-width: none; }
+html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; height: 0; }
+body { font: 12px/18px var(--fb-font); -webkit-font-smoothing: antialiased; }
+button, input, select { font: inherit; color: inherit; }
+p { margin: 0; }
+:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--fb-fg-muted); }
+
+main { padding: 12px 12px 0; max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+main > * { min-width: 0; }
+.busy { opacity: .6; transition: opacity .2s ease; }
+
+/* ---------- controls ---------- */
+.seg { display: inline-flex; background: var(--fb-surface-2); border-radius: 8px; padding: 2px; gap: 2px; flex: none; }
+.seg button { border: 0; background: transparent; padding: 3px 10px; border-radius: 6px; font-size: 12px; color: var(--fb-fg-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-height: 24px; }
+.seg button:hover { color: var(--fb-fg); }
+.seg button[aria-selected="true"], .seg button[aria-checked="true"] { background: var(--fb-surface-1); color: var(--fb-fg); font-weight: 600; box-shadow: var(--fb-raised); }
+html:not(.light) .seg button[aria-selected="true"], html:not(.light) .seg button[aria-checked="true"] { background: color-mix(in srgb, var(--fb-fg) 12%, var(--fb-surface-2)); }
+.seg.sm button { padding: 2px 7px; font-size: 11px; min-height: 22px; }
+.icon-btn { width: 28px; height: 28px; display: inline-grid; place-items: center; border: 0; background: transparent; border-radius: 6px; color: var(--fb-fg-muted); cursor: pointer; flex: none; padding: 0; }
+.icon-btn:hover { background: var(--fb-surface-2); color: var(--fb-fg); }
+.icon-btn:disabled { opacity: .6; cursor: default; }
+.icon-btn.spin svg { animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.btn { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 10px; border: 1px solid var(--fb-divider); border-radius: 6px; background: transparent; color: var(--fb-fg); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--fb-surface-2); }
+.btn:disabled { opacity: .6; cursor: default; }
+.btn.primary { background: var(--fb-accent); color: var(--fb-accent-fg); border-color: transparent; }
+.btn.primary:hover { opacity: .85; background: var(--fb-accent); }
+.btn.danger { color: var(--fb-danger-ink); }
+.btn.ghost { background: transparent; border-color: transparent; }
+.link { border: 0; background: none; padding: 0; color: var(--fb-fg); cursor: pointer; font-size: 12px; display: inline-flex; gap: 4px; align-items: center; text-decoration: underline; text-decoration-color: var(--fb-divider); text-underline-offset: 3px; }
+.link:hover { text-decoration-color: currentColor; }
+.spinner { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--fb-border); border-top-color: var(--fb-fg); display: inline-block; animation: spin .8s linear infinite; }
+
+/* ---------- header (fishbone guide §5.1): the lockup and controls, the accounts, the credits ---------- */
+.fb-head { margin: -12px -12px 0; padding: 12px; display: flex; flex-direction: column; gap: 12px; background: linear-gradient(180deg, var(--fb-header-wash), transparent); box-shadow: inset 0 -1px 0 var(--fb-divider); }
+.hd-id { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* The lockup: the logo, then the wordmark with its top on the logo's top. The wordmark's viewBox is in logo
+   heights × 100, taller than 100 for the descenders, so at the logo's height × (109.23 / 100) the name's
+   baseline sits exactly on the logo's bottom. The refresh and ⋯ buttons sit at the row's end. */
+.hd-row { --hd-logo: 37px; display: flex; align-items: flex-start; min-width: 0; }
+.hd-logo { flex: none; width: var(--hd-logo); height: var(--hd-logo); display: block; }
+.hd-logo svg { display: block; width: 100%; height: 100%; }
+.hd-title { flex: none; margin: 0 0 0 10px; line-height: 0; }
+.hd-wm { display: block; height: calc(var(--hd-logo) * 1.0923); width: calc(var(--hd-logo) * 2.4484); color: var(--fb-fg); --fb-wm-faded: var(--fb-fg-muted); }
+.hd-ctx { font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hd-ctl { display: flex; align-items: center; gap: 2px; flex: none; margin: calc((var(--hd-logo) - 28px) / 2) 0 0 auto; }
+
+/* ---------- the coloured banner (an option in Settings) ---------- */
+.banner { position: relative; overflow: hidden; display: flex; align-items: center; gap: 14px; border-radius: 12px; padding: 14px 16px; background: var(--bn-bg); box-shadow: inset 0 0 0 1px var(--bn-line); color: var(--bn-fg); }
+.bn-main { min-width: 0; }
+.bn-label { font-size: 12px; color: var(--bn-fg-2); }
+.bn-label svg { vertical-align: -2px; margin-right: 4px; color: var(--fb-warning); }
+.hero-num { font-size: 40px; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+.hero-num .c { font-size: 26px; color: var(--bn-fg-2); font-weight: 500; }
+.bn-skel { display: block; width: 150px; height: 38px; margin: 4px 0; border-radius: 8px; background: color-mix(in srgb, var(--bn-fg) 10%, transparent); animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .5; } }
+/* Banner colours: a quiet gradient that follows the theme, or a vivid one with white text. */
+.banner { --bn-fg: var(--fb-fg); --bn-fg-2: var(--fb-fg-muted); --bn-btn: rgba(255,255,255,.06); --bn-line: rgba(255,255,255,.07); }
+html.light .banner { --bn-btn: rgba(255,255,255,.75); }
+.banner.c-purple { --bn-bg: radial-gradient(90% 120% at 100% 0%, rgba(124,108,242,.28) 0%, rgba(124,108,242,0) 65%), linear-gradient(135deg, #16152a 0%, #1e1a40 100%); --bn-motif: #b9b0ff; }
+html.light .banner.c-purple { --bn-bg: radial-gradient(90% 120% at 100% 0%, rgba(124,108,242,.16) 0%, rgba(124,108,242,0) 65%), linear-gradient(135deg, #f8f7ff 0%, #efedfe 100%); --bn-motif: #6d5fe0; --bn-line: #e4e0fb; }
+.banner.c-purple.vivid, html.light .banner.c-purple.vivid { --bn-bg: radial-gradient(120% 140% at 85% 20%, rgba(167,139,250,.55) 0%, rgba(167,139,250,0) 55%), linear-gradient(120deg, #0b1020 0%, #1e1b4b 45%, #4338ca 100%); }
+.banner.c-gold { --bn-bg: radial-gradient(90% 120% at 100% 0%, rgba(201,133,0,.28) 0%, rgba(201,133,0,0) 65%), linear-gradient(135deg, #1c160b 0%, #2b200d 100%); --bn-motif: #f2b84b; }
+html.light .banner.c-gold { --bn-bg: radial-gradient(90% 120% at 100% 0%, rgba(201,133,0,.16) 0%, rgba(201,133,0,0) 65%), linear-gradient(135deg, #fffaf1 0%, #fcefd6 100%); --bn-motif: #c98500; --bn-line: #f1dcae; }
+.banner.c-gold.vivid, html.light .banner.c-gold.vivid { --bn-bg: radial-gradient(120% 140% at 85% 20%, rgba(251,191,36,.55) 0%, rgba(251,191,36,0) 55%), linear-gradient(120deg, #140d02 0%, #3b2606 45%, #b45309 100%); }
+.banner.c-teal { --bn-bg: radial-gradient(90% 120% at 100% 0%, rgba(20,184,166,.28) 0%, rgba(20,184,166,0) 65%), linear-gradient(135deg, #0b1a1a 0%, #0d2a2a 100%); --bn-motif: #7ee0d3; }
+html.light .banner.c-teal { --bn-bg: radial-gradient(90% 120% at 100% 0%, rgba(20,184,166,.16) 0%, rgba(20,184,166,0) 65%), linear-gradient(135deg, #f2fbfa 0%, #dcf3ef 100%); --bn-motif: #0f8f80; --bn-line: #c8ebe6; }
+.banner.c-teal.vivid, html.light .banner.c-teal.vivid { --bn-bg: radial-gradient(120% 140% at 85% 20%, rgba(45,212,191,.55) 0%, rgba(45,212,191,0) 55%), linear-gradient(120deg, #04110f 0%, #0f3b37 45%, #0f766e 100%); }
+.banner.c-rose { --bn-bg: radial-gradient(90% 120% at 100% 0%, rgba(236,72,153,.28) 0%, rgba(236,72,153,0) 65%), linear-gradient(135deg, #1f0f19 0%, #2e1326 100%); --bn-motif: #f9a8d4; }
+html.light .banner.c-rose { --bn-bg: radial-gradient(90% 120% at 100% 0%, rgba(236,72,153,.16) 0%, rgba(236,72,153,0) 65%), linear-gradient(135deg, #fff5f9 0%, #fde4ef 100%); --bn-motif: #c0266d; --bn-line: #f7cfe0; }
+.banner.c-rose.vivid, html.light .banner.c-rose.vivid { --bn-bg: radial-gradient(120% 140% at 85% 20%, rgba(244,114,182,.55) 0%, rgba(244,114,182,0) 55%), linear-gradient(120deg, #12060c 0%, #4a1031 45%, #be185d 100%); }
+.banner.c-graphite { --bn-bg: radial-gradient(90% 120% at 100% 0%, rgba(148,163,184,.28) 0%, rgba(148,163,184,0) 65%), linear-gradient(135deg, #161719 0%, #202227 100%); --bn-motif: #cbd5e1; }
+html.light .banner.c-graphite { --bn-bg: radial-gradient(90% 120% at 100% 0%, rgba(148,163,184,.16) 0%, rgba(148,163,184,0) 65%), linear-gradient(135deg, #f7f7f8 0%, #eceef1 100%); --bn-motif: #64748b; --bn-line: #e2e5ea; }
+.banner.c-graphite.vivid, html.light .banner.c-graphite.vivid { --bn-bg: radial-gradient(120% 140% at 85% 20%, rgba(148,163,184,.55) 0%, rgba(148,163,184,0) 55%), linear-gradient(120deg, #0b0c0e 0%, #1f2329 45%, #475569 100%); }
+.banner.vivid, html.light .banner.vivid { --bn-fg: #ffffff; --bn-fg-2: rgba(255,255,255,.8); --bn-motif: #ffffff; --bn-btn: rgba(255,255,255,.14); --bn-line: rgba(255,255,255,.18); }
+
+/* ---------- warnings ---------- */
+.warns { display: flex; flex-direction: column; gap: 6px; }
+.attn { display: flex; align-items: flex-start; gap: 8px; border: 1px solid color-mix(in srgb, var(--fb-warning) 32%, transparent); background: color-mix(in srgb, var(--fb-warning) 14%, var(--fb-bg)); border-radius: 6px; padding: 7px 4px 7px 10px; font-size: 12px; }
+.attn.danger { border-color: color-mix(in srgb, var(--fb-danger) 32%, transparent); background: color-mix(in srgb, var(--fb-danger) 14%, var(--fb-bg)); }
+.attn > svg { flex: none; color: var(--fb-warning-ink); margin-top: 2px; }
+.attn.danger > svg { color: var(--fb-danger-ink); }
+.attn .txt { flex: 1; min-width: 0; color: var(--fb-warning-ink); }
+.attn.danger .txt, .notice.err > span { color: var(--fb-danger-ink); }
+.notice.warn > span { color: var(--fb-warning-ink); }
+.attn .x { width: 22px; height: 22px; margin: -2px 0; }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 1px solid var(--fb-border); background: var(--fb-surface-2); border-radius: 6px; padding: 8px 10px; font-size: 12px; }
+.notice.warn { border-color: color-mix(in srgb, var(--fb-warning) 32%, transparent); background: color-mix(in srgb, var(--fb-warning) 14%, var(--fb-bg)); }
+.notice.err { border-color: color-mix(in srgb, var(--fb-danger) 32%, transparent); background: color-mix(in srgb, var(--fb-danger) 14%, var(--fb-bg)); }
+.notice > span { flex: 1; min-width: 12em; }
+
+.menu-wrap { position: relative; }
+.menu { position: absolute; right: 0; top: 32px; z-index: 5; min-width: 200px; background: var(--fb-bg) linear-gradient(var(--fb-surface-1), var(--fb-surface-1)); border: 1px solid var(--fb-border); border-radius: 8px; box-shadow: var(--fb-floating); padding: 4px; }
+.menu button { display: flex; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 8px; border-radius: 6px; font-size: 12px; cursor: pointer; justify-content: space-between; gap: 12px; }
+.menu button:hover, .menu button:focus-visible { background: var(--fb-surface-2); }
+.menu .k { color: var(--fb-fg-muted); font-size: 11px; }
+.menu-sep { height: 1px; background: var(--fb-border); margin: 4px 2px; }
+.menu-msg { font-size: 12px; color: var(--fb-fg-muted); margin-top: -6px; }
+.menu-msg.ok { color: var(--fb-success-ink); }
+
+/* ---------- sections ---------- */
+.sec-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; min-width: 0; flex-wrap: wrap; }
+.sec-h .ctl { display: flex; flex-wrap: wrap; gap: 6px; }
+h1 { font-size: 15px; margin: 0; font-weight: 600; }
+h2 { font-size: 13px; font-weight: 600; margin: 0; white-space: nowrap; }
+h2 .scope { font-weight: 400; color: var(--fb-fg-muted); }
+/* A section title gives way before the panel overflows: with too little room it wraps instead (guide §4). */
+.sec-h h2 { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.side { font-size: 12px; color: var(--fb-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.note-row { font-size: 12px; color: var(--fb-fg-muted); padding: 6px 0; margin: 0; }
+
+.pair { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--fb-border); }
+.pair > div { padding: 0 0 10px; min-width: 0; }
+.pair:last-child { border-bottom: 0; }
+.pair:last-child > div { padding-bottom: 0; }
+.pair + .fine, .budget + .fine { margin-top: 8px; }
+.pair > div + div { padding-left: 14px; border-left: 1px solid var(--fb-border); }
+.pair .label { font-size: 12px; color: var(--fb-fg-muted); }
+.pair .v { font-size: 15px; font-weight: 600; margin-top: 1px; font-variant-numeric: tabular-nums; }
+.pair .s { font-size: 12px; color: var(--fb-fg-muted); }
+/* At Orca's narrowest the two columns would cut the account names: stack them. */
+@media (max-width: 260px) { .pair { grid-template-columns: minmax(0, 1fr); } .pair > div + div { padding: 10px 0; border-left: 0; border-top: 1px solid var(--fb-border); } }
+.budget { margin-top: 10px; }
+.meter { position: relative; height: 6px; border-radius: 4px; background: var(--fb-border); overflow: hidden; }
+.meter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+.meter .proj { background: var(--bar-soft); }
+.meter .now { background: var(--bar); }
+.meter .now.warn { background: var(--fb-warning); }
+.budget .row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--fb-fg-muted); margin-top: 5px; }
+.budget.over .row span:last-child { color: var(--fb-warning-ink); }
+
+.readout { display: flex; align-items: baseline; gap: 8px; min-height: 24px; min-width: 0; }
+.readout .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.readout .m { font-size: 12px; color: var(--fb-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pin { margin-left: auto; border: 0; background: var(--fb-surface-2); color: var(--fb-fg-muted); font-size: 11px; border-radius: 999px; padding: 1px 8px; cursor: pointer; white-space: nowrap; flex: none; }
+.chart { display: block; width: 100%; height: 132px; margin-top: 4px; touch-action: pan-y; }
+.chart .grid { stroke: var(--fb-border); stroke-width: 1; shape-rendering: crispEdges; }
+.chart .tick, .heat .tick { font-size: 10px; fill: var(--fb-fg-muted); font-variant-numeric: tabular-nums; }
+.chart .b-total { fill: var(--bar); }
+.chart.sel .b-total { fill: var(--bar-soft); }
+.chart .b-model { fill: var(--bar); }
+.chart .b-today { fill: var(--bar-today); }
+.chart.sel .b-today { fill: var(--bar-soft); }
+.chart .hit { fill: transparent; cursor: pointer; outline: none; }
+.chart .col.dim path { opacity: .35; }
+.chart .hit:focus-visible { stroke: Highlight; stroke-width: 2; }
+.chart .ref { stroke: var(--fb-fg); stroke-width: 1.5; stroke-linecap: round; }
+.chart .ref-l { font-size: 10px; fill: var(--fb-fg-muted); font-weight: 600; }
+
+/* Usage sections sit in quiet cards so the page reads as a few blocks, not one long list. */
+.ucard { background: var(--fb-surface-1); box-shadow: var(--fb-raised); border-radius: 6px; padding: 10px 12px 12px; min-width: 0; }
+.ucard .quad > div { background: var(--fb-surface-2); }
+.ucard .mbox { border: 0; margin-bottom: -6px; }
+.coll-h { margin-bottom: 0; }
+.coll-h h2 { min-width: 0; }
+.coll { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 2px 4px 2px 0; margin: -2px 0; font: inherit; color: inherit; cursor: pointer; border-radius: 4px; }
+.coll .chev { color: var(--fb-fg-muted); transition: transform .15s ease; flex: none; }
+.coll[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.coll:hover .chev { color: var(--fb-fg); }
+.coll-h + * { margin-top: 8px; }
+.grid6 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.grid6 > div { background: var(--fb-surface-2); border-radius: 6px; padding: 7px 10px; min-width: 0; }
+.grid6 .k { font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; color: var(--fb-fg-muted); }
+.grid6 .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grid6 .s { font-size: 11px; color: var(--fb-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grid6 .warn .v { color: var(--fb-warning-ink); }
+.grid6 .warn .v svg { vertical-align: -1px; margin-right: 3px; }
+.ds-foot .link { white-space: nowrap; flex: none; }
+.ds-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--fb-border); }
+@media (max-width: 340px) { .grid6 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.acct-sec + .acct-sec { border-top: 1px solid var(--fb-border); }
+/* models */
+.mbox { height: 262px; overflow-y: auto; overscroll-behavior: contain; margin-top: 4px; padding: 0 6px; margin-left: -6px; margin-right: -6px; border-top: 1px solid var(--fb-border); border-bottom: 1px solid var(--fb-border); scrollbar-width: thin; scrollbar-color: var(--fb-border) transparent; }
+.mbox::-webkit-scrollbar { width: 6px; }
+.mbox::-webkit-scrollbar-thumb { background: var(--fb-border); border-radius: 999px; }
+.mlist { list-style: none; margin: 0; padding: 0; }
+.mrow { display: grid; grid-template-columns: minmax(0, 1fr) auto 38px; column-gap: 10px; align-items: center; padding: 6px 6px 7px; margin: 0 -6px; width: calc(100% + 12px); border: 0; background: transparent; border-radius: 6px; text-align: left; font-size: 13px; }
+button.mrow { cursor: pointer; }
+button.mrow:hover { background: var(--fb-surface-2); }
+.mrow .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mrow .vd { color: var(--fb-fg-muted); }
+.mrow .val { font-variant-numeric: tabular-nums; font-weight: 500; text-align: right; white-space: nowrap; }
+.mrow .pct { font-variant-numeric: tabular-nums; color: var(--fb-fg-muted); text-align: right; font-size: 12px; }
+.mrow .bar { grid-column: 1 / -1; height: 2px; margin-top: 5px; background: var(--fb-border); border-radius: 999px; overflow: hidden; }
+.mrow .bar i { display: block; height: 100%; background: var(--bar-soft); border-radius: 999px; }
+.mrow[aria-expanded="true"] .bar i { background: var(--bar); }
+.mrow[aria-expanded="true"] .n { font-weight: 600; }
+.mrow.more .n { color: var(--fb-fg-muted); }
+.klist2 { margin-top: 6px; }
+.kitem + .kitem { border-top: 1px solid var(--fb-border); }
+.krow3 { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 8px; align-items: center; width: calc(100% + 12px); margin: 0 -6px; padding: 10px 6px; border: 0; background: transparent; border-radius: 6px; text-align: left; cursor: pointer; font-size: 13px; }
+.krow3:hover { background: var(--fb-surface-2); }
+.kav { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: hsl(var(--h) 55% 38%); background: hsl(var(--h) 60% 50% / .16); }
+html:not(.light) .kav { color: hsl(var(--h) 70% 72%); background: hsl(var(--h) 50% 50% / .18); }
+.krow3.quiet .kav { filter: grayscale(1); opacity: .6; }
+.kmain { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kn { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.krow3.quiet .kn { color: var(--fb-fg-muted); font-weight: 500; }
+.kmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; color: var(--fb-fg-muted); min-width: 0; }
+.kright { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.kv1 { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kv2 { font-size: 12px; color: var(--fb-fg-muted); font-variant-numeric: tabular-nums; }
+.klim { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 4px; }
+.kl-t { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--fb-fg-muted); }
+.kl-t.warn span:first-child { color: var(--fb-warning-ink); }
+.klim .meter { height: 4px; }
+.kitem.faded > .krow3 { opacity: .55; }
+.kitem.faded > .krow3:hover, .kitem.faded > .krow3:focus-visible { opacity: 1; }
+.small-keys { display: flex; align-items: center; gap: 6px; width: 100%; margin-top: 4px; padding: 8px 0 0; border: 0; border-top: 1px solid var(--fb-border); background: none; color: var(--fb-fg-muted); font-size: 12px; cursor: pointer; opacity: .8; text-align: left; }
+.small-keys:hover { color: var(--fb-fg-muted); opacity: 1; }
+.small-keys .chev { transition: transform .15s ease; }
+.small-keys[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.small-keys .sk-v { margin-left: auto; font-variant-numeric: tabular-nums; }
+.kitem.open .mdetail { margin: 0 0 10px 38px; padding: 10px 12px; border: 0; border-radius: 8px; background: var(--fb-surface-2); }
+.kd-reset { margin-bottom: 8px; }
+.mdetail { padding: 8px 0 12px; border-bottom: 1px solid var(--fb-border); margin-bottom: 4px; }
+.kv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
+.kv div { min-width: 0; }
+.kv .k { font-size: 11px; color: var(--fb-fg-muted); }
+.kv .v { font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* token mix: four numbers */
+.quad-top { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--fb-fg-muted); margin-bottom: 8px; }
+.quad-top b { color: var(--fb-fg); font-weight: 600; }
+.quad { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.quad > div { background: var(--fb-surface-2); border-radius: 6px; padding: 7px 10px; min-width: 0; }
+.quad .k { font-size: 11px; color: var(--fb-fg-muted); }
+.quad .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.quad .s { font-size: 11px; color: var(--fb-fg-muted); font-variant-numeric: tabular-nums; }
+
+/* heatmap */
+.heat { display: block; width: 100%; }
+.heat .cell { cursor: pointer; outline: none; }
+.heat .cell:focus-visible, .heat .cell.pinned { stroke: var(--fb-fg); stroke-width: 1.5; }
+.heat .cell.today { stroke: var(--fb-fg-muted); stroke-width: 1; stroke-dasharray: 2 1.5; }
+.heat-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; color: var(--fb-fg-muted); }
+.scale { display: inline-flex; align-items: center; gap: 3px; }
+.scale i { width: 9px; height: 9px; border-radius: 4px; display: inline-block; }
+
+/* keys */
+.badge { font-size: 11px; font-weight: 700; letter-spacing: .2px; padding: 0 7px; border-radius: 999px; line-height: 18px; white-space: nowrap; flex: none; }
+.badge.warn { color: var(--fb-warning-ink); background: color-mix(in srgb, var(--fb-warning) 14%, var(--fb-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fb-warning) 32%, transparent); }
+.badge.danger { color: var(--fb-danger-ink); background: color-mix(in srgb, var(--fb-danger) 14%, var(--fb-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fb-danger) 32%, transparent); }
+.badge.neutral { color: var(--fb-fg-muted); background: var(--fb-surface-2); }
+
+/* settings */
+.conn { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 0 10px; }
+.conn .ic { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--fb-success) 14%, var(--fb-bg)); color: var(--fb-success-ink); }
+.conn .who { min-width: 0; }
+.conn .who b { font-weight: 600; font-size: 13px; }
+.conn .who div { font-size: 12px; color: var(--fb-fg-muted); }
+.conn-acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 10px; align-items: center; }
+.conn-res { font-size: 12px; margin: 0 0 8px; }
+.ok-t { color: var(--fb-success-ink); }
+.err-t { color: var(--fb-danger-ink); }
+.confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--fb-fg-muted); }
+.keyform { display: flex; flex-direction: column; gap: 8px; padding: 2px 0 10px; }
+.keyform input { height: 30px; border: 1px solid var(--fb-divider); border-radius: 6px; background: var(--fb-bg); padding: 0 8px; font-size: 13px; width: 100%; }
+.keyform .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.keyform .msg { font-size: 12px; min-height: 1em; }
+.keyform .msg:empty { min-height: 0; margin-top: -8px; }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--fb-border); }
+.srow .t { font-size: 13px; }
+.srow .d { font-size: 12px; color: var(--fb-fg-muted); }
+.srow.dis { opacity: .5; }
+.num { display: inline-flex; align-items: center; height: 26px; border: 1px solid var(--fb-divider); border-radius: 6px; background: var(--fb-bg); padding: 0 8px; gap: 3px; color: var(--fb-fg-muted); font-size: 12px; }
+.num:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
+.num input { width: 52px; border: 0; background: transparent; outline: none; text-align: right; font-size: 13px; color: var(--fb-fg); font-variant-numeric: tabular-nums; padding: 0; -moz-appearance: textfield; }
+.num input::-webkit-outer-spin-button, .num input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.select { height: 26px; border: 1px solid var(--fb-divider); border-radius: 6px; background: var(--fb-bg); font-size: 12px; padding: 0 6px; max-width: 190px; }
+.switch { appearance: none; -webkit-appearance: none; width: 32px; height: 18px; border-radius: 999px; background: color-mix(in srgb, var(--fb-fg) 18%, var(--fb-bg)); position: relative; cursor: pointer; flex: none; margin: 0; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--fb-fg-muted); box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: left .15s ease; }
+.switch:checked { background: var(--fb-accent); }
+.switch:checked::after { background: var(--fb-accent-fg); }
+.switch:checked::after { left: 16px; }
+.saved { font-size: 12px; color: var(--fb-success-ink); }
+.set-saved { margin: -10px 0 -8px; text-align: right; }
+.sgroup { display: flex; flex-direction: column; gap: 6px; }
+.sg-h h2 { font-size: 13px; }
+.sg-h p { font-size: 12px; color: var(--fb-fg-muted); margin-top: 1px; }
+.sg-card { background: var(--fb-surface-1); box-shadow: var(--fb-raised); border-radius: 6px; padding: 2px 12px; }
+.sg-card > .srow:first-child, .sg-card .look-ctl > .srow:first-child { border-top: 0; }
+.sg-card .conn { padding-top: 10px; }
+.look { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: center; }
+.look-ctl .srow { grid-template-columns: minmax(0, 1fr) auto; }
+.look-prev { padding: 8px 0; min-width: 0; }
+/* The preview is the real banner at half size. */
+.bn-preview { zoom: .5; margin: 0; pointer-events: none; }
+@media (max-width: 330px) { .look { grid-template-columns: minmax(0, 1fr); } .look-prev { padding-top: 0; } }
+.fine { font-size: 12px; color: var(--fb-fg-muted); }
+.fine + .fine { margin-top: 6px; }
+
+.setup > h2 { font-size: 14px; line-height: 20px; margin-bottom: 6px; white-space: normal; }
+.setup > p { color: var(--fb-fg-muted); font-size: 12px; margin-bottom: 12px; }
+.skel { border-radius: 8px; background: var(--fb-surface-2); animation: pulse 1.4s ease-in-out infinite; }
+.p-foot { font-size: 11px; color: var(--fb-fg-muted); display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--fb-border); padding-top: 10px; }
+
+@media (max-width: 440px) {
+  .hero-num { font-size: 34px; }
+  .kv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+/* ---------- accounts: OpenRouter and DeepSeek share one visual language ---------- */
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--id-openrouter); flex: none; }
+.dot.ds { background: var(--id-deepseek); }
+.ds-spark-h { display: flex; justify-content: space-between; gap: 8px; margin: 10px 0 2px; font-size: 11px; color: var(--fb-fg-muted); font-variant-numeric: tabular-nums; }
+.ds-spark { display: block; width: 100%; height: 32px; overflow: visible; }
+.ds-spark .area { fill: color-mix(in srgb, var(--bar) 14%, transparent); stroke: none; }
+.ds-spark .line { fill: none; stroke: var(--bar); stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.ds-note { margin: 10px 0 0; font-size: 12px; color: var(--fb-fg-muted); line-height: 1.45; }
+.prov-av { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; flex: none; color: color-mix(in srgb, var(--id-openrouter) 60%, var(--fb-fg)); background: color-mix(in srgb, var(--id-openrouter) 16%, transparent); }
+.prov-av.ds { color: color-mix(in srgb, var(--id-deepseek) 60%, var(--fb-fg)); background: color-mix(in srgb, var(--id-deepseek) 16%, transparent); }
+.prov-av.off { color: var(--fb-fg-muted); background: var(--fb-surface-2); }
+.conn.prov { align-items: start; padding-bottom: 8px; }
+.conn .pn { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.conn .pn b { font-weight: 600; font-size: 13px; color: var(--fb-fg); }
+.conn .pd { font-size: 12px; color: var(--fb-fg-muted); overflow-wrap: anywhere; }
+.badge.ok { color: var(--fb-success-ink); background: color-mix(in srgb, var(--fb-success) 14%, var(--fb-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fb-success) 32%, transparent); }
+.badge.agent { color: var(--fb-fg-muted); }
+.abar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; gap: 2px; margin: 8px 0 8px; background: transparent; }
+.abar i { display: block; height: 100%; min-width: 3px; }
+.alist { list-style: none; margin: 0 0 4px; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.alist li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto 38px; gap: 8px; align-items: center; font-size: 12px; }
+.alist .sw { width: 8px; height: 8px; border-radius: 4px; }
+.alist .an { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alist .an.none { color: var(--fb-fg-muted); }
+.alist .av { font-variant-numeric: tabular-nums; font-weight: 500; }
+.alist .ap { color: var(--fb-fg-muted); text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+.kagent { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; margin-bottom: 10px; }
+.kagent .k { font-size: 11px; color: var(--fb-fg-muted); }
+.kagent input { height: 26px; border: 1px solid var(--fb-divider); border-radius: 6px; background: var(--fb-bg); color: var(--fb-fg); padding: 0 8px; font-size: 12px; width: 100%; min-width: 0; }
+.ahint { margin-top: 8px; }
+
+/* DeepSeek Stats: a card like any other; only the dot in its title marks the account */
+.ds-bars { display: flex; align-items: flex-end; gap: 3px; height: 44px; margin-top: 4px; }
+.ds-bars i { flex: 1; min-width: 0; background: var(--bar); border-radius: 4px 4px 0 0; }
+.ds-bars i.now { background: var(--bar-today); }
+.ds-bars-x { display: flex; justify-content: space-between; font-size: 10px; color: var(--fb-fg-muted); margin-top: 3px; }
+.kvl-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 18px; margin-top: 12px; }
+@media (max-width: 380px) { .kvl-2 { grid-template-columns: minmax(0, 1fr); } }
+.kvl-h { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-size: 11px; font-weight: 600; color: var(--fb-fg-muted); padding-bottom: 3px; border-bottom: 1px solid var(--fb-border); margin-bottom: 3px; }
+.kvl-tag { font-weight: 400; color: var(--fb-fg-muted); font-size: 11px; }
+.kvl-r { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 2px 0; color: var(--fb-fg-muted); }
+.kvl-r b { font-weight: 500; color: var(--fb-fg); font-variant-numeric: tabular-nums; text-align: right; }
+
+/* ---------- the headline (guide §5.1): an accent pill, then facts, problems in ink ---------- */
+.hd-headline { margin: 0; font-size: 12px; line-height: 20px; color: var(--fb-fg-muted); font-variant-numeric: tabular-nums; }
+.hl-pill { display: inline-block; background: var(--fb-accent); color: var(--fb-accent-fg); font-size: 11px; line-height: 18px; font-weight: 700; letter-spacing: 0.2px; padding: 0 8px; border-radius: 999px; }
+.hl-skel { display: inline-block; vertical-align: middle; width: 180px; max-width: 80%; height: 18px; border-radius: 999px; }
+.ink-warning { color: var(--fb-warning-ink); }
+.ink-danger { color: var(--fb-danger-ink); }
+.ink-success { color: var(--fb-success-ink); }
+.ink-warning svg, .ink-danger svg, .ink-success svg { vertical-align: -2px; }
+.bn-facts { font-size: 12px; color: var(--bn-fg-2); margin-top: 4px; }
+.bn-facts .hl-f { color: inherit; }
+
+/* ---------- tabs (guide §5.9): underlined, never coloured; they scroll when the panel is narrow ---------- */
+.tabs { display: flex; gap: 2px; box-shadow: inset 0 -1px 0 var(--fb-border); overflow-x: auto; scrollbar-width: none; margin: -4px -12px 0; padding: 0 8px; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs [role="tab"] { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 8px; border: 0; background: none; color: var(--fb-fg-muted); font-size: 13px; font-weight: 500; cursor: pointer; box-shadow: inset 0 -2px 0 transparent; }
+.tabs [role="tab"]:hover { color: var(--fb-fg); }
+.tabs [role="tab"][aria-selected="true"] { color: var(--fb-fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--fb-accent); }
+.tabs [role="tab"]:focus-visible { outline-offset: -2px; }
+.tab-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--fb-warning-ink); }
+.tabpanel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.tabpanel > * { min-width: 0; }
+
+/* ---------- Overview: one card per account, the same layout for both ---------- */
+.acards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.acard { background: var(--fb-surface-1); box-shadow: var(--fb-raised); border-radius: 6px; padding: 10px 12px 12px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.ac-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ac-h h2 { font-size: 13px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; }
+.ac-h .prov-av { width: 22px; height: 22px; font-size: 11px; }
+.ac-more { margin-left: auto; flex: none; color: var(--fb-fg-muted); text-decoration: none; min-height: 28px; padding: 0 2px; border-radius: 4px; }
+.ac-more:hover { color: var(--fb-fg); }
+.ac-foot { font-size: 12px; color: var(--fb-fg-muted); border-top: 1px solid var(--fb-border); padding-top: 8px; font-variant-numeric: tabular-nums; }
+.ac-cur { margin-bottom: -4px; }
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.tile { background: var(--fb-surface-2); border-radius: 6px; padding: 7px 10px; min-width: 0; }
+.tile .k { font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; color: var(--fb-fg-muted); }
+.tile .v { font-size: 15px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .s { font-size: 11px; color: var(--fb-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile.warn .v { color: var(--fb-warning-ink); }
+.tile.warn .v svg { vertical-align: -1px; margin-right: 3px; }
+.acard .notice { margin: 0; }
+/* Side by side (and at Orca's narrowest, below) a card is narrow: the name and the chevron keep the first line,
+   and a status pill moves under the name. */
+@media (min-width: 480px) {
+  .acards.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .acards.two .ac-more { font-size: 0; gap: 0; }
+  .acards.two .ac-more .chev { width: 16px; height: 16px; }
+  .acards.two .ac-h { flex-wrap: wrap; row-gap: 4px; }
+  .acards.two .ac-h h2 { flex: none; max-width: calc(100% - 52px); }
+  .acards.two .ac-h .badge { order: 3; margin-left: 30px; }
+}
+
+/* ---------- states (guide §6) ---------- */
+.empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 4px 0 2px; color: var(--fb-fg-muted); }
+.empty > svg { color: var(--fb-fg-muted); }
+.empty h3 { margin: 2px 0 0; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--fb-fg); }
+.empty p { font-size: 12px; }
+.empty .btn { margin-top: 4px; }
+.empty.sm h3 { font-size: 13px; line-height: 18px; margin: 0; }
+/* Loading: nothing for the first moment, then the skeleton (under a second shows nothing at all). */
+.later { opacity: 0; animation: later 150ms ease 400ms forwards; }
+@keyframes later { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .later { opacity: 1; } .skel, .bn-skel { animation: none !important; } }
+.skel-stack { display: flex; flex-direction: column; gap: 12px; }
+.skel-stack .skel { display: block; }
+
+/* ---------- setup and connect cards ---------- */
+.setup > p { max-width: 60ch; }
+.opts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@media (min-width: 480px) { .opts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.connect { display: flex; flex-direction: column; gap: 8px; }
+.connect h2 { white-space: normal; }
+.connect .c-what { font-size: 12px; color: var(--fb-fg-muted); margin: 0; }
+.connect .keyform { padding: 2px 0 0; }
+.connect .fine { margin-top: 0; }
+
+/* ---------- the Settings view ---------- */
+.set-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.set-top h2 { font-size: 14px; line-height: 20px; }
+.set-top .set-saved { margin: 0 0 0 auto; }
+.btn.back { padding: 0 8px 0 4px; gap: 2px; min-height: 28px; }
+.acct-sec { padding: 4px 0 6px; }
+
+@media (max-width: 400px) {
+  .tabs [role="tab"] .dot { display: none; }
+  .tabs [role="tab"] { padding: 0 6px; }
+  .ac-more { font-size: 0; gap: 0; }
+  .ac-more .chev { width: 16px; height: 16px; }
+  .ac-h { gap: 6px; }
+  .acard { padding: 8px 10px 10px; }
+}
+@media (max-width: 260px) {
+  .tile, .grid6 > div { padding: 6px 8px; }
+  .tile .v, .grid6 .v { font-size: 13px; }
+  .grid6 .k { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ac-h { flex-wrap: wrap; row-gap: 4px; }
+  .ac-h h2 { flex: none; max-width: calc(100% - 52px); }
+  .ac-h .badge { order: 3; margin-left: 28px; }
+}
+</style>
+</head>
+<body>
+<main id="app" aria-live="off"></main>
+<script>
+(() => {
+'use strict';
+
+const KEYS_URL = 'https://openrouter.ai/settings/management-keys';
+const DS_KEYS_URL = 'https://platform.deepseek.com/api_keys';
+const DS_TOPUP_URL = 'https://platform.deepseek.com/top_up';
+const CREDITS_URL = 'https://openrouter.ai/settings/credits';
+const PREF_KEY = 'fishbone-api-usage:prefs';
+const DISMISS_KEY = 'fishbone-api-usage:dismissed';
+// The two accounts are equals: each has a tab of the same rank, and Overview puts them side by side.
+const TABS = [['overview', 'Overview'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek']];
+const PROVIDERS = { openrouter: { name: 'OpenRouter', letter: 'O', cls: '' }, deepseek: { name: 'DeepSeek', letter: 'D', cls: 'ds' } };
+const RANGES = [['7d', '7D'], ['30d', '30D'], ['all', 'All']];
+const MEASURES = [['cost', 'Cost'], ['tokens', 'Tokens']];
+const RANGE_DAYS = { '7d': 7, '30d': 30 };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const HEAT_DAYS = 182;
+const WEEKLY_AFTER = 92;   // the All range draws weekly bars once it holds more days than this
+
+const ICON = {
+  gauge: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>',
+  refresh: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>',
+  more: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>',
+  warn: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+  ext: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>',
+  check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+  chev: '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
+  back: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
+  alert: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>',
+  clock: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>',
+  chart: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16v-3"/><path d="M12 16V9"/><path d="M17 16v-6"/></svg>',
+  wallet: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>',
+  x: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
+};
+// The fishbone API Usage logo (branding/fishbone/logo.svg), inline: the panel loads nothing from outside itself.
+const LOGO = `<span class="hd-logo" role="img" aria-label="fishbone API Usage logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="37" height="37" aria-hidden="true" focusable="false"><rect width="512" height="512" rx="112" fill="#5b4fd6"/><circle cx="256" cy="250" r="196" fill="#f4efe6" opacity="0.05"/><path d="M238 266 C182 230 120 164 94 66 C162 86 222 128 256 180 C290 128 350 86 418 66 C392 164 330 230 274 266 Z" fill="#f4efe6"/><path d="M194.8 166.3 L148.4 101.1 M217.6 178.6 L188.5 122.9 M237.4 194.1 L223.3 150.1 M317.2 166.3 L363.6 101.1 M294.4 178.6 L323.5 122.9 M274.6 194.1 L288.7 150.1" fill="none" stroke="#5b4fd6" stroke-width="4.5" stroke-linecap="round" opacity="0.4"/><path d="M238.0 276.0 q0 -9 9 -9 h18 q9 0 9 9 v12 q0 9 -9 9 h-18 q-9 0 -9 -9 Z M238.0 314.0 q0 -9 9 -9 h18 q9 0 9 9 v12 q0 9 -9 9 h-18 q-9 0 -9 -9 Z M238.0 352.0 q0 -9 9 -9 h18 q9 0 9 9 v12 q0 9 -9 9 h-18 q-9 0 -9 -9 Z M238.0 390.0 q0 -9 9 -9 h18 q9 0 9 9 v12 q0 9 -9 9 h-18 q-9 0 -9 -9 Z M238.0 426.0 q0 -9 9 -9 h18 q9 0 9 9 v12 q0 9 -9 9 h-18 q-9 0 -9 -9 Z" fill="#f4efe6"/><path d="M272 313.0 h161.0 a9.0 9.0 0 0 1 0 18 h-161.0 Z" fill="none" stroke="#f4efe6" stroke-width="4" opacity="0.35"/><path d="M272 351.0 h161.0 a9.0 9.0 0 0 1 0 18 h-161.0 Z" fill="none" stroke="#f4efe6" stroke-width="4" opacity="0.35"/><path d="M272 389.0 h161.0 a9.0 9.0 0 0 1 0 18 h-161.0 Z" fill="none" stroke="#f4efe6" stroke-width="4" opacity="0.35"/><path d="M272 313.0 h157.0 a9.0 9.0 0 0 1 0 18 h-157.0 Z M272 351.0 h103.0 a9.0 9.0 0 0 1 0 18 h-103.0 Z M272 389.0 h49.0 a9.0 9.0 0 0 1 0 18 h-49.0 Z" fill="#f4efe6"/><path d="M239.7 314.5 L233.9 314.9 L228.1 315.0 L222.2 315.0 L216.2 314.8 L210.3 314.5 L204.4 313.9 L198.5 313.2 L192.7 312.3 L187.0 311.3 L181.3 310.1 L175.8 308.8 L170.3 307.2 L165.1 305.6 L160.0 303.8 L155.1 301.8 L150.4 299.8 L145.9 297.6 L141.6 295.2 L137.6 292.7 L133.9 290.1 L130.5 287.4 L127.4 284.6 L124.6 281.7 L122.1 278.6 L117.9 281.4 L120.3 285.0 L123.1 288.6 L126.2 292.0 L129.7 295.3 L133.5 298.5 L137.6 301.5 L141.9 304.4 L146.5 307.2 L151.4 309.8 L156.4 312.2 L161.7 314.6 L167.2 316.7 L172.8 318.7 L178.5 320.6 L184.4 322.3 L190.4 323.8 L196.5 325.1 L202.7 326.3 L208.9 327.3 L215.1 328.1 L221.4 328.8 L227.7 329.2 L234.0 329.4 L240.3 329.5 Z M117.5 280.0 a2.5 2.5 0 1 0 5.0 0 a2.5 2.5 0 1 0 -5.0 0 Z" fill="#f4efe6"/> <path d="M239.7 352.5 L234.9 352.9 L230.0 353.1 L225.1 353.2 L220.2 353.1 L215.3 352.8 L210.4 352.4 L205.6 351.9 L200.8 351.3 L196.0 350.5 L191.3 349.5 L186.7 348.5 L182.2 347.3 L177.8 346.0 L173.6 344.6 L169.5 343.0 L165.6 341.4 L161.9 339.6 L158.3 337.7 L155.0 335.8 L151.9 333.7 L149.1 331.6 L146.5 329.3 L144.1 327.0 L142.1 324.6 L137.9 327.4 L139.9 330.4 L142.2 333.4 L144.9 336.2 L147.8 338.9 L150.9 341.6 L154.3 344.1 L158.0 346.5 L161.8 348.8 L165.9 351.0 L170.1 353.0 L174.5 355.0 L179.1 356.8 L183.7 358.5 L188.6 360.0 L193.5 361.4 L198.5 362.7 L203.6 363.8 L208.8 364.8 L214.0 365.7 L219.2 366.4 L224.5 366.9 L229.8 367.3 L235.1 367.5 L240.3 367.5 Z M137.5 326.0 a2.5 2.5 0 1 0 5.0 0 a2.5 2.5 0 1 0 -5.0 0 Z" fill="#f4efe6"/> <path d="M239.6 390.5 L235.9 390.9 L232.2 391.1 L228.4 391.3 L224.7 391.3 L220.9 391.2 L217.1 391.0 L213.3 390.6 L209.6 390.2 L205.9 389.6 L202.3 389.0 L198.7 388.2 L195.2 387.3 L191.9 386.4 L188.6 385.3 L185.4 384.2 L182.4 383.0 L179.5 381.7 L176.7 380.3 L174.1 378.8 L171.7 377.3 L169.5 375.7 L167.5 374.1 L165.7 372.4 L164.0 370.6 L160.0 373.4 L161.5 375.8 L163.3 378.1 L165.3 380.4 L167.6 382.6 L170.1 384.6 L172.7 386.7 L175.6 388.6 L178.6 390.4 L181.8 392.2 L185.1 393.8 L188.6 395.4 L192.1 396.8 L195.8 398.2 L199.6 399.5 L203.5 400.6 L207.4 401.6 L211.4 402.6 L215.5 403.4 L219.6 404.0 L223.7 404.6 L227.9 405.0 L232.1 405.3 L236.3 405.5 L240.4 405.5 Z M159.5 372.0 a2.5 2.5 0 1 0 5.0 0 a2.5 2.5 0 1 0 -5.0 0 Z" fill="#f4efe6"/></svg></span>`;
+// The fishbone wordmark (branding/fishbone/wordmark.svg, made by fishbone-branding/src/wordmark.py), inline:
+// "fishbone" faded above "API Usage", Antonio outlined, so no font loads. Sized and coloured in .hd-wm.
+const WORDMARK = `<svg class="hd-wm" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 244.84 109.23" role="img" aria-label="fishbone API Usage" focusable="false"><path fill="var(--fb-wm-faded, currentColor)" fill-opacity="var(--fb-wm-faded-opacity, 1)" d="M4.06 34V9.02H1.47V6.68H4.06V5.34Q4.06 2.85 4.99 1.49Q5.92 0.13 8.21 0.13Q9.26 0.13 10.02 0.29Q10.79 0.46 10.84 0.48V2.89Q10.01 2.76 9.36 2.76Q7.87 2.76 7.53 3.38Q7.19 4 7.19 5V6.68H10.84V9.02H7.19V34ZM14.74 34V5.59H17.88V34ZM14.74 2.97V0H17.87V2.97ZM28.67 34.38Q25.68 34.38 24.24 32.46Q22.8 30.54 22.8 26.25V23.89H25.88V25.89Q25.88 28.64 26.51 30.12Q27.14 31.6 28.44 31.6Q29.78 31.6 30.36 30.74Q30.95 29.88 30.95 27.63Q30.95 26.58 30.76 25.58Q30.57 24.58 30 23.55Q29.42 22.52 28.23 21.4L26.15 19.43Q24.24 17.62 23.43 15.71Q22.61 13.8 22.61 11.64Q22.61 8.39 24.13 6.82Q25.65 5.25 28.17 5.25Q29.85 5.25 31.07 6.06Q32.28 6.87 32.94 8.8Q33.6 10.74 33.6 14.1V15.76H30.66V13.56Q30.66 10.73 30.08 9.39Q29.51 8.04 28.22 8.04Q26.86 8.04 26.29 9.11Q25.73 10.18 25.71 12.07Q25.71 12.96 25.92 13.8Q26.12 14.63 26.7 15.53Q27.28 16.43 28.39 17.5L30.4 19.44Q32.4 21.36 33.27 23.41Q34.14 25.45 34.14 27.74Q34.14 30.73 32.82 32.56Q31.5 34.38 28.67 34.38ZM38.24 34V0.25H41.36V8.43Q41.74 7.19 43.01 6.21Q44.28 5.23 45.95 5.23Q47.86 5.23 49.05 6.65Q50.23 8.08 50.23 11.14V34H47.1V11.37Q47.1 9.39 46.39 8.72Q45.68 8.04 44.57 8.04Q43.79 8.04 43.04 8.37Q42.3 8.7 41.83 9.48Q41.36 10.26 41.36 11.63V34ZM62.89 34.22Q61.78 34.22 60.72 33.68Q59.66 33.15 59.07 31.78V34H55.96V0.25H59.07V7.96Q59.31 6.78 60.33 6.03Q61.34 5.27 62.42 5.25Q64.56 5.18 65.65 6.43Q66.73 7.69 67.11 9.85Q67.48 12.02 67.48 14.68V24.86Q67.48 27.53 67.15 29.65Q66.83 31.77 65.85 32.99Q64.88 34.22 62.89 34.22ZM61.85 31.62Q63.37 31.6 63.86 30.11Q64.36 28.62 64.36 25.19V13.87Q64.36 12.07 64.21 10.75Q64.07 9.42 63.56 8.69Q63.06 7.96 61.97 7.96Q61.08 7.96 60.43 8.34Q59.78 8.73 59.43 10Q59.07 11.27 59.07 13.9V25.3Q59.07 28.55 59.6 30.08Q60.12 31.62 61.85 31.62ZM78.12 34.34Q76.14 34.34 74.97 33.62Q73.81 32.89 73.22 31.56Q72.64 30.22 72.46 28.39Q72.28 26.56 72.28 24.34V14.67Q72.28 12 72.68 9.86Q73.07 7.72 74.32 6.48Q75.57 5.25 78.12 5.25Q80.04 5.25 81.19 5.96Q82.34 6.67 82.91 7.95Q83.48 9.23 83.66 10.95Q83.84 12.66 83.84 14.67V24.34Q83.84 26.52 83.68 28.34Q83.53 30.17 82.98 31.51Q82.42 32.86 81.27 33.6Q80.12 34.34 78.12 34.34ZM78.12 31.65Q79.25 31.65 79.81 30.86Q80.37 30.07 80.54 28.65Q80.72 27.24 80.72 25.36V13.97Q80.72 12.18 80.54 10.82Q80.37 9.47 79.82 8.7Q79.26 7.94 78.12 7.94Q76.91 7.94 76.32 8.7Q75.74 9.47 75.57 10.82Q75.4 12.18 75.4 13.97V25.36Q75.4 27.24 75.58 28.65Q75.75 30.07 76.34 30.86Q76.92 31.65 78.12 31.65ZM89.19 34V5.59H92.3V8.43Q92.68 7.19 93.94 6.21Q95.2 5.23 96.89 5.23Q98.81 5.23 99.99 6.65Q101.17 8.08 101.17 11.14V34H98.05V10.98Q98.05 9.3 97.28 8.62Q96.51 7.94 95.39 7.94Q94.62 7.94 93.91 8.22Q93.19 8.51 92.75 9.2Q92.3 9.89 92.3 11.13V34ZM112.07 34.34Q110.09 34.34 108.93 33.62Q107.77 32.89 107.21 31.56Q106.65 30.22 106.49 28.39Q106.32 26.55 106.32 24.35V14.68Q106.32 12.67 106.52 10.96Q106.73 9.24 107.32 7.96Q107.92 6.67 109.08 5.96Q110.24 5.25 112.16 5.25Q114.09 5.25 115.18 5.98Q116.28 6.7 116.79 8.01Q117.29 9.32 117.43 11.08Q117.56 12.83 117.56 14.89V19.8H109.44V25.51Q109.44 28.61 109.85 30.13Q110.26 31.65 112.05 31.65Q113.2 31.65 113.7 30.92Q114.19 30.2 114.32 28.84Q114.44 27.49 114.44 25.61V23.44H117.48V24.44Q117.48 26.62 117.37 28.42Q117.26 30.23 116.77 31.56Q116.28 32.89 115.17 33.62Q114.05 34.34 112.07 34.34ZM109.44 17.36H114.44V13.74Q114.44 11.86 114.35 10.57Q114.26 9.27 113.79 8.6Q113.32 7.93 112.18 7.93Q110.98 7.93 110.39 8.67Q109.8 9.41 109.62 10.75Q109.44 12.09 109.44 13.89Z"/><path fill="currentColor" d="M0.91 100 9.04 43H20.5L29.15 100H21.05L19.69 89.83H10.49L9.26 100ZM11.34 82.87H18.78L14.96 54.24H14.83ZM34.3 100V43H47.38Q50.78 43 53.03 44.04Q55.28 45.07 56.58 47.11Q57.87 49.15 58.42 52.15Q58.98 55.14 58.98 59.06V60.26Q58.98 65.77 58.02 69.64Q57.06 73.51 54.6 75.52Q52.14 77.52 47.67 77.52H42.98V100ZM42.98 70.37H45.96Q47.87 70.37 48.81 69.39Q49.75 68.42 50.05 66.17Q50.36 63.92 50.36 60.16V59.06Q50.33 54.43 49.55 52.05Q48.77 49.67 46.02 49.67H42.98ZM65.03 100V43H73.71V100ZM106.49 100.65Q102.05 100.65 99.26 98.98Q96.48 97.31 95.18 93.93Q93.89 90.54 93.89 85.36V43H102.57V85.2Q102.57 87.6 102.78 89.41Q102.99 91.22 103.8 92.23Q104.61 93.23 106.45 93.23Q108.3 93.23 109.13 92.24Q109.95 91.26 110.15 89.44Q110.34 87.63 110.34 85.2V43H119.02V85.36Q119.02 90.54 117.74 93.93Q116.46 97.31 113.69 98.98Q110.92 100.65 106.49 100.65ZM137.16 100.62Q131.29 100.62 128.44 97.28Q125.59 93.94 125.59 86.37V83.22H133.66V87.14Q133.66 90.32 134.44 91.97Q135.21 93.62 136.96 93.62Q138.65 93.62 139.46 92.49Q140.27 91.35 140.27 88.57Q140.27 86.95 139.8 85.43Q139.33 83.9 138.34 82.43Q137.35 80.96 135.8 79.56L131.42 75.61Q128.41 72.89 126.92 69.73Q125.43 66.58 125.43 62.76Q125.43 56.57 128.33 53.7Q131.23 50.84 136.93 50.84Q140.62 50.84 143.05 52.21Q145.48 53.59 146.68 56.67Q147.88 59.74 147.88 64.93V67.58H140.2V64.38Q140.2 61.17 139.47 59.52Q138.74 57.87 136.99 57.87Q135.28 57.87 134.47 58.82Q133.66 59.78 133.59 62.17Q133.56 63.47 133.92 64.72Q134.27 65.96 135.03 67.14Q135.8 68.33 137.03 69.46L141.63 73.64Q145.25 76.91 146.99 80.47Q148.72 84.03 148.72 88.18Q148.72 94.3 145.93 97.46Q143.15 100.62 137.16 100.62ZM162.94 100.49Q157.95 100.49 156.02 96.86Q154.09 93.23 154.03 87.24V84.13Q154.03 80.24 155.15 77.82Q156.26 75.39 158.34 73.86Q160.41 72.34 163.29 71.21Q166.17 70.08 169.7 68.78V64.54Q169.7 62.08 169.51 60.6Q169.32 59.13 168.64 58.45Q167.96 57.77 166.53 57.77Q165.14 57.77 164.41 58.46Q163.68 59.16 163.42 60.6Q163.16 62.04 163.16 64.28V66.45H154.68V64.99Q154.68 61.65 155.24 59.03Q155.81 56.41 157.17 54.58Q158.53 52.75 160.88 51.79Q163.23 50.84 166.79 50.84Q169.93 50.84 172.17 51.73Q174.4 52.62 175.79 54.38Q177.19 56.15 177.83 58.8Q178.48 61.46 178.48 64.99V100H169.83V95.17Q169.45 96.57 168.51 97.78Q167.57 99 166.16 99.74Q164.75 100.49 162.94 100.49ZM165.92 93.88Q167.53 93.88 168.51 92.71Q169.48 91.55 169.7 90.35V73.64Q167.76 74.51 166.43 75.27Q165.11 76.03 164.3 76.94Q163.49 77.85 163.13 79.08Q162.77 80.31 162.77 82.09V87.53Q162.77 90.87 163.47 92.37Q164.17 93.88 165.92 93.88ZM197.36 107.29Q193.35 107.35 190.53 106.53Q187.71 105.7 185.41 103.82L188.42 98.41Q190.14 99.51 192.16 100.21Q194.19 100.91 196.55 100.87Q199.01 100.84 200.31 99.16Q201.61 97.47 201.61 94.66V90.8Q200.76 93.23 199.03 94.14Q197.3 95.04 194.84 95.04Q191.4 95.04 189.44 93.23Q187.48 91.42 186.67 88.28Q185.87 85.13 185.87 81.15V65.51Q185.87 61.27 186.71 57.95Q187.55 54.63 189.59 52.72Q191.63 50.81 195.19 50.84Q197.69 50.84 199.32 52.1Q200.96 53.36 201.61 55.73V51.42H210.19V94.01Q210.19 96.89 209.54 99.3Q208.89 101.72 207.4 103.48Q205.91 105.25 203.45 106.23Q200.99 107.22 197.36 107.29ZM198.24 88.54Q199.4 88.54 200.15 87.84Q200.89 87.14 201.25 85.44Q201.61 83.74 201.61 80.7V64.8Q201.61 61.59 200.83 59.68Q200.05 57.77 198.01 57.77Q196.46 57.77 195.71 58.68Q194.97 59.58 194.74 61.15Q194.51 62.72 194.51 64.76V80.76Q194.51 84.36 195.19 86.45Q195.87 88.54 198.24 88.54ZM229.81 100.58Q226.15 100.58 223.81 99.42Q221.46 98.25 220.15 96.05Q218.83 93.85 218.32 90.75Q217.8 87.66 217.8 83.84V65.74Q217.8 62.33 218.49 59.58Q219.19 56.83 220.66 54.89Q222.14 52.94 224.5 51.89Q226.87 50.84 230.2 50.84Q233.6 50.84 235.87 51.87Q238.14 52.91 239.45 54.89Q240.76 56.86 241.33 59.63Q241.89 62.4 241.89 65.9V76.29H226.45V85.85Q226.45 89.38 227 91.51Q227.55 93.65 230.01 93.65Q231.66 93.65 232.36 92.65Q233.05 91.64 233.2 89.88Q233.34 88.11 233.34 85.85V81.57H241.83V84.16Q241.83 88.08 241.36 91.13Q240.89 94.17 239.61 96.28Q238.33 98.38 235.97 99.48Q233.6 100.58 229.81 100.58ZM226.41 71.27H233.34V65.06Q233.34 62.63 233.12 60.96Q232.89 59.29 232.21 58.45Q231.53 57.61 230.14 57.61Q228.42 57.61 227.63 58.61Q226.83 59.61 226.62 61.35Q226.41 63.08 226.41 65.28Z"/></svg>`;
+
+const state = {
+  tab: 'overview',
+  view: 'main',            // 'main' (the tabs) or 'settings', a full view opened from the ⋯ menu
+  range: '30d',
+  measure: 'cost',
+  keysRange: '30d',
+  status: null,
+  report: null,
+  error: null,             // report.get failed (OpenRouter's report, from the plugin)
+  statusError: null,       // status.get failed: the plugin itself can't be reached
+  notice: '',
+  loading: false,
+  refreshing: false,
+  exporting: false,
+  exportMessage: null,    // { ok, text }
+  menu: false,
+  settings: null,
+  settingsErr: null,
+  savedAt: 0,
+  connBusy: false,
+  connRes: null,           // { ok: true, label } | { ok: false, error }
+  keyMsg: null,            // { ok, text }
+  replaceOpen: false,
+  confirmDisc: false,
+  hover: null,             // date range under the pointer: { from, to }
+  pin: null,               // pinned date range: { from, to }
+  pendingPin: null,        // a heatmap day to pin once the wider range has loaded
+  model: null,             // model selected in the list (range mode)
+  keyOpen: null,
+  reportChecked: false,    // OpenRouter's report has been asked for at least once since it was connected
+  ds: null,                // the DeepSeek account, or null when no DeepSeek key is saved
+  dsError: null,           // deepseek.get itself failed (the plugin, not DeepSeek)
+  dsAddOpen: false,
+  dsMsg: null,             // { ok, text }
+  dsConfirm: false,
+  dsChecked: false,        // the DeepSeek account has been asked for at least once
+  dsBusy: false,
+  dsTest: null,            // { ok: true } | { ok: false, error }
+  smallKeys: false,        // show the keys under 1% of spend
+  heatFocus: null,
+  open: { mix: false, heat: false, inactive: false }   // collapsible OpenRouter sections; closed until opened, then remembered
+};
+
+let reqSeq = 0;
+let quietRun = false;          // the running refresh is automatic: no spinner, no dimmed content
+let lastAutoAt = 0;
+const AUTO_STALE_MS = 2 * 60e3;
+const AUTO_GAP_MS = 30e3;
+let dismissed = new Set();
+const pendingAgents = new Map();  // key hash -> label being saved
+
+let devHook = null;           // dev preview only: a state to show once the first report is in
+
+/* ---------- helpers ---------- */
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const groupInt = (s) => String(s).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const errMsg = (e) => (e && e.message) || String(e);
+// An error as the middle of a sentence: "Couldn't X: <reason>. <what to do>" without a doubled full stop.
+const said = (t) => { const x = String(t == null ? '' : t).trim(); return /[.?!…]$/.test(x) ? x : x + '.'; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const round2 = (v) => Math.round(v * 100) / 100;
+const round4 = (v) => Math.round(v * 10000) / 10000;
+const TOK = () => state.measure === 'tokens';
+
+function money(v) {
+  if (v == null || !isFinite(v)) return '—';
+  const a = Math.abs(v);
+  const sign = v < 0 ? '-' : '';
+  if (a !== 0 && a < 0.01) return sign + '$' + a.toFixed(a < 0.001 ? 4 : 3);
+  const [i, f] = a.toFixed(2).split('.');
+  return sign + '$' + groupInt(i) + '.' + f;
+}
+function compact(n) {
+  if (n == null || !isFinite(n)) return '—';
+  const a = Math.abs(n);
+  const sign = n < 0 ? '-' : '';
+  const f = (x, u) => sign + (x >= 100 ? String(Math.round(x)) : x.toFixed(1).replace(/\.0$/, '')) + u;
+  if (a >= 1e9) return f(a / 1e9, 'B');
+  if (a >= 1e6) return f(a / 1e6, 'M');
+  if (a >= 1e3) return f(a / 1e3, 'K');
+  return sign + Math.round(a);
+}
+// Shares: whole percents, one decimal under 10%, "<1%" for slivers.
+const pct = (v) => (v == null || !isFinite(v) ? '—' : v >= 0.995 ? '100%' : v >= 0.095 ? Math.round(v * 100) + '%' : v >= 0.005 ? (v * 100).toFixed(1).replace(/\.0$/, '') + '%' : v > 0 ? '<1%' : '0%');
+const fmtV = (v) => (TOK() ? compact(v) : money(v));
+// DeepSeek balances come in USD or CNY.
+const cur = (v, c) => (c === 'USD' ? money(v) : c === 'CNY' ? money(v).replace('$', '¥') : money(v).replace('$', '') + ' ' + c);
+const splitName = (id) => { const s = String(id == null ? '' : id); const i = s.indexOf('/'); return i < 0 ? ['', s] : [s.slice(0, i + 1), s.slice(i + 1)]; };
+
+const utcToday = () => new Date().toISOString().slice(0, 10);
+function addDays(d, n) {
+  const x = new Date(d + 'T00:00:00Z');
+  x.setUTCDate(x.getUTCDate() + n);
+  return x.toISOString().slice(0, 10);
+}
+const weekday = (d) => new Date(d + 'T00:00:00Z').getUTCDay();
+const dShort = (d) => MONTHS[+d.slice(5, 7) - 1] + ' ' + (+d.slice(8, 10));
+const dLong = (d) => WD[weekday(d)] + ', ' + dShort(d);
+const weekStart = (d) => addDays(d, -((weekday(d) + 6) % 7));
+function relTime(ts) {
+  const t = typeof ts === 'string' ? Date.parse(ts) : ts;
+  if (!isFinite(t)) return '—';
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 45) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + ' min ago';
+  if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+  if (s < 2 * 86400) return 'yesterday';
+  if (s < 2592000) return Math.floor(s / 86400) + ' d ago';
+  return dShort(new Date(t).toISOString().slice(0, 10));
+}
+// "Dec 4, 10:52 AM": a moment in the person's time zone, for when the data went stale.
+const shortTime = (t) => { const d = new Date(t); return isFinite(d) ? MONTHS[d.getMonth()] + ' ' + d.getDate() + ', ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'; };
+const utcDayStartLocal = () => new Date(Date.parse(utcToday() + 'T00:00:00Z')).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+function niceStep(max) {
+  const raw = max / 3, mag = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / mag;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * mag;
+}
+
+/* ---------- prefs and dismissed warnings (per-viewer conveniences only) ---------- */
+
+function loadPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
+    if (RANGES.some(([v]) => v === p.range)) state.range = p.range;
+    if (RANGES.some(([v]) => v === p.keysRange)) state.keysRange = p.keysRange;
+    if (MEASURES.some(([v]) => v === p.measure)) state.measure = p.measure;
+    if (TABS.some(([id]) => id === p.tab)) state.tab = p.tab;
+    if (p.open && typeof p.open === 'object') state.open = { mix: p.open.mix === true, heat: p.open.heat === true, inactive: p.open.inactive === true };
+  } catch (e) { /* storage unavailable: defaults */ }
+  try {
+    const d = JSON.parse(localStorage.getItem(DISMISS_KEY) || '[]');
+    if (Array.isArray(d)) dismissed = new Set(d.filter((x) => typeof x === 'string').slice(-200));
+  } catch (e) { /* storage unavailable: show every warning */ }
+}
+function savePrefs() {
+  try { localStorage.setItem(PREF_KEY, JSON.stringify({ range: state.range, keysRange: state.keysRange, measure: state.measure, tab: state.tab, open: state.open })); } catch (e) { /* ignore */ }
+}
+function saveDismissed() {
+  try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...dismissed].slice(-200))); } catch (e) { /* ignore */ }
+}
+
+/* ---------- host bridge ---------- */
+
+const host = () => window.orca;
+async function req(name, input) {
+  const r = await host().plugin.request(name, input === undefined ? {} : input);
+  if (r && typeof r === 'object' && !Array.isArray(r) && Object.keys(r).length === 1 && 'output' in r) return r.output;
+  return r;
+}
+const openUrl = (url) => Promise.resolve(host().shell && host().shell.openExternal(url)).catch(() => {});
+
+/* ---------- derived data ---------- */
+
+const lowOf = () => (state.settings && state.settings.lowBalanceUsd) || 0;
+const budgetOf = () => (state.settings ? state.settings.monthlyBudgetUsd : state.report ? state.report.monthlyBudgetUsd : 0) || 0;
+const BANNER_COLORS = [['purple', 'Purple'], ['gold', 'Gold'], ['teal', 'Teal'], ['rose', 'Rose'], ['graphite', 'Graphite']];
+const BANNER_STYLES = [['quiet', 'Quiet'], ['coloured', 'Coloured']];
+// The headline sits quietly in the header (fishbone guide §5.1) unless the Banner setting is Coloured.
+const coloured = () => !!(state.settings && state.settings.bannerStyle === 'coloured');
+const bannerClass = () => {
+  const s = state.settings || {};
+  const c = BANNER_COLORS.some(([k]) => k === s.bannerColor) ? s.bannerColor : 'purple';
+  return 'c-' + c + (s.bannerVivid ? ' vivid' : '');
+};
+
+// Which accounts have a saved key. Either alone is enough; neither needs the other.
+const accounts = () => { const a = state.status && state.status.accounts; return { openrouter: !!(a && a.openrouter), deepseek: !!(a && a.deepseek) }; };
+const connected = () => Object.keys(PROVIDERS).filter((p) => accounts()[p]);
+const nameOf = (p) => PROVIDERS[p].name;
+const rejected = (t) => /reject|revoked|unauthori[sz]ed|\b401\b/i.test(String(t || ''));
+const orError = () => state.error || (state.status && state.status.lastError) || '';
+
+// OpenRouter: 'off' (no key), 'loading', 'error' (no report and a reason), or 'ok' (a report, maybe stale).
+function orState() {
+  if (!accounts().openrouter) return 'off';
+  if (state.report) return 'ok';
+  const st = state.status;
+  if (state.reportChecked && !state.loading && (state.error || (st && st.lastError))) return 'error';
+  return 'loading';
+}
+// DeepSeek: 'off', 'loading', 'error' (nothing read yet, and a reason), 'waiting' (no reading yet), 'rejected' or 'ok'.
+function dsState() {
+  if (!accounts().deepseek) return 'off';
+  const ds = state.ds;
+  if (!ds) return state.dsChecked && state.dsError ? 'error' : 'loading';
+  if (ds.authFailed) return 'rejected';
+  if (!ds.balances.length) return ds.error ? 'error' : 'waiting';
+  return 'ok';
+}
+const dsErrorText = () => (state.ds && state.ds.error) || state.dsError || '';
+
+// Runway is short: 3 days or less at the recent rate, or below the low-balance alert (dollars only).
+const orShort = (rep) => { const b = rep.balance; return (b.daysLeft != null && b.daysLeft <= 3) || (lowOf() > 0 && b.remaining < lowOf()); };
+const dsShort = (b) => (b.daysLeft != null && b.daysLeft <= 3) || (b.currency === 'USD' && lowOf() > 0 && b.total < lowOf());
+// The DeepSeek balance in dollars, when there is one: only dollars are added to OpenRouter's.
+const dsUsd = () => { const ds = state.ds; return (ds && !ds.authFailed && ds.balances.find((b) => b.currency === 'USD')) || null; };
+
+// Every balance there is, grouped by currency (CNY is never added to USD), and the shortest runway.
+function balances() {
+  const items = [];
+  const rep = state.report;
+  if (accounts().openrouter && rep) items.push({ p: 'openrouter', currency: 'USD', total: rep.balance.remaining, days: rep.balance.daysLeft, short: orShort(rep) });
+  const ds = state.ds;
+  if (accounts().deepseek && ds && !ds.authFailed) for (const b of ds.balances) items.push({ p: 'deepseek', currency: b.currency, total: b.total, days: b.daysLeft, short: dsShort(b) });
+  const groups = [];
+  for (const it of items) {
+    let g = groups.find((x) => x.currency === it.currency);
+    if (!g) groups.push((g = { currency: it.currency, total: 0, ps: [] }));
+    g.total += it.total;
+    if (!g.ps.includes(it.p)) g.ps.push(it.p);
+  }
+  groups.sort((a, b) => (b.currency === 'USD') - (a.currency === 'USD'));
+  const timed = items.filter((i) => i.days != null);
+  const soonest = timed.length ? timed.reduce((a, b) => (b.days < a.days ? b : a)) : null;
+  return { items, groups, soonest };
+}
+
+// Today and this month across the accounts that count in dollars. DeepSeek's share is an estimate (≈).
+function usdTotals() {
+  const rep = state.report;
+  const du = accounts().deepseek ? dsUsd() : null;
+  const rows = [];
+  if (accounts().openrouter && rep) rows.push({ p: 'openrouter', today: rep.tiles.today, month: rep.tiles.monthToDate, pace: rep.tiles.monthProjected, est: false });
+  if (du) rows.push({ p: 'deepseek', today: du.spentToday, month: du.stats ? du.stats.spentMonth : null, pace: du.stats ? du.stats.projectedMonth : null, est: true });
+  if (!rows.length) return null;
+  const add = (k) => (rows.some((r) => r[k] != null) ? rows.reduce((a, r) => a + (r[k] || 0), 0) : null);
+  // The pace adds each account's projection, or its month so far when it has none (as the worker's alert does).
+  const pace = rows.some((r) => r.pace != null) ? rows.reduce((a, r) => a + (r.pace != null ? r.pace : r.month || 0), 0) : null;
+  return { rows, today: add('today'), month: add('month'), pace, est: rows.some((r) => r.est && (r.today != null || r.month != null)) };
+}
+
+const AGENT_NAMES = ['Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode', 'Copilot', 'Droid', 'Kimi', 'Aider', 'n8n', 'CI'];
+// Hues that stay clear of red and amber, which the panel keeps for warnings.
+const AGENT_HUES = [265, 165, 215, 300, 190, 95, 330, 245];
+const agentHue = (name) => { let h = 7; for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) % 997; return AGENT_HUES[h % AGENT_HUES.length]; };
+const keyName = (k) => k.name || k.label || String(k.hash || '').slice(0, 8) || 'Unnamed key';
+const keySpend = (k, range) => (k.spendByRange ? k.spendByRange[range] : k.spend);
+const RESET = { daily: 'daily', weekly: 'weekly', monthly: 'monthly' };
+const keysNeedLook = (rep) => !!rep && (rep.keys || []).some((k) => !k.disabled && k.health && (k.health.limit || k.health.expiry === 'expiring'));
+const dsNeedsLook = () => { const s = dsState(); const ds = state.ds; return s === 'rejected' || s === 'error' || !!(ds && (ds.available === false || ds.balances.some(dsShort))); };
+const days = (n) => `${n} day${n === 1 ? '' : 's'}`;
+
+// One attention callout per thing worth acting on, for either account. Ids carry what makes them new again.
+function warnings() {
+  const out = [];
+  const today = utcToday();
+  const rep = state.report;
+  if (rep) {
+    const b = rep.balance;
+    if (orShort(rep)) {
+      let text;
+      if (b.daysLeft != null && b.burnPerDay) {
+        const n = Math.round(b.daysLeft);
+        const end = addDays(today, Math.max(0, n));
+        text = b.daysLeft < 1 ? '<b>OpenRouter</b> credits run out today at your recent rate' : `<b>OpenRouter</b> has about ${days(n)} left, until around ${esc(dLong(end))}`;
+      } else text = `<b>OpenRouter</b> credits are below your ${esc(money(lowOf()))} alert`;
+      out.push({ id: 'runway:' + today, tone: b.daysLeft != null && b.daysLeft < 1 ? 'danger' : 'warn', html: text });
+    }
+    for (const k of rep.keys || []) {
+      if (k.disabled) continue;
+      const h = k.health || {};
+      const n = `<b>${esc(keyName(k))}</b>`;
+      if (h.limit === 'exhausted') out.push({ id: `key:${k.hash}:exhausted`, tone: 'danger', html: `${n} has reached its ${esc(money(k.limit))}${k.limitReset ? ' ' + RESET[k.limitReset] : ''} limit` });
+      else if (h.limit === 'near') out.push({ id: `key:${k.hash}:near`, tone: 'warn', html: `${n} has used ${pct(h.usedFraction)} of its ${esc(money(k.limit))}${k.limitReset ? ' ' + RESET[k.limitReset] : ''} limit` });
+      if (h.expiry === 'expiring' && k.expiresAt) out.push({ id: `key:${k.hash}:expiring`, tone: 'warn', html: `${n} expires ${esc(dLong(k.expiresAt.slice(0, 10)))}` });
+      else if (h.expiry === 'expired') out.push({ id: `key:${k.hash}:expired`, tone: 'danger', html: `${n} has expired` });
+    }
+  }
+  const ds = accounts().deepseek ? state.ds : null;
+  if (ds && !ds.authFailed) {
+    if (ds.available === false) out.push({ id: 'ds:empty:' + today, tone: 'danger', html: 'Your <b>DeepSeek</b> balance is used up' });
+    else {
+      const low = ds.balances.find((b) => b.daysLeft != null && b.daysLeft <= 3);
+      const under = ds.balances.find((b) => b.currency === 'USD' && lowOf() > 0 && b.total < lowOf());
+      if (low) out.push({ id: 'ds:runway:' + today, tone: 'warn', html: `<b>DeepSeek</b> has about ${days(Math.max(0, Math.round(low.daysLeft)))} left` });
+      else if (under) out.push({ id: 'ds:low:' + today, tone: 'warn', html: `<b>DeepSeek</b> is below your ${esc(money(lowOf()))} alert` });
+    }
+  }
+  const budget = budgetOf();
+  const t = usdTotals();
+  if (budget > 0 && t && t.month != null && (t.month > budget || (t.pace != null && t.pace > budget))) {
+    const month = MONTHS_LONG[+today.slice(5, 7) - 1];
+    const ap = t.est ? '≈' : '';
+    out.push({ id: 'budget:' + today.slice(0, 7), tone: 'warn', html: t.month > budget
+      ? `${month} spend ${ap}${esc(money(t.month))} is over your ${esc(money(budget))} budget`
+      : `${month} is on pace for ${ap}${esc(money(t.pace))}, over your ${esc(money(budget))} budget` });
+  }
+  return out.filter((w) => !dismissed.has(w.id));
+}
+
+// Chart buckets: one per day, or one per week when All holds a long history.
+function buckets(rep) {
+  const days = rep.daily;
+  if (!(rep.range === 'all' && days.length > WEEKLY_AFTER)) return days.map((d) => ({ from: d.date, to: d.date, total: d.total, byModel: d.byModel, partial: d.partial, week: false }));
+  const out = [];
+  for (const d of days) {
+    const ws = weekStart(d.date);
+    let b = out[out.length - 1];
+    if (!b || b.from !== ws) { b = { from: ws, to: d.date, total: 0, byModel: {}, partial: false, week: true }; out.push(b); }
+    b.to = d.date;
+    b.total += d.total;
+    for (const m in d.byModel) b.byModel[m] = (b.byModel[m] || 0) + d.byModel[m];
+    if (d.partial) b.partial = true;
+  }
+  return out;
+}
+
+// The days a date range covers, merged into one: total, models, mix.
+function aggregate(rep, r) {
+  const ds = rep.daily.filter((d) => d.date >= r.from && d.date <= r.to);
+  const out = { from: r.from, to: r.to, total: 0, byModel: {}, mix: { cachedPrompt: 0, uncachedPrompt: 0, completion: 0, reasoning: 0 }, partial: false, days: ds.length };
+  for (const d of ds) {
+    out.total += d.total;
+    for (const m in d.byModel) out.byModel[m] = (out.byModel[m] || 0) + d.byModel[m];
+    for (const k in out.mix) out.mix[k] += (d.mix && d.mix[k]) || 0;
+    if (d.partial) out.partial = true;
+  }
+  out.todayOnly = out.partial && ds.length === 1;
+  return out;
+}
+const focusRange = () => state.pin || state.hover;
+const rangeLabel = (r) => (r.from === r.to ? dLong(r.from) : 'Week of ' + dShort(r.from));
+// Models and Token mix follow a selected (clicked) day only; hovering changes just the readout.
+const scopeLabel = (rep) => {
+  const f = state.pin;
+  if (f) return f.from === f.to ? dShort(f.from) : 'week of ' + dShort(f.from);
+  return rep.range === 'all' ? 'all time' : 'last ' + RANGE_DAYS[rep.range] + ' days';
+};
+const modelVal = (m) => (TOK() ? m.prompt + m.completion : m.cost);
+
+/* ---------- rendering: header, headline, menu, tabs ---------- */
+
+// "~12 days", read out as "about 12 days".
+const approxDays = (n) => `<span aria-hidden="true">~</span><span class="sr-only">about </span>${days(n)}`;
+
+// The headline (guide §5.1): how much is left and for how long, across the connected accounts, then what needs
+// the person. lead: the money in the main currency; facts: the rest, each with an optional tone (problems in ink).
+function headline() {
+  const { groups, soonest, items } = balances();
+  const many = connected().length > 1;
+  const facts = [];
+  let lead = null;
+  if (groups.length) {
+    const g = groups[0];
+    lead = { total: g.total, currency: g.currency, n: g.ps.length, text: `${cur(g.total, g.currency)} left${g.ps.length > 1 ? ` across ${g.ps.length} accounts` : many ? ' on ' + nameOf(g.ps[0]) : ''}` };
+    for (const o of groups.slice(1)) facts.push({ html: esc(`${cur(o.total, o.currency)} on ${o.ps.map(nameOf).join(' and ')}`) });
+  }
+  if (soonest) {
+    const n = Math.max(0, Math.round(soonest.days));
+    const who = many ? nameOf(soonest.p) + ' ' : '';
+    if (soonest.days < 1) facts.push({ tone: 'danger', html: `${who}runs out today` });
+    else if (soonest.days <= 3) facts.push({ tone: 'warning', html: `${who}${approxDays(n)} left` });
+    // With two accounts the runway is the one that runs out first, so it says whose it is.
+    else facts.push({ html: many ? `${who}${approxDays(n)} left` : approxDays(n) });
+  }
+  for (const it of items) if (it.short && !(it.days != null && it.days <= 3)) facts.push({ tone: 'warning', html: `${nameOf(it.p)} under ${esc(money(lowOf()))}` });
+  const or = orState(), dss = dsState();
+  if (or === 'error') facts.push(rejected(orError()) ? { tone: 'danger', html: 'OpenRouter key rejected' } : { tone: 'warning', html: "Couldn't load OpenRouter" });
+  else if (or === 'ok' && state.report.stale) facts.push({ tone: 'warning', html: 'OpenRouter offline' });
+  if (dss === 'rejected') facts.push({ tone: 'danger', html: 'DeepSeek key rejected' });
+  else if (dss === 'error') facts.push({ tone: 'warning', html: "Couldn't read DeepSeek" });
+  else if (dss === 'waiting' && !lead) facts.push({ html: 'Waiting for the first DeepSeek balance' });
+  else if (state.ds && accounts().deepseek && state.ds.available === false) facts.push({ tone: 'danger', html: 'DeepSeek used up' });
+  else if (dss === 'ok' && state.ds.error) facts.push({ tone: 'warning', html: 'DeepSeek offline' });
+  const loading = !lead && connected().some((p) => (p === 'openrouter' ? or : dss) === 'loading');
+  return { lead, facts, loading };
+}
+
+const factsHtml = (facts, first) => facts.map((f, i) => `<span class="hl-f${f.tone ? ' ink-' + f.tone : ''}">${i || !first ? ', ' : ''}${f.html}</span>`).join('');
+
+function headlineHtml() {
+  const h = headline();
+  if (h.loading) return '<p class="hd-headline"><span class="skel hl-skel" aria-hidden="true"></span><span class="sr-only">Loading balances</span></p>';
+  if (!h.lead && !h.facts.length) return '';
+  return `<p class="hd-headline">${h.lead ? `<span class="hl-pill">${esc(h.lead.text)}</span>` : ''}${factsHtml(h.facts, !h.lead)}</p>`;
+}
+
+// The coloured banner, an option in Settings: the same headline, with the money as the hero number.
+// preview: the copy shown in Settings, hidden from screen readers.
+function bannerHtml(preview) {
+  const h = headline();
+  const attrs = preview ? ' bn-preview" aria-hidden="true"' : '" aria-label="Balance"';
+  let inner;
+  if (!h.lead) inner = h.loading ? '<div class="bn-label">Balance</div><span class="bn-skel" aria-hidden="true"></span><span class="sr-only">Loading balances</span>' : `<div class="bn-label">Balance</div><div class="bn-facts">${factsHtml(h.facts, true)}</div>`;
+  else {
+    const [whole, cents] = cur(h.lead.total, h.lead.currency).split('.');
+    const many = connected().length > 1;
+    const label = h.lead.n > 1 ? `Left across ${h.lead.n} accounts` : many ? 'Left on ' + h.lead.text.split(' on ').pop() : 'Left';
+    inner = `${preview ? '' : '<h2 class="sr-only">Balance</h2>'}<div class="bn-label">${esc(label)}</div>
+      <div class="hero-num">${esc(whole)}${cents ? `<span class="c">.${esc(cents)}</span>` : ''}</div>${h.facts.length ? `<div class="bn-facts">${factsHtml(h.facts, true)}</div>` : ''}`;
+  }
+  return `<section class="banner ${bannerClass()}${attrs}><div class="bn-main">${inner}</div></section>`;
+}
+
+// fishbone guide §5.1: the logo and wordmark with the panel's controls, a context line naming the connected
+// accounts under them, then the headline (unless the coloured banner carries it). Every state of the panel opens with it.
+function headerHtml() {
+  const st = state.status;
+  const ready = !!(st && st.configured);
+  const ctx = !st ? '' : !ready ? 'Not connected yet' : connected().map(nameOf).join(', ');
+  return `<header class="fb-head">
+    <div class="hd-id"><div class="hd-row">${LOGO}<h1 class="hd-title">${WORDMARK}</h1>${ready ? controlsHtml() : ''}</div>${ctx ? `<p class="hd-ctx">${esc(ctx)}</p>` : ''}</div>${ready && !coloured() ? headlineHtml() : ''}
+  </header>`;
+}
+
+function warningsHtml() {
+  const ws = warnings();
+  if (!ws.length) return '';
+  return `<div class="warns" role="list" aria-label="Needs attention">${ws.map((w) => `<div class="attn${w.tone === 'danger' ? ' danger' : ''}" role="listitem">${ICON.warn}<span class="txt">${w.html}</span><button type="button" class="icon-btn x" data-act="dismiss-warn" data-val="${esc(w.id)}" data-fk="dismiss:${esc(w.id)}" aria-label="Dismiss" title="Dismiss">${ICON.x}</button></div>`).join('')}</div>`;
+}
+
+// The ⋯ menu: Settings, topping up each connected account, and OpenRouter's CSV exports.
+function controlsHtml() {
+  const st = state.status;
+  const busy = !quietRun && (state.refreshing || !!(st && st.refreshing));
+  const a = accounts();
+  const item = (act, val, label, k) => `<button role="menuitem" type="button" tabindex="-1" data-act="${act}"${val ? ` data-val="${val}"` : ''} data-fk="menu:${act}${val ? ':' + val : ''}">${label}${k ? `<span class="k">${k}</span>` : ''}</button>`;
+  const sep = '<div class="menu-sep" role="separator"></div>';
+  const top = [a.openrouter ? item('add-credits', '', 'Add OpenRouter credits', ICON.ext) : '', a.deepseek ? item('ds-topup', '', 'Top up DeepSeek', ICON.ext) : ''].join('');
+  const exp = a.openrouter ? item('export', 'daily', 'Export daily spend', 'CSV') + item('export', 'models', 'Export models', 'CSV') + item('export', 'keys', 'Export keys', 'CSV') : '';
+  const menu = state.menu ? `<div class="menu" id="more-menu" role="menu" aria-label="More">${item('settings', '', 'Settings')}${top ? sep + top : ''}${exp ? sep + exp : ''}</div>` : '';
+  return `<div class="hd-ctl">
+    <button type="button" class="icon-btn${busy ? ' spin' : ''}" data-act="refresh" data-fk="refresh" aria-label="Refresh now" title="Refresh"${busy ? ' disabled' : ''}>${ICON.refresh}</button>
+    <div class="menu-wrap"><button type="button" class="icon-btn" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="${state.menu}"${state.menu ? ' aria-controls="more-menu"' : ''} data-act="menu" data-fk="menu"${state.exporting ? ' disabled' : ''}>${state.exporting ? '<span class="spinner" aria-hidden="true"></span>' : ICON.more}</button>${menu}</div>
+  </div>`;
+}
+
+// Underlined tabs (guide §5.9, the W3C tab pattern). A 5px dot marks a tab with something that needs the person.
+function tabsHtml() {
+  const look = { openrouter: keysNeedLook(state.report) || orState() === 'error', deepseek: dsNeedsLook() };
+  const tab = ([id, label]) => {
+    const p = PROVIDERS[id];
+    const sel = state.tab === id;
+    return `<button type="button" role="tab" id="tab-${id}" aria-controls="tabpanel" aria-selected="${sel}" tabindex="${sel ? 0 : -1}" data-act="tab" data-val="${id}" data-fk="tab:${id}">${p ? `<i class="dot ${p.cls}" aria-hidden="true"></i>` : ''}<span>${label}</span>${look[id] ? '<span class="tab-dot" aria-hidden="true"></span><span class="sr-only">, needs attention</span>' : ''}</button>`;
+  };
+  return `<div class="tabs" role="tablist" aria-label="Accounts">${TABS.map(tab).join('')}</div>${state.exportMessage ? `<p class="menu-msg${state.exportMessage.ok ? ' ok' : ''}" role="status">${esc(state.exportMessage.text)}</p>` : ''}`;
+}
+
+/* ---------- rendering: Overview ---------- */
+
+// A stat tile (guide §5.4): the fact, its value, and whether the provider reported it or it is worked out here.
+const tile = (label, value, how, tone) => `<div class="tile${tone ? ' ' + tone : ''}"><div class="k">${label}</div><div class="v">${value}</div><div class="s">${how}</div></div>`;
+const REPORTED = 'Reported';
+const WORKED = 'Worked out';
+// Days left at the 7-day rate, the same for both accounts.
+function daysTile(daysLeft, burn, waitFor) {
+  if (daysLeft != null) {
+    const n = Math.max(0, Math.round(daysLeft));
+    return tile('Days left', (daysLeft <= 3 ? ICON.warn : '') + approxDays(n), WORKED, daysLeft <= 3 ? 'warn' : '');
+  }
+  return burn === 0 ? tile('Days left', 'No spend', 'in 7 days') : tile('Days left', '—', esc(waitFor));
+}
+const later = (inner, label) => `<div class="later" role="status"><span class="sr-only">${esc(label)}</span>${inner}</div>`;
+const skelTiles = (label) => later(`<div class="tiles" aria-hidden="true">${'<div class="tile"><span class="skel" style="display:block;height:46px"></span></div>'.repeat(4)}</div>`, label);
+const pill = (tone, text) => `<span class="badge ${tone}">${esc(text)}</span>`;
+
+// "Couldn't …": what happened, what to do, then Try again (guide §6). acts: extra buttons.
+// A reason that already says what to do ("… Check your internet connection.") is not followed by more advice.
+function errorHtml(what, reason, todo, act, acts) {
+  const advises = /\b(check|replace|try again|install|create)\b/i.test(String(reason || ''));
+  return `<div class="notice err" role="alert"><span><b>Couldn't ${what}.</b> ${reason ? esc(said(reason)) + ' ' : ''}${advises ? '' : todo}</span><button type="button" class="btn" data-act="${act}" data-fk="${act}:try">Try again</button>${acts || ''}</div>`;
+}
+
+// One card per connected account, the same layout for both: Balance, Today, This month, Days left, a status line.
+function acardHtml(p, badge, body, foot) {
+  const pr = PROVIDERS[p];
+  return `<section class="acard" aria-labelledby="ac-${p}">
+    <div class="ac-h"><span class="prov-av ${pr.cls}" aria-hidden="true">${pr.letter}</span><h2 id="ac-${p}">${pr.name}</h2>${badge || ''}<button type="button" class="link ac-more" data-act="tab" data-val="${p}" data-fk="more:${p}" aria-label="${pr.name} details">Details ${ICON.chev}</button></div>
+    ${body}${foot ? `<p class="ac-foot">${foot}</p>` : ''}
+  </section>`;
+}
+
+function orCardHtml() {
+  const s = orState();
+  if (s === 'loading') return acardHtml('openrouter', '', skelTiles('Loading OpenRouter'));
+  if (s === 'error') {
+    const e = orError();
+    return acardHtml('openrouter', pill(rejected(e) ? 'danger' : 'warn', rejected(e) ? 'Key rejected' : 'Unavailable'), errorHtml('load OpenRouter', e, rejected(e) ? 'Replace the key in Settings.' : 'Check your connection, then try again.', 'refresh', rejected(e) ? '<button type="button" class="btn" data-act="go-settings" data-val="openrouter" data-fk="go-settings:or">Replace key</button>' : ''));
+  }
+  const rep = state.report;
+  const b = rep.balance, t = rep.tiles;
+  const active = (rep.keys || []).filter((k) => !k.disabled && !(k.health && k.health.expiry === 'expired')).length;
+  const tiles = `<div class="tiles">
+      ${tile('Balance', esc(money(b.remaining)), REPORTED, orShort(rep) ? 'warn' : '')}
+      ${tile('Today', esc(money(t.today)), REPORTED)}
+      ${tile('This month', esc(money(t.monthToDate)), REPORTED)}
+      ${daysTile(b.daysLeft, b.burnPerDay, 'after more history')}
+    </div>`;
+  const parts = [];
+  parts.push(`${active} active key${active === 1 ? '' : 's'}`);
+  if (t.monthProjected != null) parts.push(`on pace for ~${esc(money(t.monthProjected))} this month`);
+  return acardHtml('openrouter', rep.stale ? pill('warn', 'Offline') : '', tiles, parts.join(' · '));
+}
+
+function dsCardHtml() {
+  const s = dsState();
+  const ds = state.ds;
+  if (s === 'loading') return acardHtml('deepseek', '', skelTiles('Loading DeepSeek'));
+  if (s === 'error') return acardHtml('deepseek', pill('warn', 'Unavailable'), errorHtml('read the DeepSeek balance', dsErrorText(), 'Check your connection, then try again.', 'ds-retry'));
+  if (s === 'waiting') return acardHtml('deepseek', '', waitingHtml());
+  const rej = s === 'rejected';
+  const blocks = ds.balances.map((b) => {
+    const st = b.stats || {};
+    const c = b.currency;
+    const approx = (v) => (v == null ? '—' : '≈' + esc(cur(v, c)));
+    return `${ds.balances.length > 1 ? `<p class="fine ac-cur">${esc(c)}</p>` : ''}<div class="tiles">
+      ${tile('Balance', esc(cur(b.total, c)), REPORTED, dsShort(b) || ds.available === false ? 'warn' : '')}
+      ${tile('Today', approx(b.spentToday), WORKED)}
+      ${tile('This month', approx(st.spentMonth), WORKED)}
+      ${daysTile(b.daysLeft, b.burnPerDay, 'after 12 h of readings')}
+    </div>`;
+  }).join('');
+  const parts = [];
+  if (!rej) parts.push(ds.available === false ? `<span class="ink-danger">${ICON.alert} Used up: calls are refused</span>` : `<span class="ink-success">${ICON.check} Can make calls</span>`);
+  if (ds.updatedAt) parts.push(`<span data-rel="${ds.updatedAt}" data-prefix="${rej || ds.error ? 'last read ' : 'read '}">${rej || ds.error ? 'last read ' : 'read '}${relTime(ds.updatedAt)}</span>`);
+  const fix = rej ? `<div class="notice err" role="alert"><span>Replace the key in Settings to read the balance again.</span><button type="button" class="btn" data-act="go-settings" data-val="deepseek" data-fk="go-settings:ds">Replace key</button></div>` : '';
+  return acardHtml('deepseek', rej ? pill('danger', 'Key rejected') : ds.available === false ? pill('danger', 'Used up') : ds.error ? pill('warn', 'Offline') : '', fix + blocks, parts.join(' · '));
+}
+
+// DeepSeek connected, no balance read yet (guide §6, empty).
+function waitingHtml() {
+  const mins = (state.settings && state.settings.refreshMinutes) || 5;
+  return `<div class="empty">${ICON.wallet}<h3>Waiting for the first balance reading</h3><p>DeepSeek's balance is read every ${mins} minute${mins === 1 ? '' : 's'}; spend and days left are worked out from how it moves.</p><button type="button" class="btn" data-act="ds-retry" data-fk="ds-retry:waiting">Read it now</button></div>`;
+}
+
+// Today and this month across accounts, in dollars, with the monthly budget on the combined month.
+// With one account, its card already says all this: only the budget meter (when set) is left to show.
+function combinedHtml() {
+  const t = usdTotals();
+  const budget = budgetOf();
+  const many = connected().length > 1;
+  if (!t || (!many && !(budget > 0))) return '';
+  const month = MONTHS_LONG[+utcToday().slice(5, 7) - 1];
+  let meter = '';
+  if (budget > 0 && t.month != null) {
+    const proj = t.pace;
+    const over = t.month > budget || (proj != null && proj > budget);
+    const w = (v) => Math.min(100, Math.max(0, (v / budget) * 100)).toFixed(1);
+    const ap = t.est ? '≈' : '';
+    meter = `<div class="budget${over ? ' over' : ''}">
+      <div class="meter" role="meter" aria-label="Monthly budget used" aria-valuemin="0" aria-valuemax="${budget}" aria-valuenow="${round2(Math.min(budget, t.month))}" aria-valuetext="${esc(ap + money(t.month) + ' of ' + money(budget))}">${proj != null ? `<i class="proj" style="width:${w(proj)}%"></i>` : ''}<i class="now${over ? ' warn' : ''}" style="width:${w(t.month)}%"></i></div>
+      <div class="row"><span>Budget ${esc(money(budget))}</span><span>${proj != null ? 'pace ~' + esc(money(proj)) + ' · ' : ''}${over ? 'over budget' : 'within budget'}</span></div>
+    </div>`;
+  }
+  if (!many) return meter ? `<section class="ucard" aria-labelledby="h-budget"><div class="sec-h"><h2 id="h-budget">Monthly budget <span class="scope">· ${esc(month)}</span></h2><span class="side">${t.est ? '≈' : ''}${esc(money(t.month))} so far</span></div>${meter}</section>` : '';
+  const v = (k) => (t[k] == null ? '—' : (t.est ? '≈' : '') + esc(money(t[k])));
+  const other = (state.ds && accounts().deepseek && !state.ds.authFailed ? state.ds.balances : []).filter((b) => b.currency !== 'USD');
+  const otherLine = other.map((b) => `<p class="fine">DeepSeek in ${esc(b.currency)} isn't added to dollars: ${b.spentToday == null ? '—' : '≈' + esc(cur(b.spentToday, b.currency))} today, ${b.stats && b.stats.spentMonth != null ? '≈' + esc(cur(b.stats.spentMonth, b.currency)) : '—'} this month.</p>`).join('');
+  const tip = `Days follow UTC; for you a new day starts at ${utcDayStartLocal()}.${t.est ? " DeepSeek's share is worked out from its balance (≈)." : ''}`;
+  return `<section class="ucard" aria-labelledby="h-all">
+    <div class="sec-h"><h2 id="h-all">All accounts <span class="scope">· in dollars</span></h2></div>
+    <div class="pair" title="${esc(tip)}">
+      <div><div class="label">Today</div><div class="v">${v('today')}</div><div class="s">so far, UTC day</div></div>
+      <div><div class="label">${esc(month)}</div><div class="v">${v('month')}</div><div class="s">${t.pace != null ? 'on pace for ~' + esc(money(t.pace)) : 'so far, UTC month'}</div></div>
+    </div>${meter}${t.est ? `<p class="fine">${t.rows.length > 1 ? 'Adds up ' + t.rows.map((r) => nameOf(r.p)).join(' and ') + "; DeepSeek's share is worked out from its balance (≈)." : "Worked out from DeepSeek's balance (≈)."}</p>` : ''}${otherLine}
+  </section>`;
+}
+
+// Accounts that couldn't be read just now but still have their last data (guide §6, stale): one callout for both.
+function staleOverviewHtml() {
+  const out = [];
+  if (orState() === 'ok' && state.report.stale) out.push(`OpenRouter since ${esc(shortTime(state.report.stale.since))}`);
+  if (dsState() === 'ok' && state.ds.error) out.push(`DeepSeek${state.ds.updatedAt ? ' since ' + esc(shortTime(state.ds.updatedAt)) : ''}`);
+  if (!out.length) return '';
+  return `<div class="notice warn" role="status"><span>Offline: ${out.join(', ')}. Showing cached data.</span><button type="button" class="btn" data-act="refresh" data-fk="refresh:stale-all">Try again</button></div>`;
+}
+
+function overviewHtml() {
+  const cards = connected().map((p) => (p === 'openrouter' ? orCardHtml() : dsCardHtml())).join('');
+  return `${staleOverviewHtml()}${warningsHtml()}<div class="acards${connected().length > 1 ? ' two' : ''}">${cards}</div>${combinedHtml()}`;
+}
+
+/* ---------- rendering: OpenRouter ---------- */
+
+function readoutHtml(rep) {
+  const f = focusRange();
+  if (f) {
+    const a = aggregate(rep, f);
+    const pending = TOK() && a.todayOnly;
+    const n = Object.keys(a.byModel).length;
+    const meta = pending ? 'Today · token counts arrive after the UTC day ends' : rangeLabel(f) + (a.partial ? ' · so far' : ` · ${n} model${n === 1 ? '' : 's'}`);
+    return `<div class="readout" aria-live="polite"><span class="v">${pending ? '—' : esc(fmtV(a.total))}</span><span class="m">${esc(meta)}</span>${state.pin ? `<button type="button" class="pin" data-act="unpin" data-fk="unpin" aria-label="Clear the selected day">${esc(f.from === f.to ? dShort(f.from) : 'Week')} ✕</button>` : ''}</div>`;
+  }
+  const done = rep.daily.filter((d) => !d.partial);
+  const total = done.reduce((s, d) => s + d.total, 0);
+  let label = TOK() ? 'tokens · ' : '';
+  label += rep.range === 'all' ? (done.length ? 'since ' + dShort(done[0].date) : 'all time') : 'last ' + RANGE_DAYS[rep.range] + ' days';
+  const c = rep.comparison;
+  if (c && !TOK()) {
+    const r = c.previous > 0 ? c.current / c.previous : null;
+    if (c.changePercent == null) label += ' · new spend';
+    else if (r != null && r >= 1.5) label += ` · ${r.toFixed(1)}× the previous ${c.days}`;
+    else if (Math.round(c.changePercent) === 0) label += ' · same as the previous ' + c.days;
+    else label += ` · ${c.changePercent > 0 ? '↑' : '↓'} ${Math.abs(Math.round(c.changePercent))}% vs previous ${c.days}`;
+  } else if (!TOK() && rep.range !== 'all') label += ' · comparison after more history';
+  return `<div class="readout"><span class="v">${esc(fmtV(total))}</span><span class="m">${esc(label)}</span></div>`;
+}
+
+function modelsHtml(rep) {
+  const f = state.pin;
+  const head = (side) => `<div class="sec-h"><h2 id="h-models">Models <span class="scope">· ${esc(scopeLabel(rep))}</span></h2><span class="side">${side}</span></div>`;
+  if (f) {
+    const a = aggregate(rep, f);
+    if (a.todayOnly) return head('') + `<div class="mbox"><p class="note-row">OpenRouter reports a UTC day's per-model split after the day ends. Today's ${esc(money(rep.tiles.today))} so far comes from your key totals.</p></div>`;
+    const ranked = Object.entries(a.byModel).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]);
+    const total = ranked.reduce((s, [, v]) => s + v, 0);
+    const rows = ranked.map(([id, v]) => {
+      const [vd, nm] = splitName(id);
+      return `<li><div class="mrow" title="${esc(id)}"><span class="n"><span class="vd">${esc(vd)}</span>${esc(nm)}</span><span class="val">${esc(fmtV(v))}</span><span class="pct">${pct(total ? v / total : 0)}</span><span class="bar" aria-hidden="true"><i style="width:${Math.max(1, total ? (v / total) * 100 : 0).toFixed(1)}%"></i></span></div></li>`;
+    }).join('');
+    return head(`${ranked.length} used`) + `<div class="mbox"><ul class="mlist">${rows || '<li class="note-row">No usage on this day.</li>'}</ul></div>`;
+  }
+  const list = rep.models.slice().sort((x, y) => modelVal(y) - modelVal(x));
+  const total = list.reduce((s, m) => s + modelVal(m), 0);
+  const rows = list.map((m) => {
+    const [vd, nm] = splitName(m.name);
+    const v = modelVal(m);
+    const open = state.model === m.name;
+    return `<li><button type="button" class="mrow" aria-expanded="${open}" data-act="model" data-val="${esc(m.name)}" data-fk="model:${esc(m.name)}" title="${esc(m.name)}">
+      <span class="n"><span class="vd">${esc(vd)}</span>${esc(nm)}</span><span class="val">${esc(fmtV(v))}</span><span class="pct">${pct(total ? v / total : 0)}</span>
+      <span class="bar" aria-hidden="true"><i style="width:${Math.max(1, total ? (v / total) * 100 : 0).toFixed(1)}%"></i></span></button>${open ? modelDetailHtml(rep, m) : ''}</li>`;
+  }).join('');
+  return head(`${list.length} used`) + `<div class="mbox" tabindex="-1"><ul class="mlist">${rows || '<li class="note-row">No models in this range.</li>'}</ul></div>`;
+}
+
+function modelDetailHtml(rep, m) {
+  let delta = '—';
+  if (m.previousCost != null) delta = m.previousCost < 0.005 ? (m.cost > 0 ? 'new' : '—') : `${m.cost >= m.previousCost ? '↑' : '↓'} ${Math.abs(Math.round((m.cost / m.previousCost - 1) * 100))}%`;
+  const tok = m.prompt + m.completion;
+  const cells = [
+    ['Requests', groupInt(Math.round(m.requests))],
+    ['Per request', m.requests > 0 ? money(m.cost / m.requests) : '—'],
+    ['vs previous', delta],
+    ['Tokens in / out', tok > 0 ? compact(m.prompt) + ' / ' + compact(m.completion) : '—'],
+    ['Cache hit', m.prompt > 0 ? pct(m.cached / m.prompt) : '—'],
+    ['Per 1M tokens', m.costPerMTok == null ? '—' : money(m.costPerMTok)]
+  ];
+  return `<div class="mdetail"><div class="kv">${cells.map(([k, v]) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join('')}</div>${tok === 0 ? '<p class="note-row" style="padding-bottom:0">No token counts: this model is billed another way, such as per minute of audio.</p>' : ''}</div>`;
+}
+
+// A section header that opens and closes its card. The title stays an h2; the button inside it carries the state.
+function collHead(key, id, title, scope, side, sideId) {
+  const open = !!state.open[key];
+  return `<div class="sec-h coll-h"><h2 id="${id}"><button type="button" class="coll" data-act="toggle" data-val="${key}" data-fk="toggle:${key}" aria-expanded="${open}" aria-controls="b-${key}">${ICON.chev}<span>${title}</span>${scope ? ` <span class="scope">· ${esc(scope)}</span>` : ''}</button></h2><span class="side"${sideId ? ` id="${sideId}" aria-live="polite"` : ''}>${side}</span></div>`;
+}
+
+function mixHtml(rep) {
+  const f = state.pin;
+  const head = (side) => collHead('mix', 'h-mix', 'Token mix', scopeLabel(rep), side);
+  let x = rep.mix;
+  if (f) {
+    const a = aggregate(rep, f);
+    if (a.todayOnly) return head('') + (state.open.mix ? '<p class="note-row" id="b-mix">Token counts for today arrive after the UTC day ends.</p>' : '');
+    x = a.mix;
+  }
+  const prompt = x.cachedPrompt + x.uncachedPrompt;
+  if (prompt + x.completion === 0) return head('') + (state.open.mix ? `<p class="note-row" id="b-mix">No tokens ${f ? 'on this day' : 'in this range'}.</p>` : '');
+  if (!state.open.mix) return head(prompt > 0 ? pct(x.cachedPrompt / prompt) + ' cache hit' : '');
+  const ratio = x.completion > 0 ? prompt / x.completion : null;
+  const cell = (k, v, s) => `<div><div class="k">${k}</div><div class="v">${esc(compact(v))}</div><div class="s">${esc(s)}</div></div>`;
+  return head(compact(prompt + x.completion) + ' tokens') + `<div id="b-mix"><div class="quad-top">${prompt > 0 ? `<span><b>${pct(x.cachedPrompt / prompt)}</b> cache hit</span>` : ''}${ratio != null ? `<span>·</span><span><b>${ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)}:1</b> prompt to output</span>` : ''}</div>
+    <div class="quad">
+      ${cell('Cached prompt', x.cachedPrompt, prompt ? pct(x.cachedPrompt / prompt) + ' of prompt' : '')}
+      ${cell('Uncached prompt', x.uncachedPrompt, prompt ? pct(x.uncachedPrompt / prompt) + ' of prompt' : '')}
+      ${cell('Completion', x.completion, x.reasoning > 0 ? 'includes reasoning' : 'output tokens')}
+      ${cell('Reasoning', x.reasoning, x.completion ? pct(x.reasoning / x.completion) + ' of completion' : '')}
+    </div></div>`;
+}
+
+// A balance line over the last readings, drawn in a 100x28 box that stretches to the card's width; '' under 6 hours.
+function sparkHtml(hist, currency) {
+  if (!hist || hist.length < 3) return '';
+  const t0 = hist[0].t, span = hist[hist.length - 1].t - t0;
+  if (span < 6 * 3600e3) return '';
+  const vals = hist.map((h) => h.total), lo = Math.min(...vals), hi = Math.max(...vals), rng = hi - lo;
+  const X = (t) => ((t - t0) / span) * 100, Y = (v) => (rng > 0 ? 26 - ((v - lo) / rng) * 24 : 14);
+  const pts = hist.map((h) => `${X(h.t).toFixed(2)},${Y(h.total).toFixed(2)}`);
+  const lasted = span < 36 * 3600e3 ? Math.max(1, Math.round(span / 3600e3)) + ' hours' : Math.round(span / 86400e3) + ' days';
+  const from = cur(vals[0], currency), to = cur(vals[vals.length - 1], currency);
+  return `<div class="ds-spark-h"><span>Last ${esc(lasted)}</span><span>${esc(from)} → ${esc(to)}</span></div>
+    <svg class="ds-spark" viewBox="0 0 100 28" preserveAspectRatio="none" role="img" aria-label="${esc('Balance over the last ' + lasted + ', from ' + from + ' to ' + to)}"><path class="area" d="M${pts[0]} L${pts.join(' L')} L100,28 L0,28 Z"/><path class="line" d="M${pts.join(' L')}"/></svg>`;
+}
+
+// Spend per UTC day over the last two weeks, as bars. Worked out from the balance dropping, so every bar is an estimate.
+function dsBarsHtml(daily, currency) {
+  if (!daily || !daily.some((d) => d.spent > 0)) return '';
+  const max = Math.max(...daily.map((d) => d.spent));
+  const bars = daily.map((d, i) => `<i class="${i === daily.length - 1 ? 'now' : ''}" style="height:${Math.max(4, (d.spent / max) * 100).toFixed(1)}%" title="${esc(dShort(d.date))}: ≈${esc(cur(d.spent, currency))}"></i>`).join('');
+  return `<div class="ds-bars" role="img" aria-label="Estimated spend per day over the last 14 days, up to ${esc(cur(max, currency))} a day">${bars}</div>
+    <div class="ds-bars-x"><span>${esc(dShort(daily[0].date))}</span><span>Today</span></div>`;
+}
+
+// A short list of label and value rows under a small heading.
+function kvList(title, tag, rows) {
+  const shown = rows.filter((r) => r[1] != null);
+  if (!shown.length) return '';
+  return `<div class="kvl"><div class="kvl-h"><span>${title}</span>${tag ? `<span class="kvl-tag">${tag}</span>` : ''}</div>${shown.map(([k, v]) => `<div class="kvl-r"><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>`;
+}
+
+// Six facts in a grid, the same shape on both provider tabs. Each says whether it is reported or worked out here.
+const cell = (k, v, sub, tone, tip) => `<div${tone ? ` class="${tone}"` : ''}${tip ? ` title="${esc(tip)}"` : ''}><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
+const daysCell = (daysLeft, burn, waitFor) => {
+  if (daysLeft != null) { const n = Math.max(0, Math.round(daysLeft)); return cell('Days left', (daysLeft <= 3 ? ICON.warn : '') + approxDays(n), 'Worked out', daysLeft <= 3 ? 'warn' : '', 'At the mean daily spend of the last 7 days'); }
+  return burn === 0 ? cell('Days left', 'No spend', 'in the last 7 days') : cell('Days left', '—', esc(waitFor));
+};
+const sumHead = (id, title, side) => `<div class="sec-h"><h2 id="${id}">${title}</h2>${side ? `<span class="side">${side}</span>` : ''}</div>`;
+const skelCards = (label) => later(`<div class="skel-stack" aria-hidden="true"><span class="skel" style="height:132px"></span><span class="skel" style="height:180px"></span><span class="skel" style="height:120px"></span></div>`, label);
+
+const SECRET_NOTE = "The key is verified once, then kept in Orca's encrypted secret store. The panel never sees it, and nothing is ever changed on the account.";
+const CONNECT = {
+  openrouter: ['Reads your credits, your spend and tokens by day and model, and your API keys with their limits.', 'Needs a <strong>management key</strong> (OpenRouter Settings › Management Keys).'],
+  deepseek: ['Reads your balance and whether it can make calls. DeepSeek reports nothing else, so spend and days left are worked out here from how the balance moves (≈).', 'Needs a DeepSeek <strong>API key</strong>.'],
+};
+// "Connect OpenRouter" / "Connect DeepSeek": what it reads, where the key goes, and its own key form.
+function connectHtml(p) {
+  const pr = PROVIDERS[p];
+  return `<section class="ucard connect" aria-labelledby="h-conn-${p}">
+    <div class="ac-h"><span class="prov-av ${pr.cls}" aria-hidden="true">${pr.letter}</span><h2 id="h-conn-${p}">Connect ${pr.name}</h2></div>
+    <p class="c-what">${CONNECT[p][0]}</p><p class="c-what">${CONNECT[p][1]}</p>
+    ${p === 'openrouter' ? keyFormHtml() : dsFormHtml()}
+    <p class="fine">${SECRET_NOTE}</p>
+  </section>`;
+}
+
+// OpenRouter connected but nothing spent yet (guide §6, empty).
+function orEmptyHtml() {
+  const mins = (state.settings && state.settings.refreshMinutes) || 5;
+  return `<section class="ucard"><div class="empty">${ICON.chart}<h3>No spend recorded yet</h3><p>Spend, tokens and models show here after your first request through OpenRouter. It's checked every ${mins} minute${mins === 1 ? '' : 's'}.</p><button type="button" class="btn" data-act="refresh" data-fk="refresh:empty">Refresh now</button></div></section>`;
+}
+
+const staleOrHtml = (rep) => (rep.stale ? `<div class="notice warn" role="status"><span>OpenRouter offline since ${esc(shortTime(rep.stale.since))}. Showing cached data. ${esc(said(rep.stale.error))}</span><button type="button" class="btn" data-act="refresh" data-fk="refresh:stale">Try again</button>${rejected(rep.stale.error) ? '<button type="button" class="btn" data-act="go-settings" data-val="openrouter" data-fk="go-settings:stale">Replace key</button>' : ''}</div>` : '');
+
+function openrouterHtml() {
+  const s = orState();
+  if (s === 'off') return connectHtml('openrouter');
+  if (s === 'loading') return skelCards('Loading OpenRouter');
+  if (s === 'error') {
+    const e = orError();
+    return errorHtml('load OpenRouter', e, rejected(e) ? 'Replace the key in Settings.' : 'It tries again on its own; check your connection, or try now.', 'refresh', rejected(e) ? '<button type="button" class="btn" data-act="go-settings" data-val="openrouter" data-fk="go-settings:or-tab">Replace key</button>' : '');
+  }
+  const rep = state.report;
+  const b = rep.balance, t = rep.tiles;
+  // The last 7 completed UTC days of spend, as OpenRouter's activity reports it (BYOK per the setting).
+  // Credits are a different thing: BYOK spend uses none, so the credit rate can be 0 while you spend.
+  const from7 = addDays(utcToday(), -7);
+  const days7 = rep.heatmap.filter((h) => h.date >= from7 && h.date < utcToday());
+  const spent7 = days7.length ? days7.reduce((s, h) => s + h.cost, 0) : null;
+  const seg = (list, cur, act, label) => `<div class="seg sm" role="radiogroup" aria-label="${label}">${list.map(([v, l]) => `<button type="button" role="radio" aria-checked="${cur === v}" tabindex="${cur === v ? 0 : -1}" data-act="${act}" data-val="${v}" data-fk="${act}:${v}">${l}</button>`).join('')}</div>`;
+  const summary = `<section class="ucard" aria-labelledby="h-or-sum">${sumHead('h-or-sum', 'Balance and spend', 'from OpenRouter')}
+    <div class="grid6">
+      ${cell('Balance', esc(money(b.remaining)), 'Reported', orShort(rep) ? 'warn' : '')}
+      ${cell('Today', esc(money(t.today)), 'Reported', '', `From your key totals. Days follow UTC; for you a new day starts at ${utcDayStartLocal()}.`)}
+      ${b.daysLeft == null && b.burnPerDay === 0 && spent7 ? cell('Days left', 'Credits unused', 'in the last 7 days', '', 'Your recent spend used no credits, for example BYOK requests, so the credits are not running down.') : daysCell(b.daysLeft, b.burnPerDay, 'after more history')}
+      ${cell('Last 7 days', spent7 != null ? esc(money(spent7)) : '—', 'Reported', '', 'Spend on the last 7 completed UTC days, from OpenRouter\'s activity')}
+      ${cell('This month', esc(money(t.monthToDate)), t.monthProjected != null ? 'pace ~' + esc(money(t.monthProjected)) : 'Reported')}
+      ${cell('Credits a day', b.burnPerDay != null ? esc(money(b.burnPerDay)) : '—', 'Worked out', '', 'The mean daily credit use of the last 7 days; BYOK spend uses no credits')}
+    </div></section>`;
+  const quiet = !rep.models.length && !rep.daily.some((d) => d.total > 0) && !rep.heatmap.some((h) => h.cost > 0) && !t.today;
+  const usage = quiet ? orEmptyHtml() : `
+    <section class="ucard" aria-labelledby="h-spend">
+      <div class="sec-h"><h2 id="h-spend">${TOK() ? 'Tokens' : 'Spend'}</h2><div class="ctl">${seg(RANGES, state.range, 'range', 'Range')}${seg(MEASURES, state.measure, 'measure', 'Measure')}</div></div>
+      <div id="u-readout">${readoutHtml(rep)}</div>
+      <svg class="chart${state.model ? ' sel' : ''}" role="group" aria-label="${TOK() ? 'Daily tokens' : 'Daily spend'}. Arrow keys move, Enter selects a day."></svg>
+    </section>
+    <section class="ucard" aria-labelledby="h-models" id="u-models">${modelsHtml(rep)}</section>
+    <section class="ucard" aria-labelledby="h-mix" id="u-mix">${mixHtml(rep)}</section>
+    <section class="ucard" aria-labelledby="h-heat">
+      ${collHead('heat', 'h-heat', 'Activity', '26 weeks', '', 'heat-ro')}
+      ${state.open.heat ? `<div id="b-heat"><svg class="heat" role="grid" aria-label="Daily ${TOK() ? 'tokens' : 'spend'} for 26 weeks. Arrow keys move, Enter selects a day."></svg>
+      <div class="heat-foot"><span class="scale" aria-hidden="true">Less <i style="background:var(--h0)"></i><i style="background:var(--h1)"></i><i style="background:var(--h2)"></i><i style="background:var(--h3)"></i><i style="background:var(--h4)"></i> More</span><span>Click a day to select it</span></div></div>` : ''}
+    </section>`;
+  return `${staleOrHtml(rep)}${summary}${usage}${keysHtml(rep)}`;
+}
+
+// DeepSeek reports a balance, not usage: everything about spending is worked out from how the balance moves
+// between the readings each refresh takes. The view says which is which.
+function deepseekHtml() {
+  const s = dsState();
+  if (s === 'off') return connectHtml('deepseek');
+  if (s === 'loading') return skelCards('Loading DeepSeek');
+  const mins = (state.settings && state.settings.refreshMinutes) || 5;
+  const note = `DeepSeek only reports your balance, so spend is worked out from how it drops between readings, taken every ${mins} minute${mins === 1 ? '' : 's'}. Top-ups are not counted as spend. Figures marked ≈ are estimates, and start from the day tracking began.`;
+  const ds = state.ds;
+  const upd = ds && ds.updatedAt ? `<span data-rel="${ds.updatedAt}" data-prefix="Read ">Read ${relTime(ds.updatedAt)}</span>` : '';
+  const about = (inner) => `<section class="ucard" aria-labelledby="h-ds-about">${sumHead('h-ds-about', 'What DeepSeek reports')}${inner || ''}
+    <p class="ds-note">${esc(note)}</p>
+    <div class="ds-foot"><span class="fine">${upd}${ds && ds.label ? (upd ? ' · ' : '') + esc(ds.label) : ''}</span><button type="button" class="link" data-act="ds-topup" data-fk="ds-topup">Top up ${ICON.ext}</button></div></section>`;
+  if (s === 'error') return errorHtml('read the DeepSeek balance', dsErrorText(), 'Check your connection, then try again.', 'ds-retry') + about();
+  if (s === 'waiting') return `<section class="ucard">${waitingHtml()}</section>` + about();
+  const rej = s === 'rejected';
+  let h = '';
+  if (rej) h += `<div class="notice err" role="alert"><span><b>DeepSeek rejected the saved key.</b> Replace it in Settings to read the balance again.${ds.balances.length ? ' Showing the last reading.' : ''}</span><button type="button" class="btn" data-act="go-settings" data-val="deepseek" data-fk="go-settings:ds-tab">Replace key</button></div>`;
+  else if (ds.error) h += `<div class="notice warn" role="status"><span>Couldn't read DeepSeek${ds.updatedAt ? ' since ' + esc(shortTime(ds.updatedAt)) : ''}. Showing the last reading. ${esc(said(ds.error))}</span><button type="button" class="btn" data-act="ds-retry" data-fk="ds-retry:stale">Try again</button></div>`;
+  const many = ds.balances.length > 1;
+  h += ds.balances.map((b, i) => {
+    const st = b.stats || {};
+    const c = b.currency;
+    const approx = (v) => (v == null ? '—' : '≈' + esc(cur(v, c)));
+    const avail = rej ? '' : ds.available === false ? pill('danger', 'Used up') : `<span class="badge ok">Can make calls</span>`;
+    const sum = `<section class="ucard" aria-labelledby="h-ds-sum-${i}"><div class="sec-h"><h2 id="h-ds-sum-${i}">Balance and spend${many ? ` <span class="scope">· ${esc(c)}</span>` : ''}</h2>${avail}</div>
+      <div class="grid6">
+        ${cell('Balance', esc(cur(b.total, c)), 'Reported', dsShort(b) || ds.available === false ? 'warn' : '')}
+        ${cell('Today', approx(b.spentToday), 'Worked out', '', `How much the balance dropped since the UTC day began (${utcDayStartLocal()} for you), top-ups ignored`)}
+        ${daysCell(b.daysLeft, b.burnPerDay, 'after 12 h of readings')}
+        ${cell('Last 7 days', approx(st.spent7d), 'Worked out')}
+        ${cell('This month', approx(st.spentMonth), st.projectedMonth != null ? 'pace ≈' + esc(cur(st.projectedMonth, c)) : 'Worked out')}
+        ${cell('A day', approx(b.burnPerDay), 'Worked out', '', 'The mean daily drop of the balance over the last 7 days')}
+      </div></section>`;
+    const total = (st.daily || []).reduce((a, d) => a + d.spent, 0);
+    const bars = dsBarsHtml(st.daily, c);
+    const perDay = `<section class="ucard" aria-labelledby="h-ds-day-${i}">${sumHead(`h-ds-day-${i}`, `Spend per day <span class="scope">· ≈ last 14 days</span>`, bars ? '≈' + esc(cur(total, c)) + ' in all' : '')}
+      ${bars || '<div class="empty sm"><h3>No spend recorded yet</h3><p>Days appear here once the balance drops between two readings.</p></div>'}</section>`;
+    const spark = sparkHtml(b.history, c);
+    const trend = `<section class="ucard" aria-labelledby="h-ds-trend-${i}">${sumHead(`h-ds-trend-${i}`, 'Balance trend')}
+      ${spark || '<p class="note-row">Waiting for more readings: the trend shows after 6 hours of them.</p>'}</section>`;
+    return sum + perDay + trend;
+  }).join('');
+  const lists = ds.balances.map((b) => {
+    const st = b.stats || {};
+    const c = b.currency;
+    const fromDs = kvList('From DeepSeek' + (many ? ' · ' + esc(c) : ''), '', [
+      ['Can make calls', ds.available === false ? 'No, used up' : ds.available == null ? null : 'Yes'],
+      ['Balance', cur(b.total, c)],
+      ['Topped up', cur(b.toppedUp, c)],
+      ['Granted', cur(b.granted, c)],
+    ]);
+    const worked = kvList('Worked out here', 'estimates', [
+      ['Runs out around', st.runsOutOn ? dLong(st.runsOutOn) : null],
+      ['Top-ups seen, 30 days', st.toppedUp30d > 0 ? cur(st.toppedUp30d, c) : 'None'],
+      ['Tracking since', st.trackedSince ? dLong(st.trackedSince) : null],
+    ]);
+    return `<div class="kvl-2">${fromDs}${worked}</div>`;
+  }).join('');
+  return h + about(lists);
+}
+/* ---------- chart and heatmap (drawn after layout, at the real width) ---------- */
+
+function drawChart() {
+  const rep = state.report;
+  const svg = $('#app .chart');
+  if (!svg || !rep) return;
+  const bs = buckets(rep);
+  const W = Math.max(200, Math.round(svg.getBoundingClientRect().width)), H = 132;
+  const L = TOK() ? 34 : 34, R = 4, T = 8, B = 18;
+  if (!bs.length) { svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = `<text class="tick" x="${W / 2}" y="${H / 2}" text-anchor="middle">No activity yet</text>`; return; }
+  const maxV = Math.max(1e-9, ...bs.map((b) => b.total));
+  const step = niceStep(maxV), top = Math.ceil(maxV / step - 1e-9) * step;
+  const y = (v) => T + (H - T - B) * (1 - v / top);
+  const band = (W - L - R) / bs.length;
+  const bw = Math.min(16, Math.max(2, band * 0.72)), rad = Math.min(3, bw / 2);
+  const f = focusRange();
+  const tickLbl = (v) => (TOK() ? compact(v) : '$' + (step < 1 ? v.toFixed(step < 0.1 ? 2 : 1) : groupInt(Math.round(v))));
+  let g = '';
+  for (let v = 0; v <= top + step * 1e-6; v += step) g += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="tick" x="${L - 6}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end">${tickLbl(v)}</text>`;
+  const barPath = (x, y0, y1) => { const h = y0 - y1; if (h <= 0.5) return `M${x},${y0}h${bw}v-0.5h-${bw}Z`; const r = Math.min(rad, h); return `M${x},${y0}V${y1 + r}Q${x},${y1} ${x + r},${y1}H${x + bw - r}Q${x + bw},${y1} ${x + bw},${y1 + r}V${y0}Z`; };
+  const fi = f ? bs.findIndex((b) => f.from >= b.from && f.from <= b.to) : -1;
+  const tabI = fi >= 0 ? fi : bs.length - 1;
+  let cols = '';
+  bs.forEach((b, i) => {
+    const x = L + band * i + (band - bw) / 2, base = y(0);
+    let marks = `<path class="${b.partial && !b.week ? 'b-today' : 'b-total'}" d="${barPath(x, base, y(b.total))}"/>`;
+    if (state.model) { const mv = b.byModel[state.model] || 0; if (mv > 0) marks += `<path class="b-model" d="${barPath(x, base, y(mv))}"/>`; }
+    const lab = `${b.week ? 'Week of ' + dShort(b.from) : dLong(b.from)}: ${fmtV(b.total)}${b.partial ? ' so far' : ''}`;
+    cols += `<g class="col${fi >= 0 && fi !== i ? ' dim' : ''}" data-b="${i}">${marks}<rect class="hit" x="${(L + band * i).toFixed(1)}" y="${T}" width="${band.toFixed(1)}" height="${H - T}" tabindex="${i === tabI ? 0 : -1}" role="img" aria-label="${esc(lab)}" data-fk="bar:${i}"/></g>`;
+  });
+  // The 7-day burn behind "days left", drawn only over the days it averages.
+  let ref = '';
+  const burn = rep.balance.burnPerDay;
+  if (!TOK() && !state.model && rep.range !== 'all' && burn) {
+    const last7 = bs.map((b, i) => (!b.partial ? i : -1)).filter((i) => i >= 0).slice(-7);
+    if (last7.length) {
+      const xa = L + band * last7[0] + (band - bw) / 2, xb = L + band * last7[last7.length - 1] + (band + bw) / 2, yy = Math.max(T + 2, y(Math.min(burn, top)));
+      const lbl = money(burn) + '/day';
+      ref = `<line class="ref" x1="${xa.toFixed(1)}" x2="${xb.toFixed(1)}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}"/>`;
+      ref += xa - L > 64
+        ? `<text class="ref-l" x="${(xa - 4).toFixed(1)}" y="${(yy + 3.5).toFixed(1)}" text-anchor="end" paint-order="stroke" stroke="var(--fb-surface-1)" stroke-width="4" stroke-linejoin="round">${lbl}</text>`
+        : `<text class="ref-l" x="${xa.toFixed(1)}" y="${(yy - 5).toFixed(1)}" text-anchor="start" paint-order="stroke" stroke="var(--fb-surface-1)" stroke-width="4" stroke-linejoin="round">${lbl}</text>`;
+    }
+  }
+  const xl = (i, anchor) => `<text class="tick" x="${(L + band * i + band / 2).toFixed(1)}" y="${H - 4}" text-anchor="${anchor}">${bs[i].partial ? (bs[i].week ? 'This week' : 'Today') : dShort(bs[i].from)}</text>`;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = g + cols + ref + xl(0, 'start') + (bs.length > 2 ? xl(Math.floor((bs.length - 1) / 2), 'middle') : '') + (bs.length > 1 ? xl(bs.length - 1, 'end') : '');
+}
+
+function heatDays(rep) {
+  const today = utcToday();
+  const by = new Map(rep.heatmap.map((h) => [h.date, h]));
+  const out = [];
+  for (let i = HEAT_DAYS - 1; i >= 0; i--) {
+    const d = addDays(today, -i);
+    const h = by.get(d);
+    const v = d === today ? (TOK() ? null : rep.tiles.today) : h ? (TOK() ? h.tokens || 0 : h.cost) : 0;
+    out.push({ date: d, v, today: d === today });
+  }
+  return out;
+}
+
+function drawHeat() {
+  const rep = state.report;
+  const svg = $('#app .heat');
+  if (!rep) return;
+  if (!svg) { heatReadout(null); return; }
+  const days = heatDays(rep);
+  const W = Math.max(200, Math.round(svg.getBoundingClientRect().width));
+  const off = (weekday(days[0].date) + 6) % 7, cols = Math.floor((days.length - 1 + off) / 7) + 1;
+  const LW = 24, TOPH = 14, cell = (W - LW) / cols, sz = Math.max(4, cell - 2.2), H = TOPH + 7 * cell;
+  const nz = days.map((d) => d.v).filter((v) => v > 0).sort((a, b) => a - b);
+  const q = [0.25, 0.5, 0.8].map((p) => nz[Math.floor(p * (nz.length - 1))]);
+  const lvl = (v) => (v == null || v <= 0 ? 0 : v <= q[0] ? 1 : v <= q[1] ? 2 : v <= q[2] ? 3 : 4);
+  const pinned = state.pin && state.pin.from === state.pin.to ? state.pin.from : null;
+  const focusD = pinned || state.heatFocus || days[days.length - 1].date;
+  let s = '';
+  ['Mon', '', 'Wed', '', 'Fri', '', ''].forEach((l, r) => { if (l) s += `<text class="tick" x="0" y="${(TOPH + r * cell + sz - 1).toFixed(1)}">${l}</text>`; });
+  let lastMo = -1;
+  for (let c = 0; c < cols; c++) {
+    const di = c * 7 - off;
+    if (di < 0) continue;
+    const d = days[di].date, mo = +d.slice(5, 7) - 1;
+    if (mo !== lastMo && +d.slice(8, 10) <= 7 && c < cols - 2) { s += `<text class="tick" x="${(LW + c * cell).toFixed(1)}" y="10">${MONTHS[mo]}</text>`; lastMo = mo; }
+  }
+  days.forEach((d, i) => {
+    const k = i + off, c = Math.floor(k / 7), r = k % 7;
+    const cls = 'cell' + (d.today ? ' today' : '') + (pinned === d.date ? ' pinned' : '');
+    const lab = dLong(d.date) + ': ' + (d.v == null ? 'tokens pending' : d.v > 0 ? fmtV(d.v) : 'no usage');
+    s += `<rect class="${cls}" data-d="${d.date}" x="${(LW + c * cell).toFixed(1)}" y="${(TOPH + r * cell).toFixed(1)}" width="${sz.toFixed(1)}" height="${sz.toFixed(1)}" rx="2" fill="var(--h${lvl(d.v)})" tabindex="${d.date === focusD ? 0 : -1}" role="gridcell" aria-label="${esc(lab)}" data-fk="cell:${d.date}"/>`;
+  });
+  svg.setAttribute('viewBox', `0 0 ${W} ${H.toFixed(1)}`);
+  svg.style.height = H.toFixed(1) + 'px';
+  svg.innerHTML = s;
+  heatReadout(null);
+}
+
+function heatReadout(date) {
+  const el = $('#heat-ro');
+  const rep = state.report;
+  if (!el || !rep) return;
+  const days = heatDays(rep);
+  if (!date) {
+    const tot = days.reduce((a, d) => a + (d.v || 0), 0);
+    el.textContent = (TOK() ? compact(tot) + ' tokens' : money(tot)) + ' in total';
+    return;
+  }
+  const d = days.find((x) => x.date === date);
+  if (d) el.textContent = dLong(d.date) + ' · ' + (d.v == null ? 'tokens pending' : d.v > 0 ? fmtV(d.v) : 'no usage');
+}
+
+// Hovering or selecting a day re-draws only what depends on it.
+function updateFocus() {
+  const rep = state.report;
+  if (!rep || state.tab !== 'openrouter' || state.view !== 'main') return;
+  const ro = $('#u-readout');
+  if (ro) ro.innerHTML = readoutHtml(rep);
+  const f = focusRange();
+  const bs = buckets(rep);
+  const fi = f ? bs.findIndex((b) => f.from >= b.from && f.from <= b.to) : -1;
+  document.querySelectorAll('#app .chart .col').forEach((g) => g.classList.toggle('dim', fi >= 0 && +g.dataset.b !== fi));
+}
+
+function pinRange(r) {
+  const same = state.pin && r && state.pin.from === r.from && state.pin.to === r.to;
+  state.pin = same ? null : r;
+  state.hover = null;
+  if (state.pin) state.model = null;
+  render();
+}
+
+function pinDate(date) {
+  const rep = state.report;
+  if (!rep) return;
+  const today = utcToday();
+  const inRange = rep.daily.some((d) => d.date === date);
+  if (inRange) { state.heatFocus = date; pinRange({ from: date, to: date }); return; }
+  // Outside the current range: widen it, then select the day once the report is in.
+  const range = date >= addDays(today, -30) ? '30d' : 'all';
+  if (range === state.range) return;
+  state.range = range;
+  state.pendingPin = date;
+  state.heatFocus = date;
+  savePrefs();
+  loadData();
+}
+
+/* ---------- rendering: keys ---------- */
+
+function keysHtml(rep) {
+  const r = state.keysRange;
+  const all = rep.keys || [];
+  const expired = (k) => k.health && k.health.expiry === 'expired';
+  const isInactive = (k) => k.disabled || expired(k) || (!k.lastUsedAt && !(keySpend(k, 'all') > 0));
+  const active = all.filter((k) => !isInactive(k)).sort((a, b) => (keySpend(b, r) ?? -1) - (keySpend(a, r) ?? -1));
+  const inactive = all.filter(isInactive);
+  const total = active.reduce((s, k) => s + (keySpend(k, r) || 0), 0);
+  const scope = r === 'all' ? 'all time' : 'last ' + RANGE_DAYS[r] + ' days';
+  const seg = `<div class="seg sm" role="radiogroup" aria-label="Key spend range">${RANGES.map(([v, l]) => `<button type="button" role="radio" aria-checked="${r === v}" tabindex="${r === v ? 0 : -1}" data-act="krange" data-val="${v}" data-fk="krange:${v}">${l}</button>`).join('')}</div>`;
+  const badges = (k) => {
+    const h = k.health || {};
+    const b = [];
+    if (k.disabled) b.push(['neutral', 'Disabled']);
+    if (h.expiry === 'expired') b.push(['danger', 'Expired']);
+    else if (h.expiry === 'expiring' && k.expiresAt) b.push(['warn', 'Expires ' + dShort(k.expiresAt.slice(0, 10))]);
+    if (h.limit === 'exhausted') b.push(['danger', 'Limit reached']);
+    else if (h.limit === 'near') b.push(['warn', 'Near limit']);
+    return b.map(([t, l]) => `<span class="badge ${t}">${esc(l)}</span>`).join('');
+  };
+  const detail = (k) => {
+    const h = k.health || {};
+    const inc = state.settings ? state.settings.includeByok : true;
+    const with_ = (v, b) => v + (inc ? b || 0 : 0);
+    const cells = [
+      ['Today', money(with_(k.usageDaily, k.byokUsageDaily))],
+      ['This week', money(with_(k.usageWeekly, k.byokUsageWeekly))],
+      ['This month', money(with_(k.usageMonthly, k.byokUsageMonthly))],
+      ['All time', money(with_(k.usage, k.byokUsage))],
+      ['Limit', k.limit == null ? 'None' : money(k.limit) + (k.limitReset ? ' ' + RESET[k.limitReset] : '')],
+      ['Left', k.limit == null ? '—' : money(Math.max(0, k.limitRemaining != null ? k.limitRemaining : k.limit * (1 - (h.usedFraction || 0))))],
+      ['Last used', k.lastUsedAt ? relTime(k.lastUsedAt) : 'Never'],
+      ['Expires', k.expiresAt ? dShort(k.expiresAt.slice(0, 10)) : 'Never'],
+      ['Key', k.label || '—']
+    ];
+    const agentRow = `<div class="kagent"><label class="k" for="ag-${esc(k.hash)}">Used by</label><input id="ag-${esc(k.hash)}" type="text" list="agent-list" maxlength="40" autocomplete="off" spellcheck="false" placeholder="Claude Code, Codex, n8n…" value="${esc(k.agent || '')}" data-agent="${esc(k.hash)}" data-fk="agent:${esc(k.hash)}"></div>`;
+    const meter = k.limit != null && k.limitReset ? `<p class="fine kd-reset">The limit resets ${RESET[k.limitReset]}, on UTC days.</p>` : '';
+    return `<div class="mdetail">${meter}${agentRow}<div class="kv">${cells.map(([a, v]) => `<div><div class="k">${a}</div><div class="v" title="${esc(v)}">${esc(v)}</div></div>`).join('')}</div></div>`;
+  };
+  const hue = (hash) => (parseInt(String(hash || '').slice(0, 6), 16) || 0) % 360;
+  const row = (k, quiet, faded) => {
+    const v = keySpend(k, r);
+    const open = state.keyOpen === k.hash;
+    const share = total > 0 && v ? v / total : 0;
+    const h = k.health || {};
+    const name = keyName(k);
+    const initial = (Array.from(String(name).trim())[0] || '?').toUpperCase();
+    const meta = k.lastUsedAt ? 'used ' + relTime(k.lastUsedAt) : 'never used';
+    const limit = k.limit != null && !quiet ? `<span class="klim"><span class="kl-t${h.limit ? ' warn' : ''}"><span>${pct(h.usedFraction || 0)} of ${esc(money(k.limit))}${k.limitReset ? ' ' + RESET[k.limitReset] : ''} limit</span>${k.limitRemaining != null ? `<span>${esc(money(Math.max(0, k.limitRemaining)))} left</span>` : ''}</span><span class="meter" role="meter" aria-label="${esc(name)} limit used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round((h.usedFraction || 0) * 100)}"><i class="now${h.limit ? ' warn' : ''}" style="width:${((h.usedFraction || 0) * 100).toFixed(1)}%"></i></span></span>` : '';
+    return `<li class="kitem${open ? ' open' : ''}${faded ? ' faded' : ''}"><button type="button" class="krow3${quiet ? ' quiet' : ''}" aria-expanded="${open}" data-act="key" data-val="${esc(k.hash)}" data-fk="key:${esc(k.hash)}">
+      <span class="kav" style="--h:${hue(k.hash)}" aria-hidden="true">${esc(initial)}</span>
+      <span class="kmain"><span class="kn" title="${esc(name)}">${esc(name)}</span><span class="kmeta">${k.agent ? `<span class="badge neutral agent" title="Used by ${esc(k.agent)}">${esc(k.agent)}</span>` : ''}${esc(meta)}${badges(k)}</span></span>
+      <span class="kright"><span class="kv1"${v == null ? ' title="Still loading this key\'s activity"' : ''}>${v == null ? '—' : esc(money(v))}</span>${quiet ? '' : `<span class="kv2">${pct(share)}</span>`}</span>
+      ${limit}</button>${open ? detail(k) : ''}</li>`;
+  };
+  let h = `<section class="ucard" aria-labelledby="h-keys">
+    <div class="sec-h"><h2 id="h-keys">API keys <span class="scope">· ${scope}</span></h2><div class="ctl">${seg}</div></div>`;
+  if (!active.length && !inactive.length) return h + '<p class="note-row">No API keys on this account yet.</p></section>';
+  h += `<div class="readout"><span class="v">${esc(money(total))}</span><span class="m">${active.length} active key${active.length === 1 ? '' : 's'}</span></div>`;
+  // Spend by agent: OpenRouter has no per-session data, so this follows the "Used by" label on each key.
+  if (active.some((k) => k.agent) && total > 0) {
+    const g = new Map();
+    for (const k of active) g.set(k.agent || '', (g.get(k.agent || '') || 0) + (keySpend(k, r) || 0));
+    const list = [...g].filter(([, v]) => v > 0).sort((a, b) => (a[0] === '' ? 1 : 0) - (b[0] === '' ? 1 : 0) || b[1] - a[1]);
+    const col = (a) => (a === '' ? 'var(--fb-border)' : `hsl(${agentHue(a)} 55% 52%)`);
+    h += `<div class="abar" role="img" aria-label="Spend by agent">${list.map(([a, v]) => `<i style="width:${((v / total) * 100).toFixed(2)}%;background:${col(a)}"></i>`).join('')}</div>
+      <ul class="alist" aria-label="Spend by agent">${list.map(([a, v]) => `<li><span class="sw" style="background:${col(a)}"></span><span class="an${a === '' ? ' none' : ''}" title="${esc(a || 'Not labelled')}">${esc(a || 'Not labelled')}</span><span class="av">${esc(money(v))}</span><span class="ap">${pct(v / total)}</span></li>`).join('')}</ul>`;
+  }
+  // Keys under 1% of the range's spend fold away, unless they need attention or are still loading.
+  const needsLook = (k) => !!(k.health && (k.health.limit || k.health.expiry));
+  const isSmall = (k) => total > 0 && keySpend(k, r) != null && (keySpend(k, r) || 0) / total < 0.01 && !needsLook(k);
+  const main = active.filter((k) => !isSmall(k));
+  const small = active.filter(isSmall);
+  h += active.length ? `<ul class="mlist klist2">${main.map((k) => row(k, false)).join('')}${state.smallKeys ? small.map((k) => row(k, false, true)).join('') : ''}</ul>` : '<p class="note-row">No active keys.</p>';
+  if (small.length) {
+    const sv = small.reduce((a, k) => a + (keySpend(k, r) || 0), 0);
+    h += `<button type="button" class="small-keys" data-act="small-keys" data-fk="small-keys" aria-expanded="${state.smallKeys}">${ICON.chev}<span>${state.smallKeys ? 'Hide' : 'Show'} ${small.length} small key${small.length === 1 ? '' : 's'}</span><span class="sk-v">${esc(money(sv))} · under 1% each</span></button>`;
+  }
+  if (active.length && !active.some((k) => k.agent)) h += '<p class="fine ahint">Open a key and set “Used by” to see spend by agent.</p>';
+  h += `<datalist id="agent-list">${AGENT_NAMES.map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist></section>`;
+  if (inactive.length) {
+    h += `<section class="ucard" aria-labelledby="h-inactive">${collHead('inactive', 'h-inactive', 'Inactive keys', '', `${inactive.length} key${inactive.length === 1 ? '' : 's'}`)}
+      ${state.open.inactive ? `<ul class="mlist klist2" id="b-inactive">${inactive.map((k) => row(k, true)).join('')}</ul>` : ''}</section>`;
+  }
+  return h;
+}
+
+/* ---------- rendering: settings ---------- */
+
+function keyFormHtml(primaryLabel) {
+  const m = state.keyMsg;
+  return `<div class="keyform">
+    <label class="sr-only" for="mgmt">OpenRouter management key</label>
+    <input id="mgmt" type="password" placeholder="Paste a management key" autocomplete="off" autocapitalize="off" spellcheck="false" data-fk="mgmt">
+    <div class="acts"><button type="button" class="btn primary" id="save-keys" data-act="save-keys" data-fk="save-keys">${primaryLabel || 'Verify &amp; save'}</button><button type="button" class="link" data-act="open-keys" data-fk="open-keys">Create a management key ${ICON.ext}</button></div>
+    <p id="key-msg" class="msg${m ? (m.ok ? ' ok-t' : ' err-t') : ''}"${m && !m.ok ? ' role="alert"' : ' role="status"'}>${m ? esc(m.text) : ''}</p>
+  </div>`;
+}
+
+// The DeepSeek key form, used by setup, the DeepSeek tab and Settings (only one of them is on screen at a time).
+function dsFormHtml() {
+  const m = state.dsMsg;
+  return `<div class="keyform">
+      <label class="sr-only" for="ds-key">DeepSeek API key</label>
+      <input id="ds-key" type="password" placeholder="Paste a DeepSeek API key" autocomplete="off" autocapitalize="off" spellcheck="false" data-fk="ds-key">
+      <div class="acts"><button type="button" class="btn primary" id="ds-save" data-act="ds-save" data-fk="ds-save">Verify &amp; save</button><button type="button" class="link" data-act="ds-open-keys" data-fk="ds-open-keys">Get a DeepSeek key ${ICON.ext}</button></div>
+      <p id="ds-msg" class="msg${m ? (m.ok ? ' ok-t' : ' err-t') : ''}"${m && !m.ok ? ' role="alert"' : ' role="status"'}>${m ? esc(m.text) : ''}</p></div>`;
+}
+
+// One row per provider: initial, name, a status badge, and what the plugin reads with the key.
+function provHtml(cls, letter, name, badge, desc) {
+  return `<div class="conn prov"><span class="prov-av ${cls}" aria-hidden="true">${letter}</span><div class="who"><div class="pn"><b>${name}</b>${badge}</div><div class="pd">${desc}</div></div></div>`;
+}
+
+// Both accounts are listed the same way: a badge, the masked key and what it reads, then Test, Replace, Disconnect.
+function orSettingsHtml() {
+  const st = state.status || {};
+  const m = state.keyMsg;
+  if (!accounts().openrouter) {
+    return `<div class="acct-sec">${provHtml('off', 'O', 'OpenRouter', '<span class="badge neutral">Not connected</span>', CONNECT.openrouter[0])}
+      ${state.replaceOpen ? keyFormHtml() : `<div class="conn-acts"><button type="button" class="btn" data-act="replace" data-fk="replace" aria-expanded="false">Connect OpenRouter</button></div>${m && m.ok ? `<p class="conn-res ok-t" role="status">${esc(m.text)}</p>` : ''}`}</div>`;
+  }
+  const bad = orState() === 'error' && rejected(orError());
+  const r = state.connRes;
+  const acts = state.confirmDisc
+    ? `<div class="confirm"><span>Remove the OpenRouter key from Orca?</span><button type="button" class="btn danger" data-act="disconnect-yes" data-fk="disconnect-yes">Disconnect</button><button type="button" class="btn ghost" data-act="disconnect-no" data-fk="disconnect-no">Cancel</button></div>`
+    : `<button type="button" class="btn" data-act="conn-test" data-fk="conn-test">${state.connBusy ? '<span class="spinner" aria-hidden="true"></span>Testing…' : 'Test connection'}</button><button type="button" class="btn" data-act="replace" data-fk="replace" aria-expanded="${state.replaceOpen}">Replace key</button><button type="button" class="btn ghost danger" data-act="disconnect-ask" data-fk="disconnect-ask">Disconnect</button>`;
+  const badge = bad ? '<span class="badge danger">Key rejected</span>' : '<span class="badge ok">Connected</span>';
+  const desc = `${esc(st.keyLabel || 'Management key')} · ${bad ? 'OpenRouter rejected it. Replace the key.' : 'reads credits, activity and keys'}`;
+  return `<div class="acct-sec">${provHtml('', 'O', 'OpenRouter', badge, desc)}
+    ${r ? `<p class="conn-res ${r.ok ? 'ok-t' : 'err-t'}" role="${r.ok ? 'status' : 'alert'}">${r.ok ? 'Connected to OpenRouter' : esc(r.error)}</p>` : ''}
+    <div class="conn-acts">${acts}</div>${state.replaceOpen ? keyFormHtml() : m && m.ok ? `<p class="conn-res ok-t" role="status">${esc(m.text)}</p>` : ''}</div>`;
+}
+
+function dsSettingsHtml() {
+  const ds = state.ds;
+  const m = state.dsMsg;
+  const msg = `<p id="ds-msg" class="conn-res${m ? (m.ok ? ' ok-t' : ' err-t') : ''}"${m && !m.ok ? ' role="alert"' : ' role="status"'}>${m ? esc(m.text) : ''}</p>`;
+  if (!accounts().deepseek) {
+    return `<div class="acct-sec">${provHtml('ds off', 'D', 'DeepSeek', '<span class="badge neutral">Not connected</span>', CONNECT.deepseek[0])}
+      ${state.dsAddOpen ? dsFormHtml() : `<div class="conn-acts"><button type="button" class="btn" data-act="ds-add" data-fk="ds-add" aria-expanded="false">Connect DeepSeek</button></div>${m && m.ok ? msg : ''}`}</div>`;
+  }
+  const t = state.dsTest;
+  const acts = state.dsConfirm
+    ? `<div class="confirm"><span>Remove the DeepSeek key from Orca? Its readings are forgotten too.</span><button type="button" class="btn danger" data-act="ds-remove-yes" data-fk="ds-remove-yes">Disconnect</button><button type="button" class="btn ghost" data-act="ds-remove-no" data-fk="ds-remove-no">Cancel</button></div>`
+    : `<button type="button" class="btn" data-act="ds-test" data-fk="ds-test">${state.dsBusy ? '<span class="spinner" aria-hidden="true"></span>Testing…' : 'Test connection'}</button><button type="button" class="btn" data-act="ds-add" data-fk="ds-add" aria-expanded="${state.dsAddOpen}">Replace key</button><button type="button" class="btn ghost danger" data-act="ds-remove" data-fk="ds-remove">Disconnect</button>`;
+  const bad = !!(ds && ds.authFailed);
+  const badge = bad ? '<span class="badge danger">Key rejected</span>' : '<span class="badge ok">Connected</span>';
+  const desc = `${esc((ds && ds.label) || 'API key')} · ${bad ? 'DeepSeek rejected it. Replace the key.' : 'reads the balance only'}`;
+  return `<div class="acct-sec">${provHtml('ds', 'D', 'DeepSeek', badge, desc)}
+    ${t ? `<p class="conn-res ${t.ok ? 'ok-t' : 'err-t'}" role="${t.ok ? 'status' : 'alert'}">${t.ok ? 'Connected to DeepSeek · balance updated' : esc(t.error)}</p>` : ''}
+    <div class="conn-acts">${acts}</div>${state.dsAddOpen ? dsFormHtml() : m ? msg : ''}</div>`;
+}
+
+function settingsHtml() {
+  const s = state.settings;
+  const row = (t, d, ctl, dis) => `<div class="srow${dis ? ' dis' : ''}"><div><div class="t">${t}</div>${d ? `<div class="d">${d}</div>` : ''}</div>${ctl}</div>`;
+  const num = (key, label, pre, suf, attrs) => `<label class="num">${pre || ''}<input type="number" inputmode="decimal" ${attrs} value="${esc(s[key])}" aria-label="${esc(label)}" data-set="${key}" data-fk="set:${key}">${suf || ''}</label>`;
+  const sw = (key, label) => `<input type="checkbox" class="switch" role="switch" aria-label="${esc(label)}" data-set="${key}" data-fk="set:${key}"${s[key] ? ' checked' : ''}>`;
+  // One group: a heading with a one-line purpose, then its rows in a card.
+  const group = (id, title, about, body) => `<section class="sgroup" aria-labelledby="h-${id}"><div class="sg-h"><h2 id="h-${id}">${title}</h2>${about ? `<p>${about}</p>` : ''}</div><div class="sg-card">${body}</div></section>`;
+  const recent = state.savedAt && Date.now() - state.savedAt < 1600;
+  const top = `<div class="set-top"><button type="button" class="btn ghost back" data-act="back" data-fk="back" aria-label="Back to ${esc((TABS.find(([id]) => id === state.tab) || TABS[0])[1])}">${ICON.back}Back</button><h2 id="h-settings">Settings</h2><p id="set-saved" class="${recent ? 'saved' : 'side'} set-saved" role="status">${recent ? 'Saved' : 'Changes save on their own'}</p></div>`;
+  const account = group('conn', 'Accounts', "Connect either or both. Keys are verified once, then kept in Orca's encrypted secret store. The plugin only reads: it never changes anything on an account.", orSettingsHtml() + dsSettingsHtml());
+  if (!s) return top + account + `<p class="${state.settingsErr ? 'err-t' : 'muted'}"${state.settingsErr ? ' role="alert"' : ''}>${state.settingsErr ? "Couldn't load settings: " + esc(said(state.settingsErr)) + ' Close and reopen the panel to try again.' : 'Loading settings…'}</p>`;
+  const col = coloured();
+  const style = row('Banner', col ? 'The headline in a coloured banner' : 'The headline sits quietly under the title', `<select class="select" aria-label="Banner style" data-set="bannerStyle" data-fk="set:bannerStyle">${BANNER_STYLES.map(([v, l]) => `<option value="${v}"${(col ? 'coloured' : 'quiet') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`);
+  const look = group('look', 'Appearance', '', `${style}${col ? `<div class="look">
+      <div class="look-ctl">
+        ${row('Colour', '', `<select class="select" aria-label="Banner colour" data-set="bannerColor" data-fk="set:bannerColor">${BANNER_COLORS.map(([v, l]) => `<option value="${v}"${s.bannerColor === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+        ${row('Vivid', 'Bold instead of quiet', sw('bannerVivid', 'Vivid banner'))}
+      </div>
+      <div class="look-prev">${bannerHtml(true)}</div>
+    </div>` : ''}`);
+  const alerts = group('alerts', 'Alerts and budgets', "A value of 0 turns an alert off. Budgets count both accounts (DeepSeek's spend is estimated) and only warn; usage is never blocked.", `
+    ${row('Low balance', 'When OpenRouter credits or a DeepSeek balance in dollars drop below', num('lowBalanceUsd', 'Low balance alert in dollars', '$', '', 'min="0" step="any"'))}
+    ${row('Daily budget', "When today's spend across both accounts passes", num('dailyBudgetUsd', 'Daily budget in dollars', '$', '', 'min="0" step="any"'))}
+    ${row('Monthly budget', "When this month's spend or its pace across both accounts passes", num('monthlyBudgetUsd', 'Monthly budget in dollars', '$', '', 'min="0" step="any"'))}
+    ${row('Desktop notifications', 'Also notify outside the panel', sw('notifications', 'Desktop notifications'))}`);
+  const bar = group('sb', 'Status bar', '', `
+    ${row('Show today\'s spend', 'Across both accounts; hover it for each one, click it to open this panel', sw('statusBar', 'Show today\'s spend in the status bar'))}`);
+  const data = group('data', 'Data', '', `
+    ${row('Refresh every', 'How often Orca checks your accounts', num('refreshMinutes', 'Refresh interval in minutes', '', 'min', 'min="1" max="120" step="1"'))}
+    ${row('Count BYOK usage', 'OpenRouter requests made with your own provider keys', sw('includeByok', 'Count BYOK usage in spend'))}`);
+  return `${top}${account}${look}${alerts}${bar}${data}
+    <section aria-label="About the numbers">
+      <p class="fine">OpenRouter's today comes from key totals, so it is approximate. DeepSeek's spend is worked out from its balance, so it is marked ≈. Ranges longer than 30 days fill in from the day you installed. Days follow UTC; for you a new day starts at ${esc(utcDayStartLocal())}.</p>
+      <p class="fine">These settings are also in Orca Settings › Plugins.</p>
+    </section>`;
+}
+
+/* ---------- rendering: setup, states, the page ---------- */
+
+// Nothing connected: both accounts offered side by side, as equals. Either one is enough to start.
+function setupHtml() {
+  return `<section class="setup" aria-labelledby="h-setup">
+    <h2 id="h-setup">Connect an account</h2>
+    <p>See the balance, spend and days left of your API accounts. Connect OpenRouter, DeepSeek or both: either one is enough to start.</p>
+    <div class="opts">${connectHtml('openrouter')}${connectHtml('deepseek')}</div>
+  </section>`;
+}
+
+function noticesHtml() {
+  return state.notice ? `<div class="notice err" role="alert"><span>${esc(state.notice)}</span><button type="button" class="btn ghost" data-act="dismiss-notice" data-fk="dismiss-notice">Dismiss</button></div>` : '';
+}
+
+// The last time either account was read.
+function lastReadAt() {
+  const st = state.status, rep = state.report, ds = state.ds;
+  const ts = [st && st.lastRefreshAt, rep && rep.generatedAt, accounts().deepseek && ds && ds.updatedAt].filter((t) => typeof t === 'number');
+  return ts.length ? Math.max(...ts) : null;
+}
+
+function footHtml() {
+  const t = lastReadAt();
+  return `<div class="p-foot">${t ? `<span data-rel="${t}" data-prefix="Updated ">Updated ${relTime(t)}</span>` : '<span>Not refreshed yet</span>'}<span title="For you a new day starts at ${esc(utcDayStartLocal())}">Days are UTC</span></div>`;
+}
+
+function bodyHtml() {
+  const st = state.status;
+  if (!st) return headerHtml() + (state.statusError ? `<div class="notice err" role="alert"><span><b>Couldn't reach the plugin.</b> ${esc(said(state.statusError))} Try again; if it keeps happening, restart the plugin in Orca Settings › Plugins.</span><button type="button" class="btn" data-act="retry" data-fk="retry">Try again</button></div>` : skelCards('Loading'));
+  if (!st.configured) return headerHtml() + noticesHtml() + setupHtml();
+  const h = headerHtml() + (coloured() ? bannerHtml() : '');
+  if (state.view === 'settings') return h + noticesHtml() + settingsHtml() + footHtml();
+  const views = { overview: overviewHtml, openrouter: openrouterHtml, deepseek: deepseekHtml };
+  return `${h}${tabsHtml()}${noticesHtml()}<div class="tabpanel${state.loading ? ' busy' : ''}" id="tabpanel" role="tabpanel" aria-labelledby="tab-${state.tab}">${views[state.tab]()}</div>${footHtml()}`;
+}
+function render() {
+  const app = $('#app');
+  const active = document.activeElement;
+  const fk = (active && active.getAttribute && active.getAttribute('data-fk')) || '';
+  // Background refreshes re-render everything. Keep what the person is typing.
+  const keep = {};
+  app.querySelectorAll('input[type="password"], input[type="number"]').forEach((el) => {
+    const k = el.id || el.getAttribute('data-fk');
+    if (k && (el.type === 'password' || el === active)) keep[k] = { v: el.value, a: el.selectionStart, b: el.selectionEnd };
+  });
+  const box = app.querySelector('#u-models .mbox');
+  const boxTop = box ? box.scrollTop : 0;
+  app.innerHTML = bodyHtml();
+  const box2 = app.querySelector('#u-models .mbox');
+  if (box2 && boxTop) box2.scrollTop = boxTop;
+  Object.keys(keep).forEach((id) => {
+    const el = document.getElementById(id) || [...app.querySelectorAll('input[data-fk]')].find((e) => e.getAttribute('data-fk') === id);
+    if (el && el.value !== keep[id].v) {
+      el.value = keep[id].v;
+      try { if (keep[id].a != null) el.setSelectionRange(keep[id].a, keep[id].b); } catch (e) { /* not selectable */ }
+    }
+  });
+  if (onCharts()) { drawChart(); drawHeat(); }
+  if (fk) focusFk(fk);
+}
+
+function focusFk(fk) {
+  const el = [...$('#app').querySelectorAll('[data-fk]')].find((e) => e.getAttribute('data-fk') === fk);
+  if (!el) return false;
+  el.focus({ preventScroll: true });
+  return true;
+}
+
+/* ---------- state transitions ---------- */
+
+// The OpenRouter tab, with its chart and heatmap, is on screen.
+const onCharts = () => state.view === 'main' && state.tab === 'openrouter' && !!state.report;
+
+async function refreshStatus() {
+  try {
+    state.status = await req('status.get');
+    state.statusError = null;
+  } catch (e) {
+    state.statusError = errMsg(e);
+  }
+  if (state.status && state.status.configured) await loadData(!!(state.report || state.ds));
+  else {
+    state.report = null;
+    state.ds = null;
+    render();
+  }
+}
+
+// Reads whichever accounts are connected, each on its own: one failing never hides the other.
+async function loadData(quiet) {
+  const st = state.status;
+  if (!st || !st.configured) { render(); return; }
+  const a = accounts();
+  const my = ++reqSeq;
+  if (!quiet) { state.loading = true; render(); }
+  const ask = (name, input) => req(name, input).then((r) => ({ r }), (e) => ({ e: errMsg(e) }));
+  const [rr, dd] = await Promise.all([
+    a.openrouter ? ask('report.get', { range: state.range, measure: state.measure }) : { r: null },
+    a.deepseek ? ask('deepseek.get') : { r: null },
+  ]);
+  if (my !== reqSeq) return;
+  state.loading = false;
+  state.reportChecked = a.openrouter;
+  state.error = (a.openrouter && rr.e) || null;
+  if (!rr.e) state.report = (a.openrouter && rr.r) || null;
+  state.dsChecked = a.deepseek;
+  state.dsError = (a.deepseek && dd.e) || null;
+  if (!dd.e) state.ds = (a.deepseek && dd.r) || null;
+  if (state.report && pendingAgents.size) for (const k of state.report.keys || []) if (pendingAgents.has(k.hash)) k.agent = pendingAgents.get(k.hash);
+  const r = state.report;
+  if (r) {
+    if (state.pendingPin) {
+      const d = state.pendingPin;
+      state.pendingPin = null;
+      state.pin = r.daily.some((x) => x.date === d) ? { from: d, to: d } : null;
+    } else if (state.pin && !r.daily.some((x) => x.date === state.pin.from)) state.pin = null;
+    if (state.model && !r.models.some((m) => m.name === state.model)) state.model = null;
+  }
+  state.hover = null;
+  render();
+  if (devHook) { const h = devHook; devHook = null; h(); }
+}
+
+async function doRefresh(quiet) {
+  if (state.refreshing) return;
+  state.refreshing = true;
+  quietRun = !!quiet;
+  if (!quiet) { state.notice = ''; render(); }
+  // A failed read shows in that account's own view (an error, or its cached data marked offline); only a
+  // worker that can't be reached at all needs a notice here.
+  try { await req('refresh'); } catch (e) { if (!quiet) state.notice = "Couldn't refresh: " + said(errMsg(e)) + ' Try again in a minute.'; }
+  state.refreshing = false;
+  quietRun = false;
+  try { state.status = await req('status.get'); } catch (e) { /* keep the last status */ }
+  await loadData(true);
+}
+
+function maybeAutoRefresh() {
+  const st = state.status;
+  if (!st || !st.configured || st.refreshing || state.refreshing) return;
+  const now = Date.now();
+  const last = lastReadAt();
+  if (last != null && now - last < AUTO_STALE_MS) return;
+  if (now - lastAutoAt < AUTO_GAP_MS) return;
+  lastAutoAt = now;
+  doRefresh(true);
+}
+
+function setKeyMsg(ok, text) {
+  state.keyMsg = { ok, text };
+  const el = $('#key-msg');
+  if (el) { el.className = 'msg ' + (ok ? 'ok-t' : 'err-t'); el.textContent = text; el.setAttribute('role', ok ? 'status' : 'alert'); }
+}
+
+// A key saved from setup opens on Overview; from a tab or Settings, the person stays where they are.
+function afterConnect() {
+  if (!(state.status && state.status.configured)) { state.tab = 'overview'; state.view = 'main'; }
+}
+
+async function saveKeys() {
+  const mEl = $('#mgmt'), btn = $('#save-keys');
+  if (!mEl || !btn || btn.disabled) return;
+  const m = mEl.value.trim();
+  if (!m) { setKeyMsg(false, 'Enter your management key first.'); mEl.focus(); return; }
+  btn.disabled = true;
+  btn.textContent = 'Verifying…';
+  setKeyMsg(true, '');
+  state.keyMsg = null;
+  let res;
+  try { res = await req('keys.save', { mgmtKey: m }); } catch (e) { res = { ok: false, error: errMsg(e) }; }
+  if (res && res.ok) {
+    mEl.value = '';
+    state.keyMsg = { ok: true, text: 'Connected to OpenRouter' };
+    state.replaceOpen = false;
+    state.report = null;
+    state.reportChecked = false;
+    afterConnect();
+    await refreshStatus();
+  } else {
+    btn.disabled = false;
+    btn.textContent = 'Verify & save';
+    setKeyMsg(false, (res && res.error) || "Couldn't verify the key. Check it and try again.");
+  }
+}
+
+async function saveDeepSeek() {
+  const el = $('#ds-key'), btn = $('#ds-save');
+  if (!el || !btn || btn.disabled) return;
+  const key = el.value.trim();
+  const say = (ok, text) => { state.dsMsg = { ok, text }; const m = $('#ds-msg'); if (m) { m.className = 'msg ' + (ok ? 'ok-t' : 'err-t'); m.textContent = text; m.setAttribute('role', ok ? 'status' : 'alert'); } };
+  if (!key) { say(false, 'Enter your DeepSeek API key first.'); el.focus(); return; }
+  btn.disabled = true;
+  btn.textContent = 'Verifying…';
+  let res;
+  try { res = await req('deepseek.save', { apiKey: key }); } catch (e) { res = { ok: false, error: errMsg(e) }; }
+  if (res && res.ok) {
+    el.value = '';
+    state.dsAddOpen = false;
+    state.dsMsg = { ok: true, text: 'Connected to DeepSeek' };
+    state.ds = null;
+    state.dsChecked = false;
+    afterConnect();
+    await refreshStatus();
+  } else {
+    btn.disabled = false;
+    btn.textContent = 'Verify & save';
+    say(false, (res && res.error) || "Couldn't verify the key. Check it and try again.");
+  }
+}
+
+// Reads the DeepSeek balance now (Try again, Read it now); the result shows in the DeepSeek views.
+async function retryDeepSeek() {
+  if (state.dsBusy) return;
+  state.dsBusy = true;
+  try { await req('deepseek.test'); } catch (e) { state.dsError = errMsg(e); }
+  state.dsBusy = false;
+  await loadData(true);
+}
+
+async function testDeepSeek() {
+  if (state.dsBusy) return;
+  state.dsBusy = true;
+  state.dsTest = null;
+  render();
+  let res;
+  try { res = await req('deepseek.test'); } catch (e) { res = { ok: false, error: errMsg(e) }; }
+  state.dsBusy = false;
+  state.dsTest = res && res.ok ? { ok: true } : { ok: false, error: (res && res.error) || "Couldn't connect. Check your internet connection, then try again." };
+  await loadData(true);
+}
+
+async function removeDeepSeek() {
+  state.dsConfirm = false;
+  try { await req('deepseek.clear'); state.ds = null; state.dsMsg = { ok: true, text: 'DeepSeek disconnected' }; } catch (e) { state.notice = "Couldn't remove the DeepSeek key: " + said(errMsg(e)) + ' Try again.'; }
+  await refreshStatus();
+}
+
+async function testConnection() {
+  if (state.connBusy) return;
+  state.connBusy = true;
+  state.connRes = null;
+  render();
+  let res;
+  try { res = await req('connection.test'); } catch (e) { res = { ok: false, error: errMsg(e) }; }
+  state.connBusy = false;
+  state.connRes = res && res.ok ? { ok: true, label: res.label } : { ok: false, error: (res && res.error) || "Couldn't connect. Check your internet connection, then try again." };
+  render();
+}
+
+async function disconnect() {
+  state.confirmDisc = false;
+  try { await req('keys.clear'); state.report = null; state.keyMsg = { ok: true, text: 'OpenRouter disconnected' }; } catch (e) { state.notice = "Couldn't disconnect: " + said(errMsg(e)) + ' Try again.'; }
+  await refreshStatus();
+}
+
+// Bumped by every local settings change, so a settings.get that started before it cannot undo it.
+let settingsEdits = 0;
+async function loadSettings() {
+  const at = settingsEdits;
+  try {
+    const s = await req('settings.get');
+    if (at !== settingsEdits) return;
+    state.settings = s;
+    state.settingsErr = null;
+  } catch (e) {
+    state.settingsErr = errMsg(e);
+  }
+  render();
+}
+
+async function exportCsv(kind) {
+  if (state.exporting) return;
+  state.exporting = true;
+  state.menu = false;
+  state.exportMessage = null;
+  state.notice = '';
+  render();
+  try {
+    if (!host().files) throw new Error('Saving files requires the Orca desktop app.');
+    const range = kind === 'keys' ? state.keysRange : state.range;
+    const options = await req('export.csv', { range, kind });
+    const result = await host().files.saveAs(options);
+    state.exportMessage = result.status === 'saved' ? { ok: true, text: 'CSV saved' } : { ok: false, text: 'Export cancelled' };
+  } catch (e) {
+    state.notice = "Couldn't export the CSV: " + said(errMsg(e)) + ' Try again.';
+  } finally {
+    state.exporting = false;
+    render();
+    focusFk('menu');
+    setTimeout(() => { if (state.exportMessage) { state.exportMessage = null; render(); } }, 4000);
+  }
+}
+
+// Labels which agent or app uses a key. Applied at once and put back if the worker cannot save it.
+async function setAgent(hash, value) {
+  const k = state.report && (state.report.keys || []).find((x) => x.hash === hash);
+  if (!k) return;
+  const v = String(value || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if ((k.agent || '') === v) return;
+  const prev = k.agent || null;
+  // A report that was already on its way must not undo the label while it is being saved.
+  pendingAgents.set(hash, v || null);
+  k.agent = v || null;
+  render();
+  let saved = v || null;
+  try { const r = await req('key.setAgent', { hash, agent: v || null }); if (r && r.agent !== undefined) saved = r.agent; }
+  catch (e) { saved = prev; state.notice = "Couldn't save the label: " + said(errMsg(e)) + ' Try again.'; }
+  pendingAgents.delete(hash);
+  const now = state.report && (state.report.keys || []).find((x) => x.hash === hash);
+  if (now) now.agent = saved;
+  render();
+}
+
+function saveSetting(field, value) {
+  settingsEdits++;
+  req('settings.set', { [field]: value }).then((s) => {
+    state.settings = s;
+    state.settingsErr = null;
+    state.savedAt = Date.now();
+    render();
+    const at = state.savedAt;
+    setTimeout(() => {
+      if (state.savedAt !== at) return;
+      const m = $('#set-saved');
+      if (m) { m.className = 'side set-saved'; m.textContent = 'Changes save on their own'; }
+    }, 1500);
+    if (field === 'includeByok' || field === 'monthlyBudgetUsd' || field === 'lowBalanceUsd') loadData(true);
+  }).catch((e) => {
+    state.notice = "Couldn't save the setting: " + said(errMsg(e)) + ' Try again.';
+    render();
+  });
+}
+
+function selectTab(id, focus) {
+  state.tab = id;
+  state.menu = false;
+  state.hover = null;
+  savePrefs();
+  render();
+  window.scrollTo(0, 0);
+  if (focus) focusFk('tab:' + id);
+}
+
+// Settings is a full view from the ⋯ menu; Back or Escape returns to the tab it came from.
+function openSettings(open) {
+  state.view = 'settings';
+  state.menu = false;
+  state.keyMsg = null;
+  state.connRes = null;
+  state.confirmDisc = false;
+  state.replaceOpen = open === 'openrouter';
+  state.dsAddOpen = open === 'deepseek';
+  state.dsMsg = null;
+  state.dsConfirm = false;
+  state.dsTest = null;
+  render();
+  window.scrollTo(0, 0);
+  focusFk(open === 'openrouter' ? 'mgmt' : open === 'deepseek' ? 'ds-key' : 'back');
+  loadSettings();
+}
+function closeSettings() {
+  state.view = 'main';
+  state.replaceOpen = false;
+  state.dsAddOpen = false;
+  render();
+  window.scrollTo(0, 0);
+  focusFk('menu');
+}
+/* ---------- events ---------- */
+
+const app = $('#app');
+
+app.addEventListener('click', (e) => {
+  const cell = e.target.closest && e.target.closest('.heat .cell');
+  if (cell) { pinDate(cell.dataset.d); return; }
+  const hit = e.target.closest && e.target.closest('.chart .hit');
+  if (hit && state.report) {
+    const b = buckets(state.report)[+hit.parentNode.dataset.b];
+    if (b) pinRange({ from: b.from, to: b.to });
+    return;
+  }
+  const el = e.target.closest('[data-act]');
+  if (!el) { if (state.menu) { state.menu = false; render(); } return; }
+  const v = el.dataset.val;
+  switch (el.dataset.act) {
+    case 'tab': if (state.tab !== v || state.view !== 'main') { state.view = 'main'; selectTab(v); } break;
+    case 'range':
+      if (state.range !== v) { state.range = v; state.pin = null; state.hover = null; state.model = null; savePrefs(); loadData(); }
+      break;
+    case 'measure':
+      if (state.measure !== v) { state.measure = v; savePrefs(); loadData(); }
+      break;
+    case 'krange':
+      if (state.keysRange !== v) { state.keysRange = v; savePrefs(); render(); }
+      break;
+    case 'model': state.model = state.model === v ? null : v; render(); break;
+    case 'unpin': state.pin = null; state.hover = null; render(); break;
+    case 'toggle': state.open = { ...state.open, [v]: !state.open[v] }; savePrefs(); render(); break;
+    case 'ds-add': state.dsAddOpen = !state.dsAddOpen; state.dsMsg = null; render(); if (state.dsAddOpen) focusFk('ds-key'); break;
+    case 'ds-save': saveDeepSeek(); break;
+    case 'ds-test': testDeepSeek(); break;
+    case 'ds-retry': retryDeepSeek(); break;
+    case 'ds-open-keys': openUrl(DS_KEYS_URL); break;
+    case 'ds-topup': openUrl(DS_TOPUP_URL); if (state.menu) { state.menu = false; render(); focusFk('menu'); } break;
+    case 'ds-remove': state.dsConfirm = true; render(); focusFk('ds-remove-yes'); break;
+    case 'ds-remove-no': state.dsConfirm = false; render(); focusFk('ds-remove'); break;
+    case 'ds-remove-yes': removeDeepSeek(); break;
+    case 'small-keys': state.smallKeys = !state.smallKeys; render(); break;
+    case 'key': state.keyOpen = state.keyOpen === v ? null : v; render(); break;
+    case 'menu': state.menu = !state.menu; render(); if (state.menu) focusFk('menu:settings'); break;
+    case 'settings': openSettings(); break;
+    case 'back': closeSettings(); break;
+    case 'export': exportCsv(v); break;
+    case 'refresh': doRefresh(); break;
+    case 'dismiss-warn': dismissed.add(v); saveDismissed(); render(); break;
+    case 'add-credits': openUrl(CREDITS_URL); if (state.menu) { state.menu = false; render(); focusFk('menu'); } break;
+    case 'conn-test': testConnection(); break;
+    case 'replace': state.replaceOpen = !state.replaceOpen; state.keyMsg = null; render(); if (state.replaceOpen) focusFk('mgmt'); break;
+    case 'retry': if (!state.status) refreshStatus(); else loadData(); break;
+    case 'go-settings': openSettings(v); break;
+    case 'dismiss-notice': state.notice = ''; render(); break;
+    case 'open-keys': openUrl(KEYS_URL); break;
+    case 'save-keys': saveKeys(); break;
+    case 'disconnect-ask': state.confirmDisc = true; render(); focusFk('disconnect-yes'); break;
+    case 'disconnect-no': state.confirmDisc = false; render(); focusFk('disconnect-ask'); break;
+    case 'disconnect-yes': disconnect(); break;
+    default: break;
+  }
+});
+
+// Settings save on change (blur or Enter for numbers), never per keystroke.
+app.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.dataset && el.dataset.agent !== undefined) { setAgent(el.dataset.agent, el.value); return; }
+  const field = el.dataset && el.dataset.set;
+  if (!field) return;
+  if (el.type === 'checkbox') { if (/^banner/.test(field) && state.settings) { state.settings = { ...state.settings, [field]: el.checked }; render(); } saveSetting(field, el.checked); return; }
+  if (el.tagName === 'SELECT') {
+    if (state.settings && el.value !== state.settings[field]) {
+      if (/^banner/.test(field)) { state.settings = { ...state.settings, [field]: el.value }; render(); }
+      saveSetting(field, el.value);
+    }
+    return;
+  }
+  const cur = state.settings ? state.settings[field] : '';
+  const n = Number(el.value);
+  const min = el.min === '' ? -Infinity : +el.min;
+  const max = el.max === '' ? Infinity : +el.max;
+  if (el.value === '' || !isFinite(n) || n < min || n > max) { el.value = cur; return; }
+  if (n === cur) return;
+  saveSetting(field, n);
+});
+
+app.addEventListener('pointerover', (e) => {
+  const cell = e.target.closest && e.target.closest('.heat .cell');
+  if (cell) { heatReadout(cell.dataset.d); return; }
+  const hit = e.target.closest && e.target.closest('.chart .hit');
+  if (!hit || state.pin || !state.report) return;
+  const b = buckets(state.report)[+hit.parentNode.dataset.b];
+  if (b && (!state.hover || state.hover.from !== b.from)) { state.hover = { from: b.from, to: b.to }; updateFocus(); }
+});
+app.addEventListener('pointerout', (e) => {
+  const to = e.relatedTarget;
+  if (e.target.closest && e.target.closest('.heat') && !(to && to.closest && to.closest('.heat'))) heatReadout(null);
+  if (!state.hover || state.pin) return;
+  if (!to || !to.closest || !to.closest('.chart')) { state.hover = null; updateFocus(); }
+});
+
+app.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (e.key === 'Enter' && t.tagName === 'INPUT') {
+    if (t.dataset.agent !== undefined) { e.preventDefault(); t.blur(); return; }
+    if (t.id === 'ds-key') { e.preventDefault(); saveDeepSeek(); return; }
+    if (t.closest('.keyform')) { e.preventDefault(); saveKeys(); return; }
+    if (t.dataset.set && t.type === 'number') { e.preventDefault(); t.blur(); return; }
+  }
+  if (e.key === 'Escape') {
+    if (state.menu) { e.preventDefault(); state.menu = false; render(); focusFk('menu'); return; }
+    if (state.view === 'settings') { e.preventDefault(); closeSettings(); return; }
+    if (state.pin) { state.pin = null; render(); return; }
+  }
+  // The ⋯ menu: arrows move and wrap, Home and End jump, Tab closes it (guide §5.10).
+  const menu = t.closest && t.closest('.menu');
+  if (menu) {
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    const i = items.indexOf(t);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[e.key];
+    if (to != null) { e.preventDefault(); items[(to + items.length) % items.length].focus(); return; }
+    if (e.key === 'Tab') { state.menu = false; render(); focusFk('menu'); return; }
+  }
+  if (t.dataset && t.dataset.act === 'menu' && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && !state.menu) {
+    e.preventDefault();
+    state.menu = true;
+    render();
+    const items = [...document.querySelectorAll('.menu [role="menuitem"]')];
+    if (items.length) items[e.key === 'ArrowUp' ? items.length - 1 : 0].focus();
+    return;
+  }
+  // Tabs (W3C tab pattern): arrows move and select, wrapping; Home and End jump to the ends.
+  if (t.getAttribute && t.getAttribute('role') === 'tab') {
+    const ids = TABS.map(([id]) => id);
+    const i = ids.indexOf(t.dataset.val);
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ids.length - 1 }[e.key];
+    if (to != null) { e.preventDefault(); selectTab(ids[(to + ids.length) % ids.length], true); }
+    return;
+  }
+  const cell = t.closest && t.closest('.heat .cell');
+  if (cell) {
+    const d = cell.dataset.d;
+    const delta = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pinDate(d); return; }
+    if (delta) {
+      e.preventDefault();
+      const n = addDays(d, delta);
+      const next = $(`#app .heat .cell[data-d="${n}"]`);
+      if (next) { cell.setAttribute('tabindex', '-1'); next.setAttribute('tabindex', '0'); next.focus(); state.heatFocus = n; heatReadout(n); }
+    }
+    return;
+  }
+  const hit = t.closest && t.closest('.chart .hit');
+  if (hit && state.report) {
+    const bs = buckets(state.report), i = +hit.parentNode.dataset.b;
+    let n = null;
+    if (e.key === 'ArrowLeft') n = Math.max(0, i - 1);
+    if (e.key === 'ArrowRight') n = Math.min(bs.length - 1, i + 1);
+    if (e.key === 'Home') n = 0;
+    if (e.key === 'End') n = bs.length - 1;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pinRange({ from: bs[i].from, to: bs[i].to }); focusFk('bar:' + i); return; }
+    if (n != null) { e.preventDefault(); state.pin = { from: bs[n].from, to: bs[n].to }; state.hover = null; state.model = null; render(); focusFk('bar:' + n); }
+    return;
+  }
+  const seg = t.closest && t.closest('.seg');
+  if (seg && /^Arrow/.test(e.key)) {
+    e.preventDefault();
+    const btns = [...seg.querySelectorAll('button')];
+    const i = btns.indexOf(t);
+    const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+    const nb = btns[(i + d + btns.length) % btns.length];
+    nb.focus();
+    nb.click();
+  }
+});
+
+document.addEventListener('click', (e) => {
+  if (state.menu && !(e.target.closest && e.target.closest('.menu-wrap'))) { state.menu = false; render(); }
+});
+
+let lastW = window.innerWidth;
+let rzFrame = 0;
+window.addEventListener('resize', () => {
+  cancelAnimationFrame(rzFrame);
+  rzFrame = requestAnimationFrame(() => {
+    if (Math.abs(window.innerWidth - lastW) > 8 && onCharts()) { lastW = window.innerWidth; drawChart(); drawHeat(); }
+  });
+});
+
+setInterval(() => {
+  document.querySelectorAll('[data-rel]').forEach((el) => { el.textContent = (el.dataset.prefix || '') + relTime(+el.dataset.rel); });
+}, 15000);
+
+/* ---------- dev preview mock (only when no Orca host) ---------- */
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeMock() {
+  const flags = location.hash.slice(1).split(',').filter(Boolean);
+  const has = (f) => flags.includes(f);
+  const light = has('light') || (!has('dark') && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
+  // Orca puts a light or dark class on <html> and paints --orca-*; the preview does the same, with Orca's default themes.
+  document.documentElement.classList.add(light ? 'light' : 'dark');
+  const ORCA_THEME = light
+    ? { background: '#ffffff', foreground: '#0a0a0a', card: '#ffffff', popover: '#ffffff', primary: '#171717', 'primary-foreground': '#fafafa', secondary: '#f5f5f5', muted: '#f5f5f5', 'muted-foreground': '#696969', accent: '#f5f5f5', destructive: '#e40014', border: '#e5e5e5', input: '#e5e5e5', ring: '#a1a1a1' }
+    : { background: '#0a0a0a', foreground: '#f0f0f0', card: '#171717', popover: '#171717', primary: '#e5e5e5', 'primary-foreground': '#171717', secondary: '#262626', muted: '#262626', 'muted-foreground': '#acacac', accent: '#404040', destructive: '#ff6568', border: '#ffffff12', input: '#ffffff26', ring: '#737373' };
+  for (const k in ORCA_THEME) document.documentElement.style.setProperty('--orca-' + k, ORCA_THEME[k]);
+  const rnd = mulberry32(20261110);
+  const today = utcToday();
+  const HISTORY = 60;
+  const TOTAL_CREDITS = 85;
+  const LABEL = 'sk-or-v1-abc...xyz';
+  const MODELS = [
+    { name: 'anthropic/claude-sonnet-4.5', w: 0.32, ppm: 3.0, reason: 0.3, cache: 0.9 },
+    { name: 'openai/gpt-5-mini', w: 0.22, ppm: 0.25, reason: 0.4, cache: 0.6 },
+    { name: 'google/gemini-2.5-flash', w: 0.18, ppm: 0.3, reason: 0.2, cache: 0.7 },
+    { name: 'google/gemini-2.5-pro', w: 0.1, ppm: 1.25, reason: 0.5, cache: 0.5 },
+    { name: 'deepseek/deepseek-chat', w: 0.1, ppm: 0.4, reason: 0, cache: 0.85 },
+    { name: 'meta-llama/llama-3.3-70b-instruct', w: 0.08, ppm: 0.3, reason: 0, cache: 0.2 }
+  ];
+  if (has('many')) for (let i = 1; i <= 7; i++) MODELS.push({ name: 'vendor/extra-model-' + i, w: 0.02, ppm: 0.2 + i * 0.05, reason: 0, cache: 0.3 });
+  const rows = [];
+  for (let i = 0; i <= HISTORY; i++) {
+    const date = addDays(today, -i);
+    const weekend = [0, 6].includes(weekday(date));
+    const day = (0.6 + 0.8 * rnd()) * (weekend ? 0.6 : 1) * (i === 0 ? 0.45 : 1);
+    MODELS.forEach((m) => {
+      const cost = round4(day * m.w * (0.7 + 0.6 * rnd()));
+      if (cost <= 0) return;
+      const tok = (cost / m.ppm) * 1e6;
+      const prompt = Math.round(tok * 0.92);
+      const completion = Math.round(tok * 0.08);
+      rows.push({
+        date, model: m.name, usage: cost, byokUsage: rnd() < 0.12 ? round4(cost * 0.25) : 0,
+        requests: Math.max(1, Math.round(cost / (0.003 + m.ppm * 0.0009))),
+        prompt, completion, reasoning: Math.round(completion * m.reason),
+        cached: Math.round(prompt * Math.min(0.97, m.cache + (rnd() - 0.5) * 0.1))
+      });
+    });
+  }
+  const totalUsage = rows.reduce((a, r) => a + r.usage, 0);
+  const hex = (n) => Array.from({ length: n }, () => Math.floor(rnd() * 16).toString(16)).join('');
+  const KEYS = [
+    { name: 'prod-api', expiresAt: new Date(Date.now() + 3 * 86400e3).toISOString(), limitReset: 'monthly', label: 'sk-or-v1-…a41f', limit: 50, usage: 18.8, d: 1.2, w: 6.4, m: 16.2, s7: 6.4, s30: 16.2, sAll: 18.8, agoMin: 7, disabled: false },
+    { name: '', label: 'sk-or-v1-…9c02', limit: null, usage: 3.1, d: 0, w: 0.4, m: 1.7, s7: 0.4, s30: 1.7, sAll: 3.1, agoMin: 95, disabled: false },
+    { name: 'n8n automations', limitReset: 'monthly', label: 'sk-or-v1-…72f4', limit: 20, usage: 19, d: 0.7, w: 3.9, m: 18.8, s7: 3.9, s30: 18.8, sAll: 19, agoMin: 180, disabled: false },
+    { name: 'staging', expiresAt: new Date(Date.now() - 86400e3).toISOString(), label: '', limit: 10, usage: 0.4, d: 0, w: 0, m: 0.4, s7: 0, s30: 0.4, sAll: 0.4, agoMin: 5760, disabled: true },
+    { name: 'laptop-cli', label: 'sk-or-v1-…e9f0', limit: null, usage: 5.6, d: 0.3, w: 1.9, m: 4.7, s7: 1.9, s30: 4.7, sAll: 5.6, agoMin: 30, disabled: false },
+    { name: 'notebooks', label: 'sk-or-v1-…7b3e', limit: null, usage: 0.4, d: 0, w: 0.05, m: 0.21, s7: 0.05, s30: 0.21, sAll: 0.4, agoMin: 4000, disabled: false },
+    { name: 'ci-bot', label: '', limit: null, usage: 0, d: 0, w: 0, m: 0, s7: 0, s30: 0, sAll: 0, agoMin: 2880, disabled: false },
+    { name: 'old-experiments', label: '', limit: 25, usage: 0, d: 0, w: 0, m: 0, s7: 0, s30: 0, sAll: 0, agoMin: null, disabled: false }
+  ].map((k) => ({ ...k, hash: hex(64) }));
+  // #calm: no key needs attention either (no expiry, well under its limit), so the OpenRouter tab carries no dot.
+  if (has('calm')) KEYS.forEach((k) => { if (k.disabled) return; delete k.expiresAt; if (k.limit != null) k.limit = Math.max(k.limit, Math.ceil(k.usage * 2)); });
+  // #agents: a few keys already labelled with the agent that uses them.
+  const agentTags = {};
+  if (has('agents')) for (const [n, a] of [['prod-api', 'Claude Code'], ['laptop-cli', 'Codex'], ['n8n automations', 'n8n'], ['notebooks', 'Claude Code']]) { const k = KEYS.find((x) => x.name === n); if (k) agentTags[k.hash] = a; }
+  const keysFor = (range) => KEYS.map((k) => {
+    const used = k.limitReset === 'monthly' ? k.m : k.usage;
+    const spendByRange = { '7d': k.s7, '30d': k.s30, all: k.sAll };
+    return {
+      hash: k.hash, name: k.name, label: k.label, disabled: k.disabled, limit: k.limit,
+      limitRemaining: k.limit == null ? null : Math.max(0, round2(k.limit - used)),
+      usage: k.usage, usageDaily: k.d, usageWeekly: k.w, usageMonthly: k.m,
+      byokUsage: 0, byokUsageDaily: 0, byokUsageWeekly: 0, byokUsageMonthly: 0,
+      limitReset: k.limitReset || null, expiresAt: k.expiresAt || null, includeByokInLimit: false,
+      health: { expiry: k.expiresAt ? Date.parse(k.expiresAt) <= Date.now() ? 'expired' : 'expiring' : null,
+        limit: k.limit != null && used / k.limit >= 0.9 ? 'near' : null,
+        usedFraction: k.limit != null ? used / k.limit : null },
+      lastUsedAt: k.agoMin == null ? null : new Date(Date.now() - k.agoMin * 60e3).toISOString(),
+      agent: agentTags[k.hash] || null,
+      spend: spendByRange[range], spendByRange
+    };
+  });
+  // Scenes. Accounts: OpenRouter alone (the default), #deepseek (or #both) adds DeepSeek, #ds-only is DeepSeek alone,
+  // #setup is nothing connected. OpenRouter: #new (a brand-new account), #empty, #low, #stale (cached data, offline),
+  // #offline / #revoked (no report, status carries the error). DeepSeek: #deepseek-low, #ds-waiting (no reading
+  // yet), #ds-error (nothing read, a reason), #ds-stale (the last reading, then a failure), #ds-rejected, #cny.
+  // #coloured turns the coloured banner on; #slow makes every request take 2.5 s (to see the loading states).
+  const NEW = has('new');
+  const DOWN = has('offline') ? "Couldn't reach OpenRouter. Check your internet connection." : has('revoked') ? 'OpenRouter rejected this key. It may be mistyped or revoked.' : null;
+  let orOn = !has('setup') && !has('ds-only');
+  const settings = { refreshMinutes: 15, lowBalanceUsd: 10, dailyBudgetUsd: 0, monthlyBudgetUsd: has('budget') ? 25 : 0, notifications: true, statusBar: true, includeByok: true, bannerStyle: has('coloured') ? 'coloured' : 'quiet', bannerColor: (location.hash.match(/(?:^#|,)banner=([a-z]+)/) || [])[1] || 'purple', bannerVivid: has('vivid') };
+  const clampSettings = (p) => {
+    const out = {};
+    if ('refreshMinutes' in p) out.refreshMinutes = Math.min(120, Math.max(1, Math.round(+p.refreshMinutes) || 1));
+    if ('lowBalanceUsd' in p) out.lowBalanceUsd = Math.max(0, +p.lowBalanceUsd || 0);
+    if ('dailyBudgetUsd' in p) out.dailyBudgetUsd = Math.max(0, +p.dailyBudgetUsd || 0);
+    if ('monthlyBudgetUsd' in p) out.monthlyBudgetUsd = Math.max(0, +p.monthlyBudgetUsd || 0);
+    if ('bannerStyle' in p && BANNER_STYLES.some(([v]) => v === p.bannerStyle)) out.bannerStyle = p.bannerStyle;
+    if ('bannerColor' in p && BANNER_COLORS.some(([v]) => v === p.bannerColor)) out.bannerColor = p.bannerColor;
+    if ('bannerVivid' in p) out.bannerVivid = !!p.bannerVivid;
+    ['notifications', 'statusBar', 'includeByok'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
+    return out;
+  };
+
+  function mockReport(range, measure) {
+    const span = range === '7d' ? 7 : range === '30d' ? 30 : HISTORY;
+    const dates = [];
+    for (let i = span; i >= 1; i--) dates.push(addDays(today, -i));
+    const dset = new Set(dates);
+    const cost = (r) => r.usage + (settings.includeByok ? r.byokUsage : 0);
+    const val = (r) => (measure === 'tokens' ? r.prompt + r.completion : cost(r));
+    const quiet = has('empty') || NEW;
+    const rowsR = quiet ? [] : rows.filter((r) => dset.has(r.date));
+    const sum = (arr, f) => arr.reduce((a, r) => a + f(r), 0);
+    const spend = sum(rowsR, cost);
+    const tokIn = sum(rowsR, (r) => r.prompt), tokOut = sum(rowsR, (r) => r.completion);
+    const cached = sum(rowsR, (r) => r.cached), reasoning = sum(rowsR, (r) => r.reasoning);
+    const requests = sum(rowsR, (r) => r.requests);
+    const todayCost = quiet ? 0 : sum(rows.filter((r) => r.date === today), cost);
+    const previousDates = new Set(Array.from({ length: span }, (_, i) => addDays(today, -span - i - 1)));
+    const previousRows = quiet ? [] : rows.filter((r) => previousDates.has(r.date));
+    const previous = sum(previousRows, cost);
+    const comparison = range === 'all' || NEW ? null : { days: span, current: spend, previous, changePercent: previous > 0 ? (spend - previous) / previous * 100 : spend > 0 ? null : 0 };
+    const daily = dates.map((date) => {
+      const byModel = {};
+      const mix = { cachedPrompt: 0, uncachedPrompt: 0, completion: 0, reasoning: 0 };
+      let total = 0;
+      rowsR.filter((r) => r.date === date).forEach((r) => {
+        byModel[r.model] = round4((byModel[r.model] || 0) + val(r));
+        total += val(r);
+        mix.cachedPrompt += r.cached; mix.uncachedPrompt += r.prompt - r.cached; mix.completion += r.completion; mix.reasoning += r.reasoning;
+      });
+      return { date, total: round4(total), byModel, mix, partial: false };
+    });
+    if (measure === 'cost') daily.push({ date: today, total: todayCost, byModel: {}, mix: { cachedPrompt: 0, uncachedPrompt: 0, completion: 0, reasoning: 0 }, partial: true });
+    const ranked = () => {
+      const m = {};
+      rowsR.forEach((r) => {
+        const o = m[r.model] || (m[r.model] = { name: r.model, cost: 0, requests: 0, prompt: 0, completion: 0, reasoning: 0, cached: 0 });
+        o.cost += cost(r); o.requests += r.requests; o.prompt += r.prompt; o.completion += r.completion; o.reasoning += r.reasoning; o.cached += r.cached;
+      });
+      return Object.values(m).map((o) => {
+        const tok = o.prompt + o.completion;
+        return { ...o, previousCost: comparison ? sum(previousRows.filter((r) => r.model === o.name), cost) : null, cost: round4(o.cost), costPerMTok: tok ? round4((o.cost / tok) * 1e6) : null, series: [] };
+      }).sort((a, b) => (measure === 'tokens' ? b.prompt + b.completion - (a.prompt + a.completion) : b.cost - a.cost));
+    };
+    const heatBy = {};
+    rows.forEach((r) => { const h = heatBy[r.date] || (heatBy[r.date] = { cost: 0, tokens: 0 }); h.cost += cost(r); h.tokens += r.prompt + r.completion; });
+    const heatmap = [];
+    for (let i = HISTORY; i >= 1; i--) {
+      const d = addDays(today, -i);
+      heatmap.push({ date: d, cost: quiet ? 0 : round4((heatBy[d] || {}).cost || 0), tokens: quiet ? 0 : (heatBy[d] || {}).tokens || 0 });
+    }
+    const yest = [1, 2, 3, 4, 5, 6, 7].map((i) => addDays(today, -i));
+    const burnTotal = NEW ? 0 : rows.filter((r) => yest.includes(r.date)).reduce((a, r) => a + r.usage, 0);
+    const burnPerDay = burnTotal > 0 ? round4(burnTotal / 7) : null;
+    // #low: put the balance under the alert threshold.
+    const remaining = NEW ? 0 : has('low') ? round2(Math.max(1, settings.lowBalanceUsd) * 0.7) : round2(TOTAL_CREDITS - totalUsage);
+    const daysLeft = burnPerDay ? round2(remaining / burnPerDay) : null;
+    const monthStart = today.slice(0, 8) + '01';
+    const monthDone = (NEW ? [] : rows).filter((r) => r.date >= monthStart && r.date < today).reduce((a, r) => a + cost(r), 0);
+    const monthToDate = round4(monthDone + todayCost);
+    const dim = new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7), 0)).getUTCDate();
+    const recentSpend = NEW ? null : rows.filter((r) => yest.includes(r.date)).reduce((a, r) => a + cost(r), 0) / 7;
+    const monthProjected = recentSpend == null ? null : round4(monthToDate + recentSpend * (dim - +today.slice(8, 10)));
+    return {
+      generatedAt: Date.now(), range, measure,
+      balance: { remaining, burnPerDay, daysLeft },
+      tiles: { spend: round4(spend), today: round4(todayCost), tokensIn: tokIn, tokensOut: tokOut, reasoning, requests,
+        avgCostPerRequest: requests ? round4(spend / requests) : null, cacheHitRate: tokIn ? cached / tokIn : null, monthToDate, monthProjected },
+      comparison,
+      monthlyBudgetUsd: settings.monthlyBudgetUsd,
+      daily,
+      models: ranked(),
+      keys: NEW ? [] : keysFor(range),
+      mix: { cachedPrompt: cached, uncachedPrompt: Math.max(0, tokIn - cached), completion: tokOut, reasoning },
+      heatmap,
+      intraday: [],
+      historyDays: HISTORY,
+      stale: has('stale') ? { since: Date.now() - 3600e3, error: 'HTTP 503 from openrouter.ai (upstream timeout)' } : null
+    };
+  }
+
+  const DS_VARIANT = ['ds-waiting', 'ds-error', 'ds-stale', 'ds-rejected'].find(has) || null;
+  const dsOn = has('deepseek') || has('both') || has('deepseek-low') || has('ds-only') || !!DS_VARIANT || has('cny');
+  let dsMock = dsOn && !has('setup') ? { label: 'sk-…9f2a', total: has('deepseek-low') ? 2.1 : 12.5, variant: DS_VARIANT, currency: has('cny') ? 'CNY' : 'USD' } : null;
+  const DS_FAIL = "Couldn't reach DeepSeek. Check your internet connection.";
+  const dsView = () => dsMock && {
+    label: dsMock.label, available: dsMock.total > 0,
+    balances: dsMock.variant === 'ds-waiting' || dsMock.variant === 'ds-error' ? [] : [{ currency: dsMock.currency, total: dsMock.total, granted: Math.min(2, dsMock.total), toppedUp: Math.max(0, dsMock.total - 2), burnPerDay: 1.2, daysLeft: dsMock.total / 1.2, spentToday: 0.9,
+      stats: { spent7d: 7.4, spentMonth: 18.6, toppedUp30d: 10, projectedMonth: 31.2, trackedSince: addDays(today, -16), runsOutOn: addDays(today, Math.round(dsMock.total / 1.2)),
+        daily: Array.from({ length: 14 }, (_, i) => ({ date: addDays(today, -(13 - i)), spent: round2(i === 4 ? 0 : 0.7 + ((i * 7) % 5) * 0.28 + (i === 13 ? 0.2 : 0)) })) },
+      history: Array.from({ length: 14 }, (_, i) => ({ t: Date.now() - (13 - i) * 86400e3, total: round2(Math.max(0, dsMock.total + (13 - i) * 1.2 + Math.sin(i * 1.7) * 0.5 - (i > 6 ? 0 : 6))) })) }],
+    updatedAt: dsMock.variant === 'ds-waiting' || dsMock.variant === 'ds-error' ? null : Date.now() - (dsMock.variant === 'ds-stale' ? 3 * 3600e3 : 120e3),
+    error: dsMock.variant === 'ds-error' || dsMock.variant === 'ds-stale' ? DS_FAIL : dsMock.variant === 'ds-rejected' ? 'DeepSeek rejected the saved key.' : null,
+    authFailed: dsMock.variant === 'ds-rejected'
+  };
+  const handlers = {
+    'deepseek.get': async () => dsView(),
+    'deepseek.save': async (inp) => {
+      if (!inp || !inp.apiKey || inp.apiKey === 'bad') return { ok: false, error: 'DeepSeek rejected this key. It may be mistyped or revoked.' };
+      dsMock = { label: 'sk-…' + String(inp.apiKey).slice(-4), total: 12.5, variant: null, currency: 'USD' };
+      return { ok: true, label: dsMock.label };
+    },
+    'deepseek.clear': async () => { dsMock = null; return { ok: true }; },
+    'key.setAgent': async (inp) => { const a = String((inp && inp.agent) || '').trim().slice(0, 40); if (a) agentTags[inp.hash] = a; else delete agentTags[inp.hash]; return { ok: true, agent: a || null }; },
+    'deepseek.test': async () => (!dsMock ? { ok: false, error: 'No DeepSeek key saved.' } : dsMock.variant === 'ds-error' || dsMock.variant === 'ds-stale' ? { ok: false, error: DS_FAIL } : { ok: true }),
+    'status.get': async () => ({
+      configured: orOn || !!dsMock, accounts: { openrouter: orOn, deepseek: !!dsMock }, keyLabel: orOn ? LABEL : null, refreshing: false,
+      lastRefreshAt: orOn ? Date.now() - 120e3 : null,
+      lastError: orOn ? DOWN || (has('stale') ? 'HTTP 503 from openrouter.ai (upstream timeout)' : null) : null
+    }),
+    'keys.save': async (inp) => {
+      if (!inp || !inp.mgmtKey) return { ok: false, error: 'Management key is required.' };
+      if (inp.mgmtKey === 'bad') return { ok: false, error: 'OpenRouter rejected this management key (401 Unauthorized).' };
+      orOn = true;
+      return { ok: true, label: LABEL };
+    },
+    'connection.test': async () => (orOn ? { ok: true, label: LABEL } : { ok: false, error: 'Not connected. Save a management key first.' }),
+    'keys.clear': async () => { orOn = false; return { ok: true }; },
+    'settings.get': async () => ({ ...settings }),
+    'settings.set': async (inp) => { Object.assign(settings, clampSettings(inp || {})); return { ...settings }; },
+    'report.get': async (inp) => (orOn && !DOWN ? mockReport(inp.range, inp.measure) : null),
+    'export.csv': async (inp) => {
+      const rep = mockReport(inp.range, 'cost');
+      const out = inp.kind === 'models' ? rep.models.map((m) => [m.name, m.cost]) : inp.kind === 'keys' ? rep.keys.map((k) => [keyName(k), k.spend]) : rep.daily.map((d) => [d.date, d.total]);
+      const quote = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+      return { suggestedName: `openrouter-${inp.kind}-${inp.range}-${today}.csv`, mimeType: 'text/csv;charset=utf-8', data: [['name_or_date', 'spend_usd'], ...out].map((r) => r.map(quote).join(',')).join('\r\n') };
+    },
+    'refresh': async () => ({ ok: true })
+  };
+
+  const listeners = {};
+  return {
+    api: { major: 1, minor: 4 },
+    locale: 'en-US',
+    on(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); return () => {}; },
+    // Dev preview only: lets a test fire a worker event like a finished refresh would.
+    emit(ev, payload) { (listeners[ev] || []).forEach((fn) => fn(payload)); },
+    plugin: {
+      async request(name, input) {
+        await sleep(has('slow') ? 2500 : 350);
+        const h = handlers[name];
+        if (!h) throw new Error('unknown_method: ' + name);
+        return h(input || {});
+      }
+    },
+    files: {
+      async saveAs(options) {
+        const url = URL.createObjectURL(new Blob([options.data], { type: options.mimeType }));
+        const a = document.createElement('a'); a.href = url; a.download = options.suggestedName; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return { status: 'saved' };
+      }
+    },
+    shell: { async openExternal(url) { window.open(url, '_blank', 'noopener'); return { opened: true }; } }
+  };
+}
+
+if (!window.orca || !window.orca.plugin) {
+  window.orca = makeMock();
+  // Preview states for screenshots: #pin=<days ago>, #model (select the top model), #scroll=<element id>, #open (open the collapsed sections), #menu (open the ⋯ menu), #calm (no warnings).
+  const h = location.hash;
+  const flag = (f) => new RegExp(`(?:^#|,)${f}(?:,|$)`).test(h);
+  if (flag('open')) state.open = { mix: true, heat: true, inactive: true };
+  const pinAgo = (h.match(/(?:^#|,)pin=(\d+)/) || [])[1];
+  const scrollTo = (h.match(/(?:^#|,)scroll=([a-z0-9-]+)/) || [])[1];
+  // #calm: the warnings start dismissed (for this load only), for listing images about something else.
+  if (pinAgo || flag('model') || scrollTo || flag('menu') || flag('calm')) devHook = () => {
+    if (flag('calm')) { warnings().forEach((w) => dismissed.add(w.id)); render(); }
+    if (pinAgo && state.report) pinDate(addDays(utcToday(), -+pinAgo));
+    else if (flag('model') && state.report && state.report.models[0]) { state.model = state.report.models[0].name; render(); }
+    if (flag('menu')) { state.menu = true; render(); }
+    const el = scrollTo && document.getElementById(scrollTo);
+    if (el) el.scrollIntoView({ block: 'start' });
+  };
+}
+
+/* ---------- start ---------- */
+
+const previewOpen = state.open.mix && state.open.heat;
+loadPrefs();
+if (previewOpen) state.open = { mix: true, heat: true, inactive: true };
+// #tab=<overview|openrouter|deepseek|settings> picks the view for this load only; it is not written to prefs.
+const hashTab = (location.hash.match(/(?:^#|,)tab=([a-z]+)/) || [])[1];
+if (hashTab === 'settings') state.view = 'settings';
+else if (TABS.some(([id]) => id === hashTab)) state.tab = hashTab;
+host().on('report.changed', () => { if (state.status && state.status.configured) loadData(true); });
+host().on('status.changed', (s) => {
+  const before = JSON.stringify(accounts());
+  state.status = s;
+  if (!s.configured) { state.report = null; state.ds = null; render(); return; }
+  // A connected or removed account, or nothing read yet: read again. Otherwise only the status changed.
+  if (JSON.stringify(accounts()) !== before || (!state.report && !state.ds && !state.loading)) loadData(true); else render();
+});
+host().on('theme', () => { if (onCharts()) { drawChart(); drawHeat(); } });
+render();
+refreshStatus().then(maybeAutoRefresh);
+loadSettings();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') maybeAutoRefresh(); });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,189 @@
+{
+  "manifestVersion": 2,
+  "id": "fishbone-api-usage",
+  "name": "fishbone API Usage",
+  "version": "1.0.0",
+  "description": "OpenRouter and DeepSeek side by side in Orca's sidebar: what's left on each account and how long it lasts. Spend history, models and keys for OpenRouter; DeepSeek's spend is worked out from its balance. Read-only; keys stay in Orca's encrypted secret store.",
+  "author": {
+    "name": "Lilykos",
+    "url": "https://github.com/Lilykos"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/Lilykos/fishbone-api-usage",
+  "homepage": "https://github.com/Lilykos/fishbone-api-usage",
+  "icon": "branding/fishbone/icon.png",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "The fishbone API Usage logo and wordmark over a purple wave, with the panel showing OpenRouter and DeepSeek side by side and $45.84 left across 2 accounts"
+  },
+  "screenshots": [
+    {
+      "path": "images/screenshot-overview.png",
+      "theme": "dark",
+      "caption": "Both accounts at a glance",
+      "alt": "Overview, dark: $45.84 left across 2 accounts, with OpenRouter and DeepSeek cards side by side showing balance, today, this month and days left."
+    },
+    {
+      "path": "images/screenshot-openrouter.png",
+      "theme": "light",
+      "caption": "OpenRouter, day by day",
+      "alt": "The OpenRouter tab, light: balance and spend, a 30-day spend chart with one day selected, and that day's models."
+    },
+    {
+      "path": "images/screenshot-deepseek.png",
+      "theme": "dark",
+      "caption": "DeepSeek, from its balance",
+      "alt": "The DeepSeek tab, dark: balance, can make calls, spend worked out from the balance and marked ≈, and spend per day for 14 days."
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "usage",
+        "title": "fishbone API Usage",
+        "icon": {
+          "path": "M10.9 12 C8.2 10.2 5 6.8 3.6 2.2 C6.8 3.2 9.9 5 12 7.6 C14.1 5 17.2 3.2 20.4 2.2 C19 6.8 15.8 10.2 13.1 12 Z M10.6 12.6 L13.4 12.6 L13.4 15.2 L10.6 15.2 Z M10.6 16.4 L13.4 16.4 L13.4 19.0 L10.6 19.0 Z M10.6 20.2 L13.4 20.2 L13.4 22.6 L10.6 22.6 Z M13.0 12.9 L21.6 12.9 L21.6 14.9 L13.0 14.9 Z M12.0 13.9 C12.0 13.35 12.45 12.9 13 12.9 C13.55 12.9 14.0 13.35 14.0 13.9 C14.0 14.45 13.55 14.9 13 14.9 C12.45 14.9 12.0 14.45 12.0 13.9 Z M20.6 13.9 C20.6 13.35 21.05 12.9 21.6 12.9 C22.15 12.9 22.6 13.35 22.6 13.9 C22.6 14.45 22.15 14.9 21.6 14.9 C21.05 14.9 20.6 14.45 20.6 13.9 Z M13.0 16.7 L18.6 16.7 L18.6 18.7 L13.0 18.7 Z M12.0 17.7 C12.0 17.15 12.45 16.7 13 16.7 C13.55 16.7 14.0 17.15 14.0 17.7 C14.0 18.25 13.55 18.7 13 18.7 C12.45 18.7 12.0 18.25 12.0 17.7 Z M17.6 17.7 C17.6 17.15 18.05 16.7 18.6 16.7 C19.15 16.7 19.6 17.15 19.6 17.7 C19.6 18.25 19.15 18.7 18.6 18.7 C18.05 18.7 17.6 18.25 17.6 17.7 Z M13.0 20.4 L15.6 20.4 L15.6 22.4 L13.0 22.4 Z M12.0 21.4 C12.0 20.85 12.45 20.4 13 20.4 C13.55 20.4 14.0 20.85 14.0 21.4 C14.0 21.95 13.55 22.4 13 22.4 C12.45 22.4 12.0 21.95 12.0 21.4 Z M14.6 21.4 C14.6 20.85 15.05 20.4 15.6 20.4 C16.15 20.4 16.6 20.85 16.6 21.4 C16.6 21.95 16.15 22.4 15.6 22.4 C15.05 22.4 14.6 21.95 14.6 21.4 Z",
+          "mode": "fill",
+          "viewBox": "0 0 24 24"
+        },
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "settings": [
+      {
+        "key": "refreshMinutes",
+        "title": "Refresh interval (minutes)",
+        "description": "How often the worker checks your OpenRouter and DeepSeek accounts in the background.",
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 120
+      },
+      {
+        "key": "lowBalanceUsd",
+        "title": "Low balance alert (USD)",
+        "description": "Notify and warn in the status bar when OpenRouter credits or a DeepSeek balance in dollars drop below this. 0 turns it off.",
+        "type": "number",
+        "default": 5,
+        "minimum": 0
+      },
+      {
+        "key": "dailyBudgetUsd",
+        "title": "Daily budget (USD)",
+        "description": "Notify once per day when today's spend across both accounts passes this (DeepSeek's spend is estimated). 0 turns it off.",
+        "type": "number",
+        "default": 0,
+        "minimum": 0
+      },
+      {
+        "key": "monthlyBudgetUsd",
+        "title": "Monthly budget (USD)",
+        "description": "Warn when this UTC month's spend, or its pace, across both accounts exceeds this (DeepSeek's spend is estimated). 0 turns it off; usage is never blocked.",
+        "type": "number",
+        "default": 0,
+        "minimum": 0
+      },
+      {
+        "key": "notifications",
+        "title": "Desktop notifications",
+        "description": "Notify when a balance runs low or a daily or monthly budget is passed.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "statusBar",
+        "title": "Show today's spend in the status bar",
+        "type": "boolean",
+        "default": true,
+        "description": "Today's spend across both accounts; hover it for each account."
+      },
+      {
+        "key": "includeByok",
+        "title": "Count BYOK usage in spend",
+        "description": "Include OpenRouter requests made with your own provider keys in the spend figures.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "bannerStyle",
+        "title": "Banner",
+        "description": "Show the headline (what's left and for how long) quietly under the panel's title, or in a coloured banner.",
+        "type": "string",
+        "default": "quiet",
+        "enum": [
+          "quiet",
+          "coloured"
+        ],
+        "enumLabels": [
+          "Quiet",
+          "Coloured"
+        ]
+      },
+      {
+        "key": "bannerColor",
+        "title": "Banner colour",
+        "description": "The colour of the coloured banner, when Banner is set to Coloured.",
+        "type": "string",
+        "default": "purple",
+        "enum": [
+          "purple",
+          "gold",
+          "teal",
+          "rose",
+          "graphite"
+        ],
+        "enumLabels": [
+          "Purple",
+          "Gold",
+          "Teal",
+          "Rose",
+          "Graphite"
+        ]
+      },
+      {
+        "key": "bannerVivid",
+        "title": "Vivid banner",
+        "description": "A bold, saturated banner instead of the quiet gradient.",
+        "type": "boolean",
+        "default": false
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "balance",
+        "text": "API Usage",
+        "icon": "gauge",
+        "tooltip": "Today's API spend on OpenRouter and DeepSeek",
+        "command": "togglePanel"
+      }
+    ],
+    "commands": [
+      {
+        "id": "togglePanel",
+        "title": "API Usage: Show or hide the right sidebar",
+        "action": "sidebar.right.toggle"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "secrets:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}
