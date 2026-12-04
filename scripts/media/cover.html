@@ -3,15 +3,16 @@
 <link rel="stylesheet" href="poster.css">
 <style>
   html, body, .stage { width: 1600px; height: 1000px; }
-  .sig { left: 92px; top: 236px; --logo: 92px; }
-  .caption { left: 96px; top: 372px; width: 760px; font-size: 32px; }
+  /* The lockup matches every fishbone cover: a 206px logo (brand guide §5.1). */
+  .sig { left: 92px; top: 172px; --logo: 206px; }
+  .caption { left: 96px; top: 440px; width: 760px; font-size: 32px; }
   .frame { left: 920px; top: 96px; width: 580px; height: 760px; }
   .sea { height: 360px; }
   .on-water { left: 96px; bottom: 110px; width: 900px; font-size: 58px; }
 </style></head>
 <body><div class="stage">
   <div class="sig"><img src="../../branding/fishbone/wordmark-full.svg" alt="fishbone API Usage"></div>
-  <p class="caption">OpenRouter and DeepSeek, as equals, in Orca's sidebar.</p>
+  <p class="caption">Balances, spend and days left for OpenRouter and DeepSeek, in Orca's sidebar.</p>
   <div class="frame" id="frame"><iframe title="panel"></iframe></div>
   <div class="sea" id="sea"></div>
   <p class="on-water">What's left on each API account,<br>and how long it lasts</p>

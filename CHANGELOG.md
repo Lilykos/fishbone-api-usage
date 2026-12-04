@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-The first release of fishbone API Usage: OpenRouter and DeepSeek as equals in Orca's sidebar.
+The first release of fishbone API Usage: your OpenRouter and DeepSeek balances, spend and days left, in Orca's sidebar.
 
 - **Either account is enough.** Setup offers OpenRouter and DeepSeek side by side, and each one works on its own.
 - **One headline.** How much is left across your accounts, and the shorter runway. Dollars and yuan are never added together.
