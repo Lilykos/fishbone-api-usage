@@ -52,14 +52,16 @@ DeepSeek reports only its balance. Its spend is worked out from how the balance 
 
 ## Claude Code and Codex (optional)
 
-Turn it on from the **Agents** tab, or in Settings, and the plugin reads the session files Claude Code and Codex keep on your machine (`~/.claude` and `~/.codex`). From their token counts it works out, per day and per model:
+Each has its own tab, **Claude** and **Codex**, and its own switch (on the tab, or in Settings). Turn one on and the plugin reads the session files that agent keeps on your machine (`~/.claude` or `~/.codex`), and only that agent's. From their token counts it works out, per day and per model:
 
 - **What it would cost** at API list prices. You are most likely on a subscription, so this is "what the same usage would cost on the API", not your bill. Every figure is marked ≈ and the tab says so.
 - **When the limits reset.** Codex reports its 5-hour and weekly limits in its session files, so those are exact: percent used and the reset time. Claude doesn't share its limits with your machine, so its 5-hour window is worked out from when you sent messages (marked ≈), and its weekly limit isn't shown.
 
-It is off until you turn it on. It reads only token counts, models and times, never message text, keeps only daily totals, and sends nothing anywhere. Turning it off forgets everything it read. The first read of a long history takes about a minute; after that only new lines are read.
+Both are off until you turn them on, each on its own. It reads only token counts, models and times, never message text, keeps only daily totals, and sends nothing anywhere. Turning it off forgets everything it read. The first read of a long history takes about a minute; after that only new lines are read.
 
-<img src="images/screenshot-agents.png" alt="The Agents tab: Claude Code and Codex with estimated cost, limit resets, spend per day and models">
+<img src="images/screenshot-claude.png" alt="The Claude Code tab: estimated cost, its 5-hour window and when it resets, spend per day and models">
+
+<img src="images/screenshot-codex.png" alt="The Codex tab: estimated cost, the 5-hour and weekly limits it reports, and spend per day">
 
 ## Features
 

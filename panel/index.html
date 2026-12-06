@@ -499,9 +499,9 @@ html:not(.light) .kav { color: hsl(var(--h) 70% 72%); background: hsl(var(--h) 5
 .bn-facts .hl-f { color: inherit; }
 
 /* ---------- tabs (guide §5.9): underlined, never coloured; they scroll when the panel is narrow ---------- */
-.tabs { display: flex; gap: 2px; box-shadow: inset 0 -1px 0 var(--fb-border); overflow-x: auto; scrollbar-width: none; margin: -4px -12px 0; padding: 0 8px; }
+.tabs { display: flex; gap: 0; box-shadow: inset 0 -1px 0 var(--fb-border); overflow-x: auto; scrollbar-width: none; margin: -4px -12px 0; padding: 0 6px; }
 .tabs::-webkit-scrollbar { display: none; }
-.tabs [role="tab"] { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 8px; border: 0; background: none; color: var(--fb-fg-muted); font-size: 13px; font-weight: 500; cursor: pointer; box-shadow: inset 0 -2px 0 transparent; }
+.tabs [role="tab"] { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 4px; border: 0; background: none; color: var(--fb-fg-muted); font-size: 12.5px; font-weight: 500; cursor: pointer; box-shadow: inset 0 -2px 0 transparent; }
 .tabs [role="tab"]:hover { color: var(--fb-fg); }
 .tabs [role="tab"][aria-selected="true"] { color: var(--fb-fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--fb-accent); }
 .tabs [role="tab"]:focus-visible { outline-offset: -2px; }
@@ -601,6 +601,7 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
 .ag-sec { margin-top: 12px; }
 .ag-title { display: flex; align-items: center; gap: 8px; }
 .ag-title .prov-av { width: 28px; height: 28px; }
+.prov-av.big { width: 48px; height: 48px; margin: 0 auto 10px; }
 .win { display: flex; flex-direction: column; gap: 5px; padding: 8px 0; border-top: 1px solid var(--fb-border); }
 .win-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
 .win-h b { font-weight: 600; }
@@ -616,6 +617,9 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
 .ag-models .bar { grid-column: 1 / -1; height: 2px; background: var(--fb-border); border-radius: 1px; overflow: hidden; }
 .ag-models .bar i { display: block; height: 100%; background: color-mix(in srgb, var(--ag, var(--bar)) 60%, transparent); }
 .ag-row { display: grid; grid-template-columns: 15px minmax(0, 1fr) auto; gap: 3px 8px; align-items: center; font-size: 12.5px; padding: 4px 0; }
+.ag-row { width: 100%; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer; border-radius: 4px; }
+.ag-row:hover .an { text-decoration: underline; }
+.ag-row:focus-visible { outline-offset: 1px; }
 .ag-row + .ag-row { border-top: 1px solid var(--fb-border); }
 .ag-row .an { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-row .av { font-variant-numeric: tabular-nums; }
@@ -629,7 +633,6 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
 .tab-ic.ds { color: color-mix(in srgb, var(--id-deepseek) 80%, var(--fb-fg)); }
 .tab-ic.cl, .ag-ic.cl { color: color-mix(in srgb, var(--id-claude) 85%, var(--fb-fg)); }
 .tab-ic.cx, .ag-ic.cx { color: color-mix(in srgb, var(--id-codex) 85%, var(--fb-fg)); }
-.tab-ic2 { display: inline-flex; align-items: center; gap: 2px; }
 .prov-av.off .lg { opacity: .8; }
 </style>
 </head>
@@ -646,7 +649,7 @@ const CREDITS_URL = 'https://openrouter.ai/settings/credits';
 const PREF_KEY = 'fishbone-api-usage:prefs';
 const DISMISS_KEY = 'fishbone-api-usage:dismissed';
 // The two accounts are equals: each has a tab of the same rank, and Overview puts them side by side.
-const TABS = [['overview', 'Overview'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'], ['agents', 'Agents']];
+const TABS = [['overview', 'Overview'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'], ['claude', 'Claude'], ['codex', 'Codex']];
 const PROVIDERS = { openrouter: { name: 'OpenRouter', cls: '' }, deepseek: { name: 'DeepSeek', cls: 'ds' } };
 // The four services' logos (branding/logos, from LobeHub Icons, MIT; the marks belong to their owners and only identify the service).
 // One path each, drawn in the colour around them. `claude` is Claude Code's own mark.
@@ -693,7 +696,7 @@ const state = {
   range: '30d',
   measure: 'cost',
   keysRange: '30d',
-  agents: null,            // Claude Code and Codex usage read from this machine's session files, or { enabled: false }
+  agents: null,            // Claude Code and Codex usage read from this machine's session files, { enabled: { claude, codex }, agents: [view of each one that is on] }
   agentsErr: null,
   status: null,
   report: null,
@@ -1123,9 +1126,9 @@ function controlsHtml() {
 function tabsHtml() {
   const look = { openrouter: keysNeedLook(state.report) || orState() === 'error', deepseek: dsNeedsLook() };
   const tab = ([id, label]) => {
-    const p = PROVIDERS[id];
+    const p = PROVIDERS[id] || AGENTS[id];
     const sel = state.tab === id;
-    return `<button type="button" role="tab" id="tab-${id}" aria-controls="tabpanel" aria-selected="${sel}" tabindex="${sel ? 0 : -1}" data-act="tab" data-val="${id}" data-fk="tab:${id}">${p ? `<span class="tab-ic ${p.cls}" aria-hidden="true">${logo(id, 14)}</span>` : id === 'agents' ? `<span class="tab-ic2" aria-hidden="true"><span class="tab-ic cl">${logo('claude', 14)}</span><span class="tab-ic cx">${logo('codex', 14)}</span></span>` : ''}<span>${label}</span>${look[id] ? '<span class="tab-dot" aria-hidden="true"></span><span class="sr-only">, needs attention</span>' : ''}</button>`;
+    return `<button type="button" role="tab" id="tab-${id}" aria-controls="tabpanel" aria-selected="${sel}" tabindex="${sel ? 0 : -1}" data-act="tab" data-val="${id}" data-fk="tab:${id}">${p ? `<span class="tab-ic ${p.cls}" aria-hidden="true">${logo(id, 14)}</span>` : ''}<span>${label}</span>${look[id] ? '<span class="tab-dot" aria-hidden="true"></span><span class="sr-only">, needs attention</span>' : ''}</button>`;
   };
   return `<div class="tabs" role="tablist" aria-label="Accounts">${TABS.map(tab).join('')}</div>${state.exportMessage ? `<p class="menu-msg${state.exportMessage.ok ? ' ok' : ''}" role="status">${esc(state.exportMessage.text)}</p>` : ''}`;
 }
@@ -1530,7 +1533,10 @@ function deepseekHtml() {
 
 /* ---------- rendering: Agents (Claude Code and Codex, estimated from this machine's session files) ---------- */
 
-const AGENTS = { claude: { name: 'Claude Code', cls: 'cl', where: '~/.claude' }, codex: { name: 'Codex', cls: 'cx', where: '~/.codex' } };
+const AGENTS = {
+  claude: { name: 'Claude Code', cls: 'cl', where: '~/.claude', pitch: 'See what it would cost at API prices, per day and per model, and when its 5-hour window resets. It is read from the session files Claude Code keeps on this machine, so nothing is asked of Anthropic.' },
+  codex: { name: 'Codex', cls: 'cx', where: '~/.codex', pitch: 'See what it would cost at API prices, per day and per model, and the 5-hour and weekly limits Codex reports, with when they reset. It is read from the session files Codex keeps on this machine, so nothing is asked of OpenAI.' },
+};
 const ESTIMATE_TIP = 'The tokens priced at API list prices: what the same usage would cost on the API, not what a subscription costs.';
 
 // How long until a reset: "35 min", "2 h 12 min", "3 days".
@@ -1580,36 +1586,39 @@ function agentCardHtml(a) {
   return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}${grid}${wins}${perDay}${models}</section>`;
 }
 
-function agentsHtml() {
+// One tab for each agent: its own switch, its own numbers.
+function agentTabHtml(kind) {
+  const m = AGENTS[kind];
   const v = state.agents;
-  if (!v) return state.agentsErr ? errorHtml('read Claude Code and Codex usage', state.agentsErr, 'Try again in a moment.', 'agents-scan') : skelCards('Loading Claude Code and Codex');
-  if (!v.enabled) return `<section class="ucard"><div class="empty">${ICON.chart}<h3>Claude Code and Codex, estimated</h3>
-      <p>See what they would cost at API prices, per day and per model, and when their limits reset. It is read from the session files they keep on this machine, so nothing is asked of either service.</p>
-      <button type="button" class="btn primary" data-act="agents-on" data-fk="agents-on">Turn on</button>
+  if (!v) return state.agentsErr ? errorHtml(`read ${m.name} usage`, state.agentsErr, 'Try again in a moment.', 'agents-scan') : skelCards(`Loading ${m.name}`);
+  if (!v.enabled[kind]) return `<section class="ucard ${m.cls}"><div class="empty"><span class="prov-av big ${m.cls}" aria-hidden="true">${logo(kind, 28)}</span><h3>${m.name}, estimated</h3>
+      <p>${m.pitch}</p>
+      <button type="button" class="btn primary" data-act="agents-on" data-val="${kind}" data-fk="agents-on:${kind}">Turn on</button>
       <p class="fine">Only token counts, models and times are read, never message text, and nothing leaves your machine. The cost is an estimate at list prices, not your subscription bill. You can turn it off any time and what was read is forgotten.</p></div></section>`;
-  const any = v.agents.some((a) => a.hasData);
+  const a = v.agents.find((x) => x.kind === kind);
   const prog = v.scanning ? `<div class="notice" role="status"><span><span class="spinner" aria-hidden="true"></span> Reading your session files${v.scanning.total ? ` (${v.scanning.done} of ${v.scanning.total})` : ''}. The first read of a long history takes a minute or so; the numbers fill in as it goes.</span></div>` : '';
   const err = v.error ? `<div class="notice warn" role="status"><span>${esc(said(v.error))}</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:err">Try again</button></div>` : '';
-  if (v.scanning && !any) return prog + skelCards('Reading Claude Code and Codex usage');
+  if (v.scanning && !(a && a.hasData)) return prog + skelCards(`Reading ${m.name} usage`);
   const read = v.scannedAt ? `<span data-rel="${v.scannedAt}" data-prefix="Read ">Read ${esc(relTime(v.scannedAt))}</span>` : '';
   const about = `<section class="ucard" aria-labelledby="h-ag-about">${sumHead('h-ag-about', 'How this is worked out')}
-    <p class="ds-note">Read from the session files Claude Code and Codex keep on this machine. Only token counts, models and times are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.</p>
-    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button><button type="button" class="btn ghost" data-act="agents-off" data-fk="agents-off">Turn off</button></div>
+    <p class="ds-note">Read from the session files ${m.name} keeps on this machine (${m.where}). Only token counts, models and times${kind === 'codex' ? ', and the limits Codex reports,' : ''} are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.</p>
+    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button><button type="button" class="btn ghost" data-act="agents-off" data-val="${kind}" data-fk="agents-off:${kind}">Turn off</button></div>
     <div class="ds-foot"><span class="fine">${read}</span></div></section>`;
-  return `${prog}${err}${v.agents.map(agentCardHtml).join('')}${about}`;
+  return `${prog}${err}${a ? agentCardHtml(a) : ''}${about}`;
 }
 
-// A short line for the Overview: each agent's estimated day, and the limit that resets next.
+// A short line for the Overview: each agent that is on, its estimated day, and the limit that resets next. Each opens its tab.
 function agentsGlanceHtml() {
   const v = state.agents;
-  if (!v || !v.enabled || !v.agents.some((a) => a.hasData)) return '';
-  const rows = v.agents.filter((a) => a.hasData).map((a) => {
+  const list = v ? v.agents.filter((a) => a.hasData) : [];
+  if (!list.length) return '';
+  const rows = list.map((a) => {
     const m = AGENTS[a.kind];
     const w = a.windows.filter((x) => x.active && x.resetsAt).sort((x, y) => x.resetsAt - y.resetsAt)[0];
     const lim = w ? `${esc(w.label)}${w.usedPercent != null ? ' ' + Math.round(w.usedPercent) + '%' : ''} · ${w.inferred ? '≈ ' : ''}resets in ${untilText(w.resetsAt)}` : '';
-    return `<div class="ag-row"><span class="ag-ic ${m.cls}" aria-hidden="true">${logo(a.kind, 15)}</span><span class="an">${m.name}</span><span class="av">${estSpend(a.today)} today</span>${lim ? `<span class="al">${lim}</span>` : ''}</div>`;
+    return `<button type="button" class="ag-row" data-act="tab" data-val="${a.kind}" data-fk="more:${a.kind}" aria-label="${m.name}: open its tab"><span class="ag-ic ${m.cls}" aria-hidden="true">${logo(a.kind, 15)}</span><span class="an">${m.name}</span><span class="av">${estSpend(a.today)} today</span>${lim ? `<span class="al">${lim}</span>` : ''}</button>`;
   }).join('');
-  return `<section class="ucard" aria-labelledby="h-ag-glance"><div class="sec-h"><h2 id="h-ag-glance">Claude Code and Codex <span class="scope">· estimates</span></h2><button type="button" class="link" data-act="tab" data-val="agents" data-fk="more:agents">Details ${ICON.chev}</button></div>${rows}</section>`;
+  return `<section class="ucard" aria-labelledby="h-ag-glance"><div class="sec-h"><h2 id="h-ag-glance">Coding agents <span class="scope">· estimates</span></h2></div>${rows}</section>`;
 }
 
 async function loadAgents() {
@@ -1945,8 +1954,9 @@ function settingsHtml() {
     ${row('Daily budget', "When today's spend across both accounts passes", num('dailyBudgetUsd', 'Daily budget in dollars', '$', '', 'min="0" step="any"'))}
     ${row('Monthly budget', "When this month's spend or its pace across both accounts passes", num('monthlyBudgetUsd', 'Monthly budget in dollars', '$', '', 'min="0" step="any"'))}
     ${row('Desktop notifications', 'Also notify outside the panel', sw('notifications', 'Desktop notifications'))}`);
-  const agentsGroup = group('agents', 'Claude Code and Codex', 'Estimates what they cost, and shows their limits, from the session files on this machine.', `
-    ${row('Read their session files', 'Token counts, models and times only, never message text, and nothing leaves your machine. Cost is at API list prices, not your subscription.', sw('agentUsage', 'Read Claude Code and Codex session files'))}`);
+  const agentsGroup = group('agents', 'Claude Code and Codex', 'Estimates what they cost, and shows their limits, from the session files on this machine. Each is read only while its switch is on.', `
+    ${row('Claude Code', 'Token counts, models and times only, never message text, and nothing leaves your machine. Cost is at API list prices, not your subscription.', sw('claudeUsage', 'Read Claude Code session files'))}
+    ${row('Codex', 'Token counts, models, times and the limits it reports, never message text. Cost is at API list prices, not your subscription.', sw('codexUsage', 'Read Codex session files'))}`);
   const bar = group('sb', 'Status bar', '', `
     ${row('Show today\'s spend', 'Across both accounts; hover it for each one, click it to open this panel', sw('statusBar', 'Show today\'s spend in the status bar'))}`);
   const data = group('data', 'Data', '', `
@@ -1992,7 +2002,7 @@ function bodyHtml() {
   if (!st.configured) return headerHtml() + noticesHtml() + setupHtml();
   const h = headerHtml() + (coloured() ? bannerHtml() : '');
   if (state.view === 'settings') return h + noticesHtml() + settingsHtml() + footHtml();
-  const views = { overview: overviewHtml, openrouter: openrouterHtml, deepseek: deepseekHtml, agents: agentsHtml };
+  const views = { overview: overviewHtml, openrouter: openrouterHtml, deepseek: deepseekHtml, claude: () => agentTabHtml('claude'), codex: () => agentTabHtml('codex') };
   return `${h}${tabsHtml()}${noticesHtml()}<div class="tabpanel${state.loading ? ' busy' : ''}" id="tabpanel" role="tabpanel" aria-labelledby="tab-${state.tab}">${views[state.tab]()}</div>${footHtml()}`;
 }
 function render() {
@@ -2007,7 +2017,17 @@ function render() {
   });
   const box = app.querySelector('#u-models .mbox');
   const boxTop = box ? box.scrollTop : 0;
+  const tabsBefore = app.querySelector('.tabs');
+  const tabsX = tabsBefore ? tabsBefore.scrollLeft : 0;
   app.innerHTML = bodyHtml();
+  // The tab bar scrolls sideways when the sidebar is narrow: keep its place, and keep the selected tab in view.
+  const tabs = app.querySelector('.tabs'), selTab = tabs && tabs.querySelector('[aria-selected="true"]');
+  if (tabs && selTab) {
+    const left = selTab.getBoundingClientRect().left - tabs.getBoundingClientRect().left + tabsX, right = left + selTab.offsetWidth;
+    let x = tabsX;
+    if (left - 6 < x) x = left - 6; else if (right + 6 > x + tabs.clientWidth) x = right + 6 - tabs.clientWidth;
+    tabs.scrollLeft = Math.max(0, x);
+  }
   const box2 = app.querySelector('#u-models .mbox');
   if (box2 && boxTop) box2.scrollTop = boxTop;
   Object.keys(keep).forEach((id) => {
@@ -2287,7 +2307,7 @@ function saveSetting(field, value) {
       if (m) { m.className = 'side set-saved'; m.textContent = 'Changes save on their own'; }
     }, 1500);
     if (field === 'includeByok' || field === 'monthlyBudgetUsd' || field === 'lowBalanceUsd') loadData(true);
-    if (field === 'agentUsage') loadAgents();
+    if (field === 'claudeUsage' || field === 'codexUsage') loadAgents();
   }).catch((e) => {
     state.notice = "Couldn't save the setting: " + said(errMsg(e)) + ' Try again.';
     render();
@@ -2347,8 +2367,8 @@ app.addEventListener('click', (e) => {
   const v = el.dataset.val;
   switch (el.dataset.act) {
     case 'tab': if (state.tab !== v || state.view !== 'main') { state.view = 'main'; selectTab(v); } break;
-    case 'agents-on': saveSetting('agentUsage', true); break;
-    case 'agents-off': saveSetting('agentUsage', false); break;
+    case 'agents-on': saveSetting(v + 'Usage', true); break;
+    case 'agents-off': saveSetting(v + 'Usage', false); break;
     case 'agents-scan': req('agents.scan').then(loadAgents, loadAgents); break;
     case 'range':
       if (state.range !== v) { state.range = v; state.pin = null; state.hover = null; state.model = null; savePrefs(); loadData(); }
@@ -2623,7 +2643,8 @@ function makeMock() {
   let orOn = !has('setup') && !has('ds-only');
   const settings = { refreshMinutes: 15, lowBalanceUsd: 10, dailyBudgetUsd: 0, monthlyBudgetUsd: has('budget') ? 25 : 0, notifications: true, statusBar: true, includeByok: true, bannerStyle: has('coloured') ? 'coloured' : 'quiet', bannerColor: (location.hash.match(/(?:^#|,)banner=([a-z]+)/) || [])[1] || 'purple', bannerVivid: has('vivid') };
   // Claude Code and Codex: #agents starts with them on; #agents-scanning shows the first read in progress.
-  settings.agentUsage = flags.some((f) => f.startsWith('agents'));
+  settings.claudeUsage = flags.some((f) => f === 'claude' || f.startsWith('agents'));
+  settings.codexUsage = flags.some((f) => f === 'codex' || f.startsWith('agents'));
   const agentsMock = () => {
     const days = (vals) => vals.map((c, i) => ({ date: addDays(today, -(vals.length - 1 - i)), cost: c, tokens: Math.round(c * 3.4e6) }));
     const sp = (cost, tok) => ({ cost, tokens: tok, unpriced: 0 });
@@ -2639,7 +2660,9 @@ function makeMock() {
       windows: [{ label: '5-hour', minutes: 300, usedPercent: 34, resetsAt: Date.now() + (1 * 60 + 40) * 60e3, active: true, inferred: false, cost: null, asOf: Date.now() - 4 * 60e3 }, { label: 'Weekly', minutes: 10080, usedPercent: 59, resetsAt: Date.now() + 3.4 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 4 * 60e3 }] };
     if (has('agents-low')) codex.windows[0].usedPercent = 93;
     if (has('agents-none')) { codex.hasData = false; codex.windows = []; codex.today = sp(0, 0); }
-    return { enabled: true, scanning: has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: Date.now() - 90e3, error: null, agents: [claude, codex] };
+    const enabled = { claude: !!settings.claudeUsage, codex: !!settings.codexUsage };
+    const any = enabled.claude || enabled.codex;
+    return { enabled, scanning: any && has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: any ? Date.now() - 90e3 : null, error: null, agents: [enabled.claude && claude, enabled.codex && codex].filter(Boolean) };
   };
   const clampSettings = (p) => {
     const out = {};
@@ -2650,7 +2673,7 @@ function makeMock() {
     if ('bannerStyle' in p && BANNER_STYLES.some(([v]) => v === p.bannerStyle)) out.bannerStyle = p.bannerStyle;
     if ('bannerColor' in p && BANNER_COLORS.some(([v]) => v === p.bannerColor)) out.bannerColor = p.bannerColor;
     if ('bannerVivid' in p) out.bannerVivid = !!p.bannerVivid;
-    ['notifications', 'statusBar', 'includeByok', 'agentUsage'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
+    ['notifications', 'statusBar', 'includeByok', 'claudeUsage', 'codexUsage'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
     return out;
   };
 
@@ -2779,7 +2802,7 @@ function makeMock() {
       const quote = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
       return { suggestedName: `openrouter-${inp.kind}-${inp.range}-${today}.csv`, mimeType: 'text/csv;charset=utf-8', data: [['name_or_date', 'spend_usd'], ...out].map((r) => r.map(quote).join(',')).join('\r\n') };
     },
-    'agents.get': async () => (settings.agentUsage ? agentsMock() : { enabled: false, scanning: null, scannedAt: null, error: null, agents: [] }),
+    'agents.get': async () => agentsMock(),
     'agents.scan': async () => ({ ok: true }),
     'refresh': async () => ({ ok: true })
   };
@@ -2844,7 +2867,7 @@ host().on('report.changed', () => { if (state.status && state.status.configured)
 let agentsTimer = 0;
 host().on('agents.changed', () => { if (agentsTimer) return; agentsTimer = setTimeout(() => { agentsTimer = 0; loadAgents(); }, 1200); });
 // Reset times count down: keep the Agents tab fresh while it is open (not while a field has focus).
-setInterval(() => { const a = document.activeElement; if (state.agents && state.agents.enabled && state.tab === 'agents' && state.view === 'main' && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render(); }, 60000);
+setInterval(() => { const a = document.activeElement; if (state.agents && (state.tab === 'claude' || state.tab === 'codex') && state.agents.enabled[state.tab] && state.view === 'main' && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render(); }, 60000);
 host().on('status.changed', (s) => {
   const before = JSON.stringify(accounts());
   state.status = s;

@@ -54,6 +54,8 @@ const yieldNow = (): Promise<void> => new Promise((r) => setImmediate(r))
 export interface ScanOptions {
   now: number
   roots: Roots
+  /** Which agents to read; both when left out. */
+  kinds?: AgentKind[]
   /** Files not seen before are read only when touched within this many days. */
   maxAgeDays?: number
   /** Called now and then with the state so far, so the panel can show numbers while a long first scan runs. */
@@ -65,7 +67,7 @@ export async function scanAgents(state: AgentState, opts: ScanOptions): Promise<
   const { now } = opts
   const minMtime = now - (opts.maxAgeDays ?? 35) * 86_400_000
   const found: { f: Found; kind: AgentKind }[] = []
-  for (const kind of ['claude', 'codex'] as const) {
+  for (const kind of opts.kinds ?? (['claude', 'codex'] as const)) {
     const list: Found[] = []
     for (const root of opts.roots[kind]) await listJsonl(root, list, 0)
     for (const f of list) {

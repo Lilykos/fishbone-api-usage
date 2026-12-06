@@ -121,3 +121,17 @@ test('a missing folder is fine, and old files that were never read are left alon
     f.done()
   }
 })
+
+test('only the agents asked for are read', async () => {
+  const f = fixture()
+  try {
+    writeFileSync(join(f.claude, 's1.jsonl'), assistant('msg-1', '2026-12-05T08:00:00Z', 1_000_000, 0))
+    writeFileSync(join(f.codex, 'r.jsonl'), tc('2026-12-05T08:01:00Z', 1_000_000, 0, 0))
+    const st = emptyState()
+    assert.equal(await scanAgents(st, { now: NOW, roots: f.roots, kinds: ['codex'] }), 1)
+    assert.equal(agentView(st, 'claude', NOW).hasData, false)
+    assert.equal(agentView(st, 'codex', NOW).hasData, true)
+  } finally {
+    f.done()
+  }
+})

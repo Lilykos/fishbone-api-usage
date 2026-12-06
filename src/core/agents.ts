@@ -187,6 +187,23 @@ export function addEvent(state: AgentState, kind: AgentKind, e: UsageEvent): voi
   }
 }
 
+/** Drops everything read for one agent. Returns whether there was anything. */
+export function forgetAgent(state: AgentState, kind: AgentKind): boolean {
+  let had = Object.keys(state.days[kind]).length > 0
+  state.days[kind] = {}
+  for (const [path, f] of Object.entries(state.files)) if (f.k === kind) { delete state.files[path]; had = true }
+  if (kind === 'claude') {
+    // The 5-hour window is Claude's. The remembered hashes are just numbers that expire in three days.
+    if (state.recent.length || state.seen.length) had = true
+    state.recent = []
+    state.seen = []
+  } else if (state.limits) {
+    state.limits = null
+    had = true
+  }
+  return had
+}
+
 /** Keeps only what is still useful: old days, old minutes and old message hashes go. */
 export function prune(state: AgentState, now: number): void {
   const oldest = new Date(now - KEEP_DAYS * DAY).toISOString().slice(0, 10)

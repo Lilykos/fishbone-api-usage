@@ -36,10 +36,16 @@
       "alt": "The DeepSeek tab, dark: balance, can make calls, spend worked out from the balance and marked ≈, and spend per day for 14 days."
     },
     {
-      "path": "images/screenshot-agents.png",
-      "alt": "The Agents tab in light mode: Claude Code and Codex with estimated cost today, 7 days and this month, limit resets, spend per day and models",
-      "caption": "Claude Code and Codex, estimated",
+      "path": "images/screenshot-claude.png",
+      "alt": "The Claude Code tab, light: estimated cost today, 7 days and this month, the 5-hour window and when it resets, spend per day and models",
+      "caption": "Claude Code, estimated",
       "theme": "light"
+    },
+    {
+      "path": "images/screenshot-codex.png",
+      "alt": "The Codex tab, dark: estimated cost today, 7 days and this month, the 5-hour and weekly limits with percent used and reset times, and spend per day",
+      "caption": "Codex, estimated",
+      "theme": "dark"
     }
   ],
   "engines": {
@@ -161,9 +167,16 @@
         "default": false
       },
       {
-        "key": "agentUsage",
-        "title": "Read Claude Code and Codex usage",
-        "description": "Reads the session files Claude Code and Codex keep on this machine (token counts, models and times, never message text) to estimate what they cost at API prices and when their limits reset. Nothing leaves your machine.",
+        "key": "claudeUsage",
+        "title": "Read Claude Code usage",
+        "description": "Reads the session files Claude Code keeps on this machine (token counts, models and times, never message text) to estimate what it costs at API prices and when its 5-hour window resets. Nothing leaves your machine.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "codexUsage",
+        "title": "Read Codex usage",
+        "description": "Reads the session files Codex keeps on this machine (token counts, models, times and the limits it reports, never message text) to estimate what it costs at API prices and show when its limits reset. Nothing leaves your machine.",
         "type": "boolean",
         "default": false
       }

@@ -741,45 +741,61 @@ async function withAgentFiles<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-type AgentsReply = { enabled: boolean; scanning: unknown; scannedAt: number | null; agents: { kind: string; today: { cost: number } }[] }
-async function untilScanned(worker: { request: (n: string, i?: unknown) => Promise<unknown> }): Promise<AgentsReply> {
+type AgentsReply = { enabled: { claude: boolean; codex: boolean }; scanning: unknown; scannedAt: number | null; agents: { kind: string; today: { cost: number } }[] }
+async function untilScanned(worker: { request: (n: string, i?: unknown) => Promise<unknown> }, kinds: number): Promise<AgentsReply> {
   for (let i = 0; i < 200; i++) {
     const v = (await worker.request('agents.get')) as AgentsReply
-    if (v.enabled && !v.scanning && v.scannedAt) return v
+    if (v.agents.length === kinds && !v.scanning && v.scannedAt) return v
     await new Promise((r) => setTimeout(r, 25))
   }
   throw new Error('the session files were never read')
 }
+const costOfAgent = (v: AgentsReply, kind: string) => v.agents.find((a) => a.kind === kind)?.today.cost
 
 test('Claude Code and Codex usage is off until asked for: nothing is read', async () => {
   const { host, worker } = await connected()
   const view = (await worker.request('agents.get')) as AgentsReply
-  assert.equal(view.enabled, false)
+  assert.deepEqual(view.enabled, { claude: false, codex: false })
   assert.deepEqual(view.agents, [])
   assert.equal((host.data().storage as Record<string, unknown>).agentState, undefined)
 })
 
-test('turning it on reads the session files, and turning it off forgets what was read', async () => {
+test('each agent is read only when its own setting is on, and forgotten when it goes off', async () => {
   await withAgentFiles(async () => {
     const { host, worker } = await connected()
-    await worker.request('settings.set', { agentUsage: true })
-    const view = await untilScanned(worker)
-    assert.equal(view.agents.find((a) => a.kind === 'claude')?.today.cost, 2)
-    assert.equal(view.agents.find((a) => a.kind === 'codex')?.today.cost, 1)
-    const stored = JSON.stringify((host.data().storage as Record<string, unknown>).agentState)
-    assert.ok(stored.length > 10)
-    assert.ok(!stored.includes('PRIVATE'), 'message text is never stored')
-    await worker.request('settings.set', { agentUsage: false })
-    assert.equal(((await worker.request('agents.get')) as AgentsReply).enabled, false)
+    const stored = () => JSON.stringify((host.data().storage as Record<string, unknown>).agentState)
+    await worker.request('settings.set', { claudeUsage: true })
+    let view = await untilScanned(worker, 1)
+    assert.deepEqual(view.enabled, { claude: true, codex: false })
+    assert.equal(costOfAgent(view, 'claude'), 2)
+    assert.equal(costOfAgent(view, 'codex'), undefined)
+    assert.ok(!stored().includes('gpt-6.1-terra'), "Codex's files were not read")
+    assert.ok(!stored().includes('PRIVATE'), 'message text is never stored')
+    // Turning Codex on adds it without a second read of Claude's files.
+    await worker.request('settings.set', { codexUsage: true })
+    view = await untilScanned(worker, 2)
+    assert.equal(costOfAgent(view, 'claude'), 2)
+    assert.equal(costOfAgent(view, 'codex'), 1)
+    // Turning Claude off forgets Claude only.
+    await worker.request('settings.set', { claudeUsage: false })
+    view = (await worker.request('agents.get')) as AgentsReply
+    assert.deepEqual(view.agents.map((a) => a.kind), ['codex'])
+    assert.equal(costOfAgent(view, 'codex'), 1)
+    assert.ok(!stored().includes('claude-sonnet-5-5'), 'what was read for Claude is gone')
+    assert.ok(stored().includes('gpt-6.1-terra'))
+    // Both off: nothing is kept at all.
+    await worker.request('settings.set', { codexUsage: false })
+    assert.deepEqual(((await worker.request('agents.get')) as AgentsReply).enabled, { claude: false, codex: false })
     assert.equal((host.data().storage as Record<string, unknown>).agentState, undefined)
   })
 })
 
-test('with the setting already on, the files are read when the worker starts', async () => {
+test('with a setting already on, its files are read when the worker starts', async () => {
   await withAgentFiles(async () => {
-    const host = mockHost({ secrets: { mgmtKey: MGMT }, settings: { agentUsage: true } })
+    const host = mockHost({ secrets: { mgmtKey: MGMT }, settings: { codexUsage: true } })
     const worker = await mountWorker(main, { host })
-    const view = await untilScanned(worker)
-    assert.equal(view.agents.find((a) => a.kind === 'claude')?.today.cost, 2)
+    const view = await untilScanned(worker, 1)
+    assert.deepEqual(view.enabled, { claude: false, codex: true })
+    assert.equal(costOfAgent(view, 'codex'), 1)
   })
 })

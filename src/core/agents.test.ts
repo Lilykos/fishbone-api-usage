@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { Seen, addEvent, agentView, claudeWindow, codexStep, codexWindows, costOf, emptyState, hash32, normalizeModel, parseClaude, priceOf, prune, type FileState } from './agents'
+import { Seen, addEvent, agentView, claudeWindow, codexStep, codexWindows, costOf, emptyState, forgetAgent, hash32, normalizeModel, parseClaude, priceOf, prune, type FileState } from './agents'
 
 const NOW = Date.parse('2026-12-05T12:00:00Z')
 const H = 3_600_000
@@ -143,4 +143,24 @@ test('pruning drops old days and minutes', () => {
 test('hashing is stable', () => {
   assert.equal(hash32('abc'), hash32('abc'))
   assert.notEqual(hash32('abc'), hash32('abd'))
+})
+
+test('forgetting one agent leaves the other as it was', () => {
+  const st = emptyState()
+  const ev = (model: string) => ({ t: NOW - H, date: '2026-12-05', model, tokens: { input: 1e6, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0 }, key: 7 })
+  addEvent(st, 'claude', ev('claude-sonnet-5-5'))
+  addEvent(st, 'codex', ev('gpt-6.1-terra'))
+  st.files['/c.jsonl'] = { k: 'claude', o: 10 }
+  st.files['/x.jsonl'] = { k: 'codex', o: 20 }
+  st.limits = { t: NOW, plan: 'plus', primary: null, secondary: null }
+  assert.equal(forgetAgent(st, 'claude'), true)
+  assert.equal(agentView(st, 'claude', NOW).hasData, false)
+  assert.deepEqual(st.recent, [])
+  assert.deepEqual(Object.keys(st.files), ['/x.jsonl'])
+  assert.equal(agentView(st, 'codex', NOW).today.cost, 1)
+  assert.notEqual(st.limits, null)
+  assert.equal(forgetAgent(st, 'codex'), true)
+  assert.equal(st.limits, null)
+  assert.deepEqual(st.files, {})
+  assert.equal(forgetAgent(st, 'codex'), false)
 })

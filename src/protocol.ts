@@ -220,17 +220,21 @@ export interface Settings {
   bannerColor: BannerColor
   /** A bold, saturated banner instead of the quiet gradient. */
   bannerVivid: boolean
-  /** Read the Claude Code and Codex session files on this machine to estimate what they cost. Off until asked for. */
-  agentUsage: boolean
+  /** Read the Claude Code session files on this machine to estimate what it costs. Off until asked for. */
+  claudeUsage: boolean
+  /** Read the Codex session files on this machine to estimate what it costs and show its limits. Off until asked for. */
+  codexUsage: boolean
 }
 
-/** Claude Code and Codex usage read from this machine's session files, or a note that it is off. */
+/** Claude Code and Codex usage read from this machine's session files. Each is read only when its own setting is on. */
 export interface AgentsView {
-  enabled: boolean
+  /** Which agents are being read. */
+  enabled: { claude: boolean; codex: boolean }
   /** Set while the session files are being read; the first read of a long history takes a minute or so. */
   scanning: { done: number; total: number } | null
   scannedAt: number | null
   error: string | null
+  /** One view for each agent that is on. */
   agents: AgentView[]
 }
 

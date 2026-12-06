@@ -118,12 +118,14 @@ const views = [
   ['DeepSeek stale', 'light,deepseek,ds-stale,tab=deepseek', ["Couldn't read DeepSeek since", 'Showing the last reading', 'Try again']],
   ['DeepSeek stale on Overview', 'light,deepseek,ds-stale', ['Offline: DeepSeek since', 'Showing cached data', 'DeepSeek offline']],
   ['DeepSeek key rejected', 'light,deepseek,ds-rejected', ['Key rejected', 'Replace key', 'DeepSeek key rejected']],
-  ['Agents are off by default, and say what turning them on does', 'dark,tab=agents', ['Claude Code and Codex, estimated', 'Turn on', 'never message text', 'not your subscription']],
-  ['Agents on: both agents with estimates, limits and models', 'dark,agents,tab=agents', ['Claude Code', 'Codex', 'estimate', 'Today', 'Last 7 days', 'This month', 'resets in', '34% used', 'Weekly', '59% used', 'worked out', 'reported by Codex', 'claude-opus-5-5', 'gpt-6.1-sol', 'How this is worked out', 'Read now', 'Turn off']],
-  ['Agents while the first read is running', 'dark,agents-scanning,tab=agents', ['Reading your session files', '340 of 1292']],
-  ['Overview has a line for each agent, kept apart from the accounts', 'dark,agents', ['Claude Code and Codex', 'estimates', 'today', 'Details']],
-  ['A Codex limit nearly used', 'light,agents-low,tab=agents', ['93% used']],
-  ['An agent with no usage yet', 'dark,agents,agents-none,tab=agents', ['No Codex usage found']],
+  ['Claude Code is off by default, and says what turning it on does', 'dark,tab=claude', ['Claude Code, estimated', 'Turn on', 'never message text', 'not your subscription', '5-hour window']],
+  ['Codex is off by default, and says what turning it on does', 'dark,tab=codex', ['Codex, estimated', 'Turn on', 'never message text', 'not your subscription', 'weekly limits']],
+  ['Claude Code on: estimates, its worked-out window and models, and nothing of Codex', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Last 7 days', 'This month', 'resets in', 'worked out', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'Turn off']],
+  ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Today', 'Last 7 days', 'This month', 'resets in', '34% used', 'Weekly', '59% used', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now', 'Turn off']],
+  ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '340 of 1292']],
+  ['Overview has a line for each agent that is on, kept apart from the accounts', 'dark,agents', ['Coding agents', 'estimates', 'today', 'Claude Code', 'Codex']],
+  ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],
+  ['An agent with no usage yet', 'dark,codex,agents-none,tab=codex', ['No Codex usage found']],
   ['DeepSeek in yuan is never added to dollars', 'dark,deepseek,cny', ['$33.34 left on OpenRouter', '¥12.50 on DeepSeek', "isn't added to dollars"]],
   ['keys labelled by agent', 'dark,tab=openrouter,agents', ['Claude Code', 'Codex', 'n8n', 'Not labelled']],
   ['keys with no labels hint at it', 'dark,tab=openrouter', ['set “Used by”']],
@@ -236,7 +238,7 @@ try {
     check('the context line names the connected accounts', $('.hd-ctx').textContent === 'OpenRouter, DeepSeek');
     check('the headline is one sentence: money left across both accounts, then whose runway is shorter', /^\\$45\\.84 left across 2 accounts, DeepSeek ~ ?about 10 days left/.test($('.hd-headline').textContent.replace(/\\s+/g, ' ')) && !!$('.hd-headline .hl-pill'));
     const tabs = $$('[role="tablist"] [role="tab"]');
-    check('the tablist has four tabs: Overview, OpenRouter, DeepSeek, Agents', tabs.length === 4 && tabs.map((t) => t.dataset.val).join() === 'overview,openrouter,deepseek,agents');
+    check('the tablist has five tabs: Overview, OpenRouter, DeepSeek, Claude Code, Codex', tabs.length === 5 && tabs.map((t) => t.dataset.val).join() === 'overview,openrouter,deepseek,claude,codex');
     check('only the selected tab is in the tab order, and the panel is labelled by it', tabs.filter((t) => t.tabIndex === 0).length === 1 && $('[role="tabpanel"]').getAttribute('aria-labelledby') === 'tab-overview');
     check('Overview has one card per account, with the same four facts', $$('.acard').length === 2 && $$('.acard').every((c) => ['Balance', 'Today', 'This month', 'Days left'].every((k) => c.innerText.toLowerCase().includes(k.toLowerCase()))));
     check('every fact says whether it was reported or worked out', $$('.acard .tile').every((t) => /Reported|Worked out|in 7 days|after/.test(t.querySelector('.s').innerText)));
@@ -245,7 +247,7 @@ try {
     tabs[0].focus(); await key(tabs[0], 'ArrowRight');
     check('ArrowRight selects and focuses the next tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'openrouter' && document.activeElement.dataset.val === 'openrouter');
     await key(document.activeElement, 'End');
-    check('End jumps to the last tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'agents' && document.activeElement.dataset.val === 'agents');
+    check('End jumps to the last tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'codex' && document.activeElement.dataset.val === 'codex');
     await key(document.activeElement, 'ArrowRight');
     check('the arrows wrap around', $('[role="tab"][aria-selected="true"]').dataset.val === 'overview');
     await key(document.activeElement, 'ArrowLeft');
@@ -495,25 +497,35 @@ try {
     await click('[data-act="back"]'); await wait(600);
     check('setting it to zero hides the meter', !$('[aria-label="Monthly budget used"]'));
   `))
-  // Claude Code and Codex: off until asked for, on from the tab or from Settings, and never added to the account totals.
-  report(drive('dark,tab=agents,deepseek', `
+  // Claude Code and Codex: each off until asked for, on from its own tab or from Settings, and never added to the account totals.
+  report(drive('dark,tab=claude,deepseek', `
     localStorage.clear();
-    check('Agents start off: one button, no numbers', !!$('[data-act="agents-on"]') && !$('#h-ag-claude') && !$('.win'));
+    check('Claude Code starts off: one button, no numbers', !!$('[data-act="agents-on"][data-val="claude"]') && !$('#h-ag-claude') && !$('.win'));
     await click('[data-act="agents-on"]'); await wait(1400);
-    check('Turn on shows Claude Code and Codex', !!$('#h-ag-claude') && !!$('#h-ag-codex') && !$('[data-act="agents-on"]'));
-    const claude = $('#h-ag-claude').closest('section').innerText, codex = $('#h-ag-codex').closest('section').innerText;
-    check("Claude's window is marked as worked out, Codex's as reported", /worked out/.test(claude) && !/% used/.test(claude) && /34% used/.test(codex) && /reported by Codex/.test(codex));
-    check('every cost is marked as an estimate', /≈\\$/.test(claude) && /≈\\$/.test(codex) && /estimate/i.test(claude));
-    check('each agent lists its models with a share', $$('.ag-models').length === 2 && /claude-opus-5-5/.test(claude) && /gpt-6.1-sol/.test(codex));
+    check('turning Claude Code on shows it, and only it', !!$('#h-ag-claude') && !$('#h-ag-codex') && !$('[data-act="agents-on"]'));
+    const claude = $('#h-ag-claude').closest('section').innerText;
+    check("Claude's window is marked as worked out, with no reported percent", /worked out/.test(claude) && !/% used/.test(claude));
+    check('its costs are marked as estimates and its models listed', /≈\\$/.test(claude) && /estimate/i.test(claude) && $$('.ag-models').length === 1 && /claude-opus-5-5/.test(claude));
+    await click('[data-act="tab"][data-val="codex"]');
+    check('Codex is still off, on its own tab', !!$('[data-act="agents-on"][data-val="codex"]') && !$('#h-ag-codex'));
+    await click('[data-act="agents-on"]'); await wait(1400);
+    const codex = $('#h-ag-codex').closest('section').innerText;
+    check("Codex's limits are reported by Codex, with a percent", /34% used/.test(codex) && /59% used/.test(codex) && /reported by Codex/.test(codex) && /gpt-6.1-sol/.test(codex) && /≈\\$/.test(codex));
     await click('[data-act="tab"][data-val="overview"]');
     const glance = $('#h-ag-glance') && $('#h-ag-glance').closest('section');
-    check('the Overview has a short line for each agent', !!glance && /Claude Code/.test(glance.innerText) && /Codex/.test(glance.innerText) && /resets in/.test(glance.innerText));
+    check('the Overview has a short line for each agent that is on', !!glance && /Claude Code/.test(glance.innerText) && /Codex/.test(glance.innerText) && /resets in/.test(glance.innerText));
     check('agent estimates are never added to the account totals', !/Claude|Codex/.test($('#h-all') ? $('#h-all').closest('section').innerText : '') && !/Claude|Codex/.test($('.hd-headline').innerText));
+    const row = $('.ag-row[data-val="claude"]'); row.click(); await wait(300);
+    check('a line on the Overview opens that agent tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'claude');
     await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
-    check('Settings has the same switch, on', !!$('[data-set="agentUsage"]') && $('[data-set="agentUsage"]').checked);
-    $('[data-set="agentUsage"]').click(); await wait(1400);
-    await click('[data-act="back"]'); await click('[data-act="tab"][data-val="agents"]');
-    check('turning it off in Settings puts the Agents tab back to its offer', !!$('[data-act="agents-on"]') && !$('#h-ag-claude'));
+    check('Settings has a switch for each, both on', !!$('[data-set="claudeUsage"]') && $('[data-set="claudeUsage"]').checked && !!$('[data-set="codexUsage"]') && $('[data-set="codexUsage"]').checked);
+    $('[data-set="claudeUsage"]').click(); await wait(1400);
+    await click('[data-act="back"]');
+    check('turning Claude Code off in Settings puts its tab back to its offer, and leaves Codex', !!$('[data-act="agents-on"][data-val="claude"]') && !$('#h-ag-claude'));
+    await click('[data-act="tab"][data-val="codex"]');
+    check('Codex is still on', !!$('#h-ag-codex') && !$('[data-act="agents-on"]'));
+    await click('[data-act="agents-off"]'); await wait(1400);
+    check('Turn off on the tab turns it off', !!$('[data-act="agents-on"][data-val="codex"]') && !$('#h-ag-codex'));
   `))
   // Errors and stale data: alerts with Try again, cached data never blank.
   report(drive('dark,offline,deepseek', `
@@ -601,7 +613,7 @@ section('Listing images')
   }
   const shots = manifest.screenshots ?? []
   const names = shots.map((s) => s.path.replace(/^images\//, '')).join(', ')
-  names === 'screenshot-overview.png, screenshot-openrouter.png, screenshot-deepseek.png, screenshot-agents.png' ? pass('four screenshots: Overview, OpenRouter, DeepSeek, Agents') : fail(`screenshots are ${names}`)
+  names === 'screenshot-overview.png, screenshot-openrouter.png, screenshot-deepseek.png, screenshot-claude.png, screenshot-codex.png' ? pass('five screenshots: Overview, OpenRouter, DeepSeek, Claude Code, Codex') : fail(`screenshots are ${names}`)
   const themes = new Set(shots.map((s) => s.theme))
   themes.has('light') && themes.has('dark') ? pass('at least one light and one dark screenshot') : fail(`screenshot themes: ${[...themes].join(', ')}`)
   total <= 8192 ? pass(`screenshots total ${Math.round(total)} KB`) : fail('screenshots exceed 8 MB')
