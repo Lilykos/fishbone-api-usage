@@ -76,4 +76,4 @@ Keys stay in Orca's encrypted secret store and never reach the panel. The plugin
 
 ## Credits and licence
 
-The wordmark is set in [Antonio](https://github.com/googlefonts/antonioFont) by The Antonio Project Authors, under the [SIL Open Font License 1.1](branding/fishbone/ANTONIO-OFL.txt). The plugin is [MIT](LICENSE) licensed.
+The OpenRouter, DeepSeek, Claude Code and Codex logos are from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT, [licence](branding/logos/LOBEHUB-ICONS-LICENSE.txt)). The marks belong to their owners and are used only to identify those services here; this plugin is not made by or affiliated with any of them. The wordmark is set in [Antonio](https://github.com/googlefonts/antonioFont) by The Antonio Project Authors, under the [SIL Open Font License 1.1](branding/fishbone/ANTONIO-OFL.txt). The plugin is [MIT](LICENSE) licensed.

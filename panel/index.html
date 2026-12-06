@@ -514,7 +514,7 @@ html:not(.light) .kav { color: hsl(var(--h) 70% 72%); background: hsl(var(--h) 5
 .acard { background: var(--fb-surface-1); box-shadow: var(--fb-raised); border-radius: 6px; padding: 10px 12px 12px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .ac-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ac-h h2 { font-size: 13px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; }
-.ac-h .prov-av { width: 22px; height: 22px; font-size: 11px; }
+.ac-h .prov-av { width: 28px; height: 28px; }
 .ac-more { margin-left: auto; flex: none; color: var(--fb-fg-muted); text-decoration: none; min-height: 28px; padding: 0 2px; border-radius: 4px; }
 .ac-more:hover { color: var(--fb-fg); }
 .ac-foot { font-size: 12px; color: var(--fb-fg-muted); border-top: 1px solid var(--fb-border); padding-top: 8px; font-variant-numeric: tabular-nums; }
@@ -600,7 +600,7 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
 .ucard.cl .grid6 > div, .ucard.cx .grid6 > div { background: color-mix(in srgb, var(--ag) 8%, var(--fb-surface-2)); }
 .ag-sec { margin-top: 12px; }
 .ag-title { display: flex; align-items: center; gap: 8px; }
-.ag-title .prov-av { width: 22px; height: 22px; font-size: 11px; }
+.ag-title .prov-av { width: 28px; height: 28px; }
 .win { display: flex; flex-direction: column; gap: 5px; padding: 8px 0; border-top: 1px solid var(--fb-border); }
 .win-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
 .win-h b { font-weight: 600; }
@@ -615,12 +615,22 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
 .ag-models .p { color: var(--fb-fg-muted); text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
 .ag-models .bar { grid-column: 1 / -1; height: 2px; background: var(--fb-border); border-radius: 1px; overflow: hidden; }
 .ag-models .bar i { display: block; height: 100%; background: color-mix(in srgb, var(--ag, var(--bar)) 60%, transparent); }
-.ag-row { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; gap: 3px 8px; align-items: center; font-size: 12.5px; padding: 4px 0; }
+.ag-row { display: grid; grid-template-columns: 15px minmax(0, 1fr) auto; gap: 3px 8px; align-items: center; font-size: 12.5px; padding: 4px 0; }
 .ag-row + .ag-row { border-top: 1px solid var(--fb-border); }
 .ag-row .an { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-row .av { font-variant-numeric: tabular-nums; }
 .ag-row .al { grid-column: 2 / -1; font-size: 12px; color: var(--fb-fg-muted); }
 .ag-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+/* ---------- the services' logos, in their identity colours ---------- */
+.lg { display: block; flex: none; }
+.prov-av .lg { width: 60%; height: 60%; }
+.tab-ic, .ag-ic { display: inline-flex; align-items: center; flex: none; color: color-mix(in srgb, var(--id-openrouter) 80%, var(--fb-fg)); }
+.tab-ic.ds { color: color-mix(in srgb, var(--id-deepseek) 80%, var(--fb-fg)); }
+.tab-ic.cl, .ag-ic.cl { color: color-mix(in srgb, var(--id-claude) 85%, var(--fb-fg)); }
+.tab-ic.cx, .ag-ic.cx { color: color-mix(in srgb, var(--id-codex) 85%, var(--fb-fg)); }
+.tab-ic2 { display: inline-flex; align-items: center; gap: 2px; }
+.prov-av.off .lg { opacity: .8; }
 </style>
 </head>
 <body>
@@ -637,7 +647,16 @@ const PREF_KEY = 'fishbone-api-usage:prefs';
 const DISMISS_KEY = 'fishbone-api-usage:dismissed';
 // The two accounts are equals: each has a tab of the same rank, and Overview puts them side by side.
 const TABS = [['overview', 'Overview'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'], ['agents', 'Agents']];
-const PROVIDERS = { openrouter: { name: 'OpenRouter', letter: 'O', cls: '' }, deepseek: { name: 'DeepSeek', letter: 'D', cls: 'ds' } };
+const PROVIDERS = { openrouter: { name: 'OpenRouter', cls: '' }, deepseek: { name: 'DeepSeek', cls: 'ds' } };
+// The four services' logos (branding/logos, from LobeHub Icons, MIT; the marks belong to their owners and only identify the service).
+// One path each, drawn in the colour around them. `claude` is Claude Code's own mark.
+const LOGOS = {
+  openrouter: 'M18.654 3.87a5.087 5.087 0 110 10.174L23.7 19.09c.64.641.187 1.737-.72 1.737H8.48a8.479 8.479 0 010-16.958h10.175zM8.479 7.26a5.087 5.087 0 100 10.176 5.087 5.087 0 000-10.175z',
+  deepseek: 'M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588zM11.581 18c-2.089-1.642-3.102-2.183-3.52-2.16-.392.024-.321.471-.235.763.09.288.207.486.371.739.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.167-1.361-.802-2.5-1.86-3.301-3.307-.774-1.393-1.224-2.887-1.298-4.482-.02-.386.093-.522.477-.592a4.696 4.696 0 011.529-.039c2.132.312 3.946 1.265 5.468 2.774.868.86 1.525 1.887 2.202 2.891.72 1.066 1.494 2.082 2.48 2.914.348.292.625.514.891.677-.802.09-2.14.11-3.054-.614zm1-6.44a.306.306 0 01.415-.287.302.302 0 01.2.288.306.306 0 01-.31.307.303.303 0 01-.304-.308zm3.11 1.596c-.2.081-.399.151-.59.16a1.245 1.245 0 01-.798-.254c-.274-.23-.47-.358-.552-.758a1.73 1.73 0 01.016-.588c.07-.327-.008-.537-.239-.727-.187-.156-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z',
+  claude: 'M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z',
+  codex: 'M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z',
+};
+const logo = (k, px) => `<svg class="lg" viewBox="0 0 24 24" width="${px || 16}" height="${px || 16}" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false"><path d="${LOGOS[k]}"/></svg>`;
 const RANGES = [['7d', '7D'], ['30d', '30D'], ['all', 'All']];
 const MEASURES = [['cost', 'Cost'], ['tokens', 'Tokens']];
 const RANGE_DAYS = { '7d': 7, '30d': 30 };
@@ -1106,7 +1125,7 @@ function tabsHtml() {
   const tab = ([id, label]) => {
     const p = PROVIDERS[id];
     const sel = state.tab === id;
-    return `<button type="button" role="tab" id="tab-${id}" aria-controls="tabpanel" aria-selected="${sel}" tabindex="${sel ? 0 : -1}" data-act="tab" data-val="${id}" data-fk="tab:${id}">${p ? `<i class="dot ${p.cls}" aria-hidden="true"></i>` : ''}<span>${label}</span>${look[id] ? '<span class="tab-dot" aria-hidden="true"></span><span class="sr-only">, needs attention</span>' : ''}</button>`;
+    return `<button type="button" role="tab" id="tab-${id}" aria-controls="tabpanel" aria-selected="${sel}" tabindex="${sel ? 0 : -1}" data-act="tab" data-val="${id}" data-fk="tab:${id}">${p ? `<span class="tab-ic ${p.cls}" aria-hidden="true">${logo(id, 14)}</span>` : id === 'agents' ? `<span class="tab-ic2" aria-hidden="true"><span class="tab-ic cl">${logo('claude', 14)}</span><span class="tab-ic cx">${logo('codex', 14)}</span></span>` : ''}<span>${label}</span>${look[id] ? '<span class="tab-dot" aria-hidden="true"></span><span class="sr-only">, needs attention</span>' : ''}</button>`;
   };
   return `<div class="tabs" role="tablist" aria-label="Accounts">${TABS.map(tab).join('')}</div>${state.exportMessage ? `<p class="menu-msg${state.exportMessage.ok ? ' ok' : ''}" role="status">${esc(state.exportMessage.text)}</p>` : ''}`;
 }
@@ -1140,7 +1159,7 @@ function errorHtml(what, reason, todo, act, acts) {
 function acardHtml(p, badge, body, foot) {
   const pr = PROVIDERS[p];
   return `<section class="acard" aria-labelledby="ac-${p}">
-    <div class="ac-h"><span class="prov-av ${pr.cls}" aria-hidden="true">${pr.letter}</span><h2 id="ac-${p}">${pr.name}</h2>${badge || ''}<button type="button" class="link ac-more" data-act="tab" data-val="${p}" data-fk="more:${p}" aria-label="${pr.name} details">Details ${ICON.chev}</button></div>
+    <div class="ac-h"><span class="prov-av ${pr.cls}" aria-hidden="true">${logo(p)}</span><h2 id="ac-${p}">${pr.name}</h2>${badge || ''}<button type="button" class="link ac-more" data-act="tab" data-val="${p}" data-fk="more:${p}" aria-label="${pr.name} details">Details ${ICON.chev}</button></div>
     ${body}${foot ? `<p class="ac-foot">${foot}</p>` : ''}
   </section>`;
 }
@@ -1390,7 +1409,7 @@ const CONNECT = {
 function connectHtml(p) {
   const pr = PROVIDERS[p];
   return `<section class="ucard connect" aria-labelledby="h-conn-${p}">
-    <div class="ac-h"><span class="prov-av ${pr.cls}" aria-hidden="true">${pr.letter}</span><h2 id="h-conn-${p}">Connect ${pr.name}</h2></div>
+    <div class="ac-h"><span class="prov-av ${pr.cls}" aria-hidden="true">${logo(p)}</span><h2 id="h-conn-${p}">Connect ${pr.name}</h2></div>
     <p class="c-what">${CONNECT[p][0]}</p><p class="c-what">${CONNECT[p][1]}</p>
     ${p === 'openrouter' ? keyFormHtml() : dsFormHtml()}
     <p class="fine">${SECRET_NOTE}</p>
@@ -1511,7 +1530,7 @@ function deepseekHtml() {
 
 /* ---------- rendering: Agents (Claude Code and Codex, estimated from this machine's session files) ---------- */
 
-const AGENTS = { claude: { name: 'Claude Code', letter: 'C', cls: 'cl', where: '~/.claude' }, codex: { name: 'Codex', letter: 'X', cls: 'cx', where: '~/.codex' } };
+const AGENTS = { claude: { name: 'Claude Code', cls: 'cl', where: '~/.claude' }, codex: { name: 'Codex', cls: 'cx', where: '~/.codex' } };
 const ESTIMATE_TIP = 'The tokens priced at API list prices: what the same usage would cost on the API, not what a subscription costs.';
 
 // How long until a reset: "35 min", "2 h 12 min", "3 days".
@@ -1542,7 +1561,7 @@ function windowHtml(w) {
 
 function agentCardHtml(a) {
   const m = AGENTS[a.kind];
-  const head = `<div class="sec-h"><h2 id="h-ag-${a.kind}" class="ag-title"><span class="prov-av ${m.cls}" aria-hidden="true">${m.letter}</span><span>${m.name}${a.plan ? ` <span class="scope">· ${esc(a.plan)}</span>` : ''}</span></h2><span class="badge neutral" title="${esc(ESTIMATE_TIP)}">estimate</span></div>`;
+  const head = `<div class="sec-h"><h2 id="h-ag-${a.kind}" class="ag-title"><span class="prov-av ${m.cls}" aria-hidden="true">${logo(a.kind)}</span><span>${m.name}${a.plan ? ` <span class="scope">· ${esc(a.plan)}</span>` : ''}</span></h2><span class="badge neutral" title="${esc(ESTIMATE_TIP)}">estimate</span></div>`;
   if (!a.hasData) return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}<div class="empty sm"><h3>No ${m.name} usage found</h3><p>Nothing in ${m.where} yet. It shows up here once ${m.name} has been used on this machine.</p></div></section>`;
   const grid = `<div class="grid6">
       ${cell('Today', estSpend(a.today), 'Estimated', '', ESTIMATE_TIP + ' Days follow UTC.')}
@@ -1588,7 +1607,7 @@ function agentsGlanceHtml() {
     const m = AGENTS[a.kind];
     const w = a.windows.filter((x) => x.active && x.resetsAt).sort((x, y) => x.resetsAt - y.resetsAt)[0];
     const lim = w ? `${esc(w.label)}${w.usedPercent != null ? ' ' + Math.round(w.usedPercent) + '%' : ''} · ${w.inferred ? '≈ ' : ''}resets in ${untilText(w.resetsAt)}` : '';
-    return `<div class="ag-row"><i class="dot ${m.cls}" aria-hidden="true"></i><span class="an">${m.name}</span><span class="av">${estSpend(a.today)} today</span>${lim ? `<span class="al">${lim}</span>` : ''}</div>`;
+    return `<div class="ag-row"><span class="ag-ic ${m.cls}" aria-hidden="true">${logo(a.kind, 15)}</span><span class="an">${m.name}</span><span class="av">${estSpend(a.today)} today</span>${lim ? `<span class="al">${lim}</span>` : ''}</div>`;
   }).join('');
   return `<section class="ucard" aria-labelledby="h-ag-glance"><div class="sec-h"><h2 id="h-ag-glance">Claude Code and Codex <span class="scope">· estimates</span></h2><button type="button" class="link" data-act="tab" data-val="agents" data-fk="more:agents">Details ${ICON.chev}</button></div>${rows}</section>`;
 }
@@ -1857,8 +1876,8 @@ function dsFormHtml() {
 }
 
 // One row per provider: initial, name, a status badge, and what the plugin reads with the key.
-function provHtml(cls, letter, name, badge, desc) {
-  return `<div class="conn prov"><span class="prov-av ${cls}" aria-hidden="true">${letter}</span><div class="who"><div class="pn"><b>${name}</b>${badge}</div><div class="pd">${desc}</div></div></div>`;
+function provHtml(cls, key, name, badge, desc) {
+  return `<div class="conn prov"><span class="prov-av ${cls}" aria-hidden="true">${logo(key)}</span><div class="who"><div class="pn"><b>${name}</b>${badge}</div><div class="pd">${desc}</div></div></div>`;
 }
 
 // Both accounts are listed the same way: a badge, the masked key and what it reads, then Test, Replace, Disconnect.
@@ -1866,7 +1885,7 @@ function orSettingsHtml() {
   const st = state.status || {};
   const m = state.keyMsg;
   if (!accounts().openrouter) {
-    return `<div class="acct-sec">${provHtml('off', 'O', 'OpenRouter', '<span class="badge neutral">Not connected</span>', CONNECT.openrouter[0])}
+    return `<div class="acct-sec">${provHtml('off', 'openrouter', 'OpenRouter', '<span class="badge neutral">Not connected</span>', CONNECT.openrouter[0])}
       ${state.replaceOpen ? keyFormHtml() : `<div class="conn-acts"><button type="button" class="btn" data-act="replace" data-fk="replace" aria-expanded="false">Connect OpenRouter</button></div>${m && m.ok ? `<p class="conn-res ok-t" role="status">${esc(m.text)}</p>` : ''}`}</div>`;
   }
   const bad = orState() === 'error' && rejected(orError());
@@ -1876,7 +1895,7 @@ function orSettingsHtml() {
     : `<button type="button" class="btn" data-act="conn-test" data-fk="conn-test">${state.connBusy ? '<span class="spinner" aria-hidden="true"></span>Testing…' : 'Test connection'}</button><button type="button" class="btn" data-act="replace" data-fk="replace" aria-expanded="${state.replaceOpen}">Replace key</button><button type="button" class="btn ghost danger" data-act="disconnect-ask" data-fk="disconnect-ask">Disconnect</button>`;
   const badge = bad ? '<span class="badge danger">Key rejected</span>' : '<span class="badge ok">Connected</span>';
   const desc = `${esc(st.keyLabel || 'Management key')} · ${bad ? 'OpenRouter rejected it. Replace the key.' : 'reads credits, activity and keys'}`;
-  return `<div class="acct-sec">${provHtml('', 'O', 'OpenRouter', badge, desc)}
+  return `<div class="acct-sec">${provHtml('', 'openrouter', 'OpenRouter', badge, desc)}
     ${r ? `<p class="conn-res ${r.ok ? 'ok-t' : 'err-t'}" role="${r.ok ? 'status' : 'alert'}">${r.ok ? 'Connected to OpenRouter' : esc(r.error)}</p>` : ''}
     <div class="conn-acts">${acts}</div>${state.replaceOpen ? keyFormHtml() : m && m.ok ? `<p class="conn-res ok-t" role="status">${esc(m.text)}</p>` : ''}</div>`;
 }
@@ -1886,7 +1905,7 @@ function dsSettingsHtml() {
   const m = state.dsMsg;
   const msg = `<p id="ds-msg" class="conn-res${m ? (m.ok ? ' ok-t' : ' err-t') : ''}"${m && !m.ok ? ' role="alert"' : ' role="status"'}>${m ? esc(m.text) : ''}</p>`;
   if (!accounts().deepseek) {
-    return `<div class="acct-sec">${provHtml('ds off', 'D', 'DeepSeek', '<span class="badge neutral">Not connected</span>', CONNECT.deepseek[0])}
+    return `<div class="acct-sec">${provHtml('ds off', 'deepseek', 'DeepSeek', '<span class="badge neutral">Not connected</span>', CONNECT.deepseek[0])}
       ${state.dsAddOpen ? dsFormHtml() : `<div class="conn-acts"><button type="button" class="btn" data-act="ds-add" data-fk="ds-add" aria-expanded="false">Connect DeepSeek</button></div>${m && m.ok ? msg : ''}`}</div>`;
   }
   const t = state.dsTest;
@@ -1896,7 +1915,7 @@ function dsSettingsHtml() {
   const bad = !!(ds && ds.authFailed);
   const badge = bad ? '<span class="badge danger">Key rejected</span>' : '<span class="badge ok">Connected</span>';
   const desc = `${esc((ds && ds.label) || 'API key')} · ${bad ? 'DeepSeek rejected it. Replace the key.' : 'reads the balance only'}`;
-  return `<div class="acct-sec">${provHtml('ds', 'D', 'DeepSeek', badge, desc)}
+  return `<div class="acct-sec">${provHtml('ds', 'deepseek', 'DeepSeek', badge, desc)}
     ${t ? `<p class="conn-res ${t.ok ? 'ok-t' : 'err-t'}" role="${t.ok ? 'status' : 'alert'}">${t.ok ? 'Connected to DeepSeek · balance updated' : esc(t.error)}</p>` : ''}
     <div class="conn-acts">${acts}</div>${state.dsAddOpen ? dsFormHtml() : m ? msg : ''}</div>`;
 }
