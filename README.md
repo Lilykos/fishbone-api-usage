@@ -16,7 +16,7 @@
 
 </div>
 
-fishbone API Usage shows OpenRouter and DeepSeek side by side: the money left on each account, and how long it lasts at your current spend.
+fishbone API Usage shows OpenRouter and DeepSeek side by side: the money left on each account, and how long it lasts at your current spend. Optionally, it also estimates what Claude Code and Codex cost and when their limits reset.
 
 <img src="images/screenshot-overview.png" alt="Overview: $45.84 left across 2 accounts, with OpenRouter and DeepSeek cards side by side showing balance, today, this month and days left">
 
@@ -50,6 +50,17 @@ DeepSeek reports only its balance. Its spend is worked out from how the balance 
   </tr>
 </table>
 
+## Claude Code and Codex (optional)
+
+Turn it on from the **Agents** tab, or in Settings, and the plugin reads the session files Claude Code and Codex keep on your machine (`~/.claude` and `~/.codex`). From their token counts it works out, per day and per model:
+
+- **What it would cost** at API list prices. You are most likely on a subscription, so this is "what the same usage would cost on the API", not your bill. Every figure is marked ≈ and the tab says so.
+- **When the limits reset.** Codex reports its 5-hour and weekly limits in its session files, so those are exact: percent used and the reset time. Claude doesn't share its limits with your machine, so its 5-hour window is worked out from when you sent messages (marked ≈), and its weekly limit isn't shown.
+
+It is off until you turn it on. It reads only token counts, models and times, never message text, keeps only daily totals, and sends nothing anywhere. Turning it off forgets everything it read. The first read of a long history takes about a minute; after that only new lines are read.
+
+<img src="images/screenshot-agents.png" alt="The Agents tab: Claude Code and Codex with estimated cost, limit resets, spend per day and models">
+
 ## Features
 
 - One headline: the money left across your accounts, and the shorter runway.
@@ -57,10 +68,11 @@ DeepSeek reports only its balance. Its spend is worked out from how the balance 
 - OpenRouter: spend or tokens by day, the models behind each day, and your keys with their limits.
 - DeepSeek: spend per day, the balance trend, and whether it can make calls.
 - Today's spend in the status bar, and alerts for low balances and budgets.
+- Claude Code and Codex: estimated cost and limit resets from their local session files (off by default).
 
 ## Privacy
 
-Keys stay in Orca's encrypted secret store and never reach the panel. The plugin only sends read-only requests, to OpenRouter and DeepSeek. Your history stays on your machine.
+Keys stay in Orca's encrypted secret store and never reach the panel. The plugin only sends read-only requests, to OpenRouter and DeepSeek. Your history stays on your machine. If you turn on Claude Code and Codex, it also reads their session files on this machine (token counts, models and times, never message text) and sends none of it anywhere.
 
 ## Credits and licence
 

@@ -1,0 +1,160 @@
+// Reads the Claude Code and Codex session files on this machine and folds their usage into an AgentState.
+// Only token counts, model names, times and Codex's limit reports are taken from a line; message text is never kept.
+// Each file is read once and then only from where it ended, so a rescan costs next to nothing.
+// @ts-ignore node typings are not shipped with Orca's types
+import { open, readdir, stat } from 'node:fs/promises'
+// @ts-ignore node typings are not shipped with Orca's types
+import { homedir } from 'node:os'
+// @ts-ignore node typings are not shipped with Orca's types
+import { join } from 'node:path'
+import { Seen, addEvent, codexStep, parseClaude, prune, type AgentKind, type AgentState, type FileState } from '../core/agents'
+
+declare const process: { env: Record<string, string | undefined> }
+declare const Buffer: any
+declare function setImmediate(cb: () => void): void
+
+export interface Roots { claude: string[]; codex: string[] }
+
+/** Where each agent keeps its session files: its default folder, and the folder an environment variable names. */
+export function agentRoots(env: Record<string, string | undefined> = process.env, home: string = homedir()): Roots {
+  const list = (v: string | undefined): string[] => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+  const claude = [join(home, '.claude', 'projects'), join(env.XDG_CONFIG_HOME || join(home, '.config'), 'claude', 'projects'), ...list(env.CLAUDE_CONFIG_DIR).map((d) => join(d, 'projects'))]
+  const codex = [join(home, '.codex', 'sessions'), ...(env.CODEX_HOME ? [join(env.CODEX_HOME, 'sessions')] : [])]
+  return { claude: [...new Set(claude)], codex: [...new Set(codex)] }
+}
+
+interface Found { path: string; size: number; mtimeMs: number }
+
+async function listJsonl(dir: string, out: Found[], minMtime: number): Promise<void> {
+  let entries: { name: string; isDirectory(): boolean; isFile(): boolean }[]
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const e of entries) {
+    const p = join(dir, e.name)
+    if (e.isDirectory()) await listJsonl(p, out, minMtime)
+    else if (e.isFile() && e.name.endsWith('.jsonl')) {
+      try {
+        const s = await stat(p)
+        if (s.mtimeMs >= minMtime) out.push({ path: p, size: s.size, mtimeMs: s.mtimeMs })
+      } catch { /* gone since it was listed */ }
+    }
+  }
+}
+
+const CHUNK = 16 * 1024 * 1024
+const LF = 0x0a
+const USAGE = Buffer.from('"usage":{')
+const TOKEN_COUNT = Buffer.from('"token_count"')
+const TURN_CONTEXT = Buffer.from('"turn_context"')
+const yieldNow = (): Promise<void> => new Promise((r) => setImmediate(r))
+
+export interface ScanOptions {
+  now: number
+  roots: Roots
+  /** Files not seen before are read only when touched within this many days. */
+  maxAgeDays?: number
+  /** Called now and then with the state so far, so the panel can show numbers while a long first scan runs. */
+  onProgress?: (done: number, total: number) => void | Promise<void>
+}
+
+/** Folds every new line of every session file into `state`. Returns how many files had something new. */
+export async function scanAgents(state: AgentState, opts: ScanOptions): Promise<number> {
+  const { now } = opts
+  const minMtime = now - (opts.maxAgeDays ?? 35) * 86_400_000
+  const found: { f: Found; kind: AgentKind }[] = []
+  for (const kind of ['claude', 'codex'] as const) {
+    const list: Found[] = []
+    for (const root of opts.roots[kind]) await listJsonl(root, list, 0)
+    for (const f of list) {
+      const known = state.files[f.path]
+      if (known ? f.size !== known.o : f.mtimeMs >= minMtime) found.push({ f, kind })
+    }
+  }
+  const seen = new Seen(state.seen)
+  let touched = 0
+  for (let i = 0; i < found.length; i++) {
+    const { f, kind } = found[i]
+    const st: FileState = state.files[f.path] ?? { k: kind, o: 0 }
+    if (f.size < st.o) { st.o = 0; delete st.p; delete st.m }
+    state.files[f.path] = st
+    if (f.size > st.o) {
+      try {
+        await readNew(f.path, f.size, st, state, seen)
+        touched++
+      } catch { /* unreadable for now: try again next time */ }
+    }
+    if (opts.onProgress && (i % 20 === 19 || i === found.length - 1)) await opts.onProgress(i + 1, found.length)
+    await yieldNow()
+  }
+  state.seen = seen.flat(now)
+  state.scannedAt = now
+  prune(state, now)
+  return touched
+}
+
+async function readNew(path: string, size: number, st: FileState, state: AgentState, seen: InstanceType<typeof Seen>): Promise<void> {
+  const fh = await open(path, 'r')
+  try {
+    let pos = st.o
+    let carry: any = Buffer.alloc(0)
+    while (pos < size) {
+      const want = Math.min(CHUNK, size - pos)
+      const chunk = Buffer.allocUnsafe(want)
+      const { bytesRead } = await fh.read(chunk, 0, want, pos)
+      if (bytesRead === 0) break
+      pos += bytesRead
+      const buf = carry.length ? Buffer.concat([carry, chunk.subarray(0, bytesRead)]) : chunk.subarray(0, bytesRead)
+      const end = buf.lastIndexOf(LF) + 1
+      // buf starts at st.o (any carried-over bytes are the unfinished line that began there).
+      if (end > 0) {
+        processLines(buf, end, st, state, seen)
+        st.o += end
+      }
+      carry = buf.subarray(end)
+      await yieldNow()
+    }
+  } finally {
+    await fh.close()
+  }
+}
+
+function processLines(buf: any, end: number, st: FileState, state: AgentState, seen: InstanceType<typeof Seen>): void {
+  let s = 0
+  while (s < end) {
+    let e = buf.indexOf(LF, s)
+    if (e === -1 || e > end) e = end
+    if (e > s) handle(buf, s, e, st, state, seen)
+    s = e + 1
+  }
+}
+
+function handle(buf: any, s: number, e: number, st: FileState, state: AgentState, seen: InstanceType<typeof Seen>): void {
+  if (st.k === 'claude') {
+    const hit = buf.indexOf(USAGE, s)
+    if (hit < 0 || hit >= e) return
+    const ev = parseClaude(parse(buf, s, e))
+    if (!ev) return
+    if (ev.key !== null && seen.has(ev.key, ev.t)) return
+    addEvent(state, 'claude', ev)
+    return
+  }
+  const tc = buf.indexOf(TOKEN_COUNT, s)
+  const isCount = tc >= 0 && tc < e
+  const tx = isCount ? -1 : buf.indexOf(TURN_CONTEXT, s)
+  if (!isCount && !(tx >= 0 && tx < e)) return
+  const step = codexStep(st, parse(buf, s, e))
+  if (step.limits && (!state.limits || step.limits.t >= state.limits.t)) state.limits = step.limits
+  const ev = step.event
+  if (ev && !(ev.key !== null && seen.has(ev.key, ev.t))) addEvent(state, 'codex', ev)
+}
+
+function parse(buf: any, s: number, e: number): unknown {
+  try {
+    return JSON.parse(buf.toString('utf8', s, e))
+  } catch {
+    return null
+  }
+}

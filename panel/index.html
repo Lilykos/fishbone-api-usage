@@ -585,6 +585,42 @@ html:not(.light) .kav { color: hsl(var(--h) 70% 72%); background: hsl(var(--h) 5
   .ac-h h2 { flex: none; max-width: calc(100% - 52px); }
   .ac-h .badge { order: 3; margin-left: 28px; }
 }
+
+/* ---------- Claude Code and Codex: estimates read from this machine's session files ---------- */
+:root { --id-claude: #b4532f; --id-codex: #5d4fc0; }
+html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
+.dot.cl { background: var(--id-claude); }
+.dot.cx { background: var(--id-codex); }
+.prov-av.cl { color: color-mix(in srgb, var(--id-claude) 78%, var(--fb-fg)); background: color-mix(in srgb, var(--id-claude) 16%, transparent); }
+.prov-av.cx { color: color-mix(in srgb, var(--id-codex) 78%, var(--fb-fg)); background: color-mix(in srgb, var(--id-codex) 16%, transparent); }
+.ucard.cl { --ag: var(--id-claude); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--id-claude) 22%, var(--fb-border)); }
+.ucard.cx { --ag: var(--id-codex); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--id-codex) 22%, var(--fb-border)); }
+.ucard.cl .ds-bars i, .ucard.cx .ds-bars i { background: color-mix(in srgb, var(--ag) 55%, transparent); }
+.ucard.cl .ds-bars i.now, .ucard.cx .ds-bars i.now { background: var(--ag); }
+.ucard.cl .grid6 > div, .ucard.cx .grid6 > div { background: color-mix(in srgb, var(--ag) 8%, var(--fb-surface-2)); }
+.ag-sec { margin-top: 12px; }
+.ag-title { display: flex; align-items: center; gap: 8px; }
+.ag-title .prov-av { width: 22px; height: 22px; font-size: 11px; }
+.win { display: flex; flex-direction: column; gap: 5px; padding: 8px 0; border-top: 1px solid var(--fb-border); }
+.win-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.win-h b { font-weight: 600; }
+.win-pct { font-variant-numeric: tabular-nums; color: var(--fb-fg-muted); }
+.win-m { font-size: 12px; color: var(--fb-fg-muted); font-variant-numeric: tabular-nums; }
+.ucard.cl .win .meter .now, .ucard.cx .win .meter .now { background: var(--ag); }
+.ucard .win .meter .now.warn { background: var(--fb-warning); }
+.ag-models { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.ag-models li { display: grid; grid-template-columns: minmax(0, 1fr) auto 38px; gap: 3px 8px; align-items: center; font-size: 12.5px; }
+.ag-models .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-models .v { font-variant-numeric: tabular-nums; font-weight: 500; }
+.ag-models .p { color: var(--fb-fg-muted); text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ag-models .bar { grid-column: 1 / -1; height: 2px; background: var(--fb-border); border-radius: 1px; overflow: hidden; }
+.ag-models .bar i { display: block; height: 100%; background: color-mix(in srgb, var(--ag, var(--bar)) 60%, transparent); }
+.ag-row { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; gap: 3px 8px; align-items: center; font-size: 12.5px; padding: 4px 0; }
+.ag-row + .ag-row { border-top: 1px solid var(--fb-border); }
+.ag-row .an { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-row .av { font-variant-numeric: tabular-nums; }
+.ag-row .al { grid-column: 2 / -1; font-size: 12px; color: var(--fb-fg-muted); }
+.ag-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 </style>
 </head>
 <body>
@@ -600,7 +636,7 @@ const CREDITS_URL = 'https://openrouter.ai/settings/credits';
 const PREF_KEY = 'fishbone-api-usage:prefs';
 const DISMISS_KEY = 'fishbone-api-usage:dismissed';
 // The two accounts are equals: each has a tab of the same rank, and Overview puts them side by side.
-const TABS = [['overview', 'Overview'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek']];
+const TABS = [['overview', 'Overview'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'], ['agents', 'Agents']];
 const PROVIDERS = { openrouter: { name: 'OpenRouter', letter: 'O', cls: '' }, deepseek: { name: 'DeepSeek', letter: 'D', cls: 'ds' } };
 const RANGES = [['7d', '7D'], ['30d', '30D'], ['all', 'All']];
 const MEASURES = [['cost', 'Cost'], ['tokens', 'Tokens']];
@@ -638,6 +674,8 @@ const state = {
   range: '30d',
   measure: 'cost',
   keysRange: '30d',
+  agents: null,            // Claude Code and Codex usage read from this machine's session files, or { enabled: false }
+  agentsErr: null,
   status: null,
   report: null,
   error: null,             // report.get failed (OpenRouter's report, from the plugin)
@@ -1204,7 +1242,7 @@ function staleOverviewHtml() {
 
 function overviewHtml() {
   const cards = connected().map((p) => (p === 'openrouter' ? orCardHtml() : dsCardHtml())).join('');
-  return `${staleOverviewHtml()}${warningsHtml()}<div class="acards${connected().length > 1 ? ' two' : ''}">${cards}</div>${combinedHtml()}`;
+  return `${staleOverviewHtml()}${warningsHtml()}<div class="acards${connected().length > 1 ? ' two' : ''}">${cards}</div>${combinedHtml()}${agentsGlanceHtml()}`;
 }
 
 /* ---------- rendering: OpenRouter ---------- */
@@ -1470,6 +1508,96 @@ function deepseekHtml() {
   }).join('');
   return h + about(lists);
 }
+
+/* ---------- rendering: Agents (Claude Code and Codex, estimated from this machine's session files) ---------- */
+
+const AGENTS = { claude: { name: 'Claude Code', letter: 'C', cls: 'cl', where: '~/.claude' }, codex: { name: 'Codex', letter: 'X', cls: 'cx', where: '~/.codex' } };
+const ESTIMATE_TIP = 'The tokens priced at API list prices: what the same usage would cost on the API, not what a subscription costs.';
+
+// How long until a reset: "35 min", "2 h 12 min", "3 days".
+function untilText(ts) {
+  const m = Math.max(1, Math.round((ts - Date.now()) / 60000));
+  if (m < 60) return m + ' min';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '');
+  const d = Math.round(h / 24);
+  return d + ' day' + (d === 1 ? '' : 's');
+}
+const clockText = (ts, long) => new Date(ts).toLocaleString([], long ? { weekday: 'short', hour: 'numeric', minute: '2-digit' } : { hour: 'numeric', minute: '2-digit' });
+// A cost that is only a lower bound when some model has no list price (marked +).
+const estSpend = (sp) => (sp.tokens === 0 ? '$0.00' : '≈' + money(sp.cost) + (sp.unpriced > 0 ? '+' : ''));
+
+function windowHtml(w) {
+  const long = w.minutes >= 1440;
+  const head = (extra) => `<div class="win-h"><b>${esc(w.label)}</b>${extra || ''}</div>`;
+  const worked = w.inferred ? '<span class="badge neutral" title="Worked out from when you sent messages. Claude does not report its limits to this machine.">≈ worked out</span>' : '';
+  if (!w.active) return `<div class="win">${head(worked)}<div class="win-m">${w.inferred ? 'No window running. It starts with your next message.' : 'This window has ended. The next one starts with your next message.'}</div></div>`;
+  const reset = `resets in ${untilText(w.resetsAt)} (${esc(clockText(w.resetsAt, long))})`;
+  if (w.inferred) return `<div class="win">${head(worked)}<div class="win-m">${w.inferred ? '≈ ' : ''}${reset}${w.cost != null ? ' · ≈' + esc(money(w.cost)) + ' so far' : ''}</div></div>`;
+  const p = Math.min(100, Math.max(0, Math.round(w.usedPercent)));
+  return `<div class="win">${head(`<span class="win-pct">${p}% used</span>`)}
+    <div class="meter" role="meter" aria-label="${esc(w.label)} limit used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}" aria-valuetext="${p}% used"><i class="now${p >= 90 ? ' warn' : ''}" style="width:${p}%"></i></div>
+    <div class="win-m">${reset}${w.asOf ? ' · reported ' + esc(relTime(w.asOf)) : ''}</div></div>`;
+}
+
+function agentCardHtml(a) {
+  const m = AGENTS[a.kind];
+  const head = `<div class="sec-h"><h2 id="h-ag-${a.kind}" class="ag-title"><span class="prov-av ${m.cls}" aria-hidden="true">${m.letter}</span><span>${m.name}${a.plan ? ` <span class="scope">· ${esc(a.plan)}</span>` : ''}</span></h2><span class="badge neutral" title="${esc(ESTIMATE_TIP)}">estimate</span></div>`;
+  if (!a.hasData) return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}<div class="empty sm"><h3>No ${m.name} usage found</h3><p>Nothing in ${m.where} yet. It shows up here once ${m.name} has been used on this machine.</p></div></section>`;
+  const grid = `<div class="grid6">
+      ${cell('Today', estSpend(a.today), 'Estimated', '', ESTIMATE_TIP + ' Days follow UTC.')}
+      ${cell('Last 7 days', estSpend(a.last7d), 'Estimated')}
+      ${cell('This month', estSpend(a.month), 'Estimated')}
+      ${cell('Tokens today', compact(a.today.tokens), 'Counted')}
+      ${cell('Tokens, 7 days', compact(a.last7d.tokens), 'Counted')}
+      ${cell('Tokens, month', compact(a.month.tokens), 'Counted')}
+    </div>`;
+  const wins = a.windows.length ? `<div class="ag-sec"><div class="kvl-h"><span>Limits</span><span class="kvl-tag">${a.kind === 'claude' ? 'worked out' : 'reported by Codex'}</span></div>${a.windows.map(windowHtml).join('')}
+      ${a.kind === 'claude' ? "<p class=\"fine\">Claude's own limits aren't shared with this machine, so this window is worked out from when you sent messages. Its weekly limit can't be known here.</p>" : ''}</div>` : '';
+  const total = a.daily.reduce((x, d) => x + d.cost, 0);
+  const bars = dsBarsHtml(a.daily.map((d) => ({ date: d.date, spent: d.cost })), 'USD');
+  const perDay = bars ? `<div class="ag-sec"><div class="kvl-h"><span>Spend per day</span><span class="kvl-tag">≈${esc(money(total))} in 14 days</span></div>${bars}</div>` : '';
+  const models = a.models.length ? `<div class="ag-sec"><div class="kvl-h"><span>Models</span><span class="kvl-tag">last 30 days</span></div><ul class="ag-models">${a.models.map((x) => `<li><span class="n" title="${esc(x.model)}">${esc(x.model)}</span><span class="v">${x.cost == null ? '—' : '≈' + esc(money(x.cost))}</span><span class="p">${x.cost == null ? '' : pct(x.share)}</span><span class="bar"><i style="width:${(x.share * 100).toFixed(1)}%"></i></span></li>`).join('')}</ul>${a.unpricedModels.length ? `<p class="fine">No list price for ${esc(a.unpricedModels.join(', '))}: their tokens are counted, their cost is left out (marked +).</p>` : ''}</div>` : '';
+  return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}${grid}${wins}${perDay}${models}</section>`;
+}
+
+function agentsHtml() {
+  const v = state.agents;
+  if (!v) return state.agentsErr ? errorHtml('read Claude Code and Codex usage', state.agentsErr, 'Try again in a moment.', 'agents-scan') : skelCards('Loading Claude Code and Codex');
+  if (!v.enabled) return `<section class="ucard"><div class="empty">${ICON.chart}<h3>Claude Code and Codex, estimated</h3>
+      <p>See what they would cost at API prices, per day and per model, and when their limits reset. It is read from the session files they keep on this machine, so nothing is asked of either service.</p>
+      <button type="button" class="btn primary" data-act="agents-on" data-fk="agents-on">Turn on</button>
+      <p class="fine">Only token counts, models and times are read, never message text, and nothing leaves your machine. The cost is an estimate at list prices, not your subscription bill. You can turn it off any time and what was read is forgotten.</p></div></section>`;
+  const any = v.agents.some((a) => a.hasData);
+  const prog = v.scanning ? `<div class="notice" role="status"><span><span class="spinner" aria-hidden="true"></span> Reading your session files${v.scanning.total ? ` (${v.scanning.done} of ${v.scanning.total})` : ''}. The first read of a long history takes a minute or so; the numbers fill in as it goes.</span></div>` : '';
+  const err = v.error ? `<div class="notice warn" role="status"><span>${esc(said(v.error))}</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:err">Try again</button></div>` : '';
+  if (v.scanning && !any) return prog + skelCards('Reading Claude Code and Codex usage');
+  const read = v.scannedAt ? `<span data-rel="${v.scannedAt}" data-prefix="Read ">Read ${esc(relTime(v.scannedAt))}</span>` : '';
+  const about = `<section class="ucard" aria-labelledby="h-ag-about">${sumHead('h-ag-about', 'How this is worked out')}
+    <p class="ds-note">Read from the session files Claude Code and Codex keep on this machine. Only token counts, models and times are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.</p>
+    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button><button type="button" class="btn ghost" data-act="agents-off" data-fk="agents-off">Turn off</button></div>
+    <div class="ds-foot"><span class="fine">${read}</span></div></section>`;
+  return `${prog}${err}${v.agents.map(agentCardHtml).join('')}${about}`;
+}
+
+// A short line for the Overview: each agent's estimated day, and the limit that resets next.
+function agentsGlanceHtml() {
+  const v = state.agents;
+  if (!v || !v.enabled || !v.agents.some((a) => a.hasData)) return '';
+  const rows = v.agents.filter((a) => a.hasData).map((a) => {
+    const m = AGENTS[a.kind];
+    const w = a.windows.filter((x) => x.active && x.resetsAt).sort((x, y) => x.resetsAt - y.resetsAt)[0];
+    const lim = w ? `${esc(w.label)}${w.usedPercent != null ? ' ' + Math.round(w.usedPercent) + '%' : ''} · ${w.inferred ? '≈ ' : ''}resets in ${untilText(w.resetsAt)}` : '';
+    return `<div class="ag-row"><i class="dot ${m.cls}" aria-hidden="true"></i><span class="an">${m.name}</span><span class="av">${estSpend(a.today)} today</span>${lim ? `<span class="al">${lim}</span>` : ''}</div>`;
+  }).join('');
+  return `<section class="ucard" aria-labelledby="h-ag-glance"><div class="sec-h"><h2 id="h-ag-glance">Claude Code and Codex <span class="scope">· estimates</span></h2><button type="button" class="link" data-act="tab" data-val="agents" data-fk="more:agents">Details ${ICON.chev}</button></div>${rows}</section>`;
+}
+
+async function loadAgents() {
+  try { state.agents = await req('agents.get'); state.agentsErr = null; } catch (e) { state.agentsErr = errMsg(e); }
+  render();
+}
+
 /* ---------- chart and heatmap (drawn after layout, at the real width) ---------- */
 
 function drawChart() {
@@ -1798,12 +1926,14 @@ function settingsHtml() {
     ${row('Daily budget', "When today's spend across both accounts passes", num('dailyBudgetUsd', 'Daily budget in dollars', '$', '', 'min="0" step="any"'))}
     ${row('Monthly budget', "When this month's spend or its pace across both accounts passes", num('monthlyBudgetUsd', 'Monthly budget in dollars', '$', '', 'min="0" step="any"'))}
     ${row('Desktop notifications', 'Also notify outside the panel', sw('notifications', 'Desktop notifications'))}`);
+  const agentsGroup = group('agents', 'Claude Code and Codex', 'Estimates what they cost, and shows their limits, from the session files on this machine.', `
+    ${row('Read their session files', 'Token counts, models and times only, never message text, and nothing leaves your machine. Cost is at API list prices, not your subscription.', sw('agentUsage', 'Read Claude Code and Codex session files'))}`);
   const bar = group('sb', 'Status bar', '', `
     ${row('Show today\'s spend', 'Across both accounts; hover it for each one, click it to open this panel', sw('statusBar', 'Show today\'s spend in the status bar'))}`);
   const data = group('data', 'Data', '', `
     ${row('Refresh every', 'How often Orca checks your accounts', num('refreshMinutes', 'Refresh interval in minutes', '', 'min', 'min="1" max="120" step="1"'))}
     ${row('Count BYOK usage', 'OpenRouter requests made with your own provider keys', sw('includeByok', 'Count BYOK usage in spend'))}`);
-  return `${top}${account}${look}${alerts}${bar}${data}
+  return `${top}${account}${look}${alerts}${agentsGroup}${bar}${data}
     <section aria-label="About the numbers">
       <p class="fine">OpenRouter's today comes from key totals, so it is approximate. DeepSeek's spend is worked out from its balance, so it is marked ≈. Ranges longer than 30 days fill in from the day you installed. Days follow UTC; for you a new day starts at ${esc(utcDayStartLocal())}.</p>
       <p class="fine">These settings are also in Orca Settings › Plugins.</p>
@@ -1843,7 +1973,7 @@ function bodyHtml() {
   if (!st.configured) return headerHtml() + noticesHtml() + setupHtml();
   const h = headerHtml() + (coloured() ? bannerHtml() : '');
   if (state.view === 'settings') return h + noticesHtml() + settingsHtml() + footHtml();
-  const views = { overview: overviewHtml, openrouter: openrouterHtml, deepseek: deepseekHtml };
+  const views = { overview: overviewHtml, openrouter: openrouterHtml, deepseek: deepseekHtml, agents: agentsHtml };
   return `${h}${tabsHtml()}${noticesHtml()}<div class="tabpanel${state.loading ? ' busy' : ''}" id="tabpanel" role="tabpanel" aria-labelledby="tab-${state.tab}">${views[state.tab]()}</div>${footHtml()}`;
 }
 function render() {
@@ -2138,6 +2268,7 @@ function saveSetting(field, value) {
       if (m) { m.className = 'side set-saved'; m.textContent = 'Changes save on their own'; }
     }, 1500);
     if (field === 'includeByok' || field === 'monthlyBudgetUsd' || field === 'lowBalanceUsd') loadData(true);
+    if (field === 'agentUsage') loadAgents();
   }).catch((e) => {
     state.notice = "Couldn't save the setting: " + said(errMsg(e)) + ' Try again.';
     render();
@@ -2197,6 +2328,9 @@ app.addEventListener('click', (e) => {
   const v = el.dataset.val;
   switch (el.dataset.act) {
     case 'tab': if (state.tab !== v || state.view !== 'main') { state.view = 'main'; selectTab(v); } break;
+    case 'agents-on': saveSetting('agentUsage', true); break;
+    case 'agents-off': saveSetting('agentUsage', false); break;
+    case 'agents-scan': req('agents.scan').then(loadAgents, loadAgents); break;
     case 'range':
       if (state.range !== v) { state.range = v; state.pin = null; state.hover = null; state.model = null; savePrefs(); loadData(); }
       break;
@@ -2409,7 +2543,8 @@ function makeMock() {
   const rows = [];
   for (let i = 0; i <= HISTORY; i++) {
     const date = addDays(today, -i);
-    const weekend = [0, 6].includes(weekday(date));
+    // A fixed weekly rhythm (days 5 and 6 back are the quiet ones), so the preview looks the same on any day it is opened.
+    const weekend = i % 7 === 5 || i % 7 === 6;
     const day = (0.6 + 0.8 * rnd()) * (weekend ? 0.6 : 1) * (i === 0 ? 0.45 : 1);
     MODELS.forEach((m) => {
       const cost = round4(day * m.w * (0.7 + 0.6 * rnd()));
@@ -2468,6 +2603,25 @@ function makeMock() {
   const DOWN = has('offline') ? "Couldn't reach OpenRouter. Check your internet connection." : has('revoked') ? 'OpenRouter rejected this key. It may be mistyped or revoked.' : null;
   let orOn = !has('setup') && !has('ds-only');
   const settings = { refreshMinutes: 15, lowBalanceUsd: 10, dailyBudgetUsd: 0, monthlyBudgetUsd: has('budget') ? 25 : 0, notifications: true, statusBar: true, includeByok: true, bannerStyle: has('coloured') ? 'coloured' : 'quiet', bannerColor: (location.hash.match(/(?:^#|,)banner=([a-z]+)/) || [])[1] || 'purple', bannerVivid: has('vivid') };
+  // Claude Code and Codex: #agents starts with them on; #agents-scanning shows the first read in progress.
+  settings.agentUsage = flags.some((f) => f.startsWith('agents'));
+  const agentsMock = () => {
+    const days = (vals) => vals.map((c, i) => ({ date: addDays(today, -(vals.length - 1 - i)), cost: c, tokens: Math.round(c * 3.4e6) }));
+    const sp = (cost, tok) => ({ cost, tokens: tok, unpriced: 0 });
+    const claude = { kind: 'claude', name: 'Claude Code', hasData: true, today: sp(151, 518.4e6), last7d: sp(1521.83, 6294.4e6), month: sp(1423.24, 5466.8e6),
+      daily: days([210, 188, 240, 95, 60, 233, 190, 241, 204, 180, 252, 211, 198, 151]),
+      models: [{ model: 'claude-opus-5-5', cost: 2153, tokens: 7.1e9, share: 0.76 }, { model: 'claude-sonnet-5-5', cost: 579, tokens: 2.9e9, share: 0.2 }, { model: 'claude-haiku-5-5', cost: 52, tokens: 1.6e9, share: 0.02 }, { model: 'claude-fable-5-2', cost: 14, tokens: 0.05e9, share: 0.005 }],
+      unpricedModels: [], trackedSince: addDays(today, -27), plan: null,
+      windows: [{ label: '5-hour', minutes: 300, usedPercent: null, resetsAt: Date.now() + (2 * 60 + 12) * 60e3, active: true, inferred: true, cost: 9.46, asOf: null }] };
+    const codex = { kind: 'codex', name: 'Codex', hasData: true, today: sp(0.5, 2.5e6), last7d: sp(48.87, 283.9e6), month: sp(48.87, 283.9e6),
+      daily: days([4.1, 9.8, 2.2, 0, 7.6, 12.4, 3.9, 0, 0, 1.4, 6.2, 9.7, 5.1, 0.5]),
+      models: [{ model: 'gpt-6.1-sol', cost: 58, tokens: 98e6, share: 0.31 }, { model: 'gpt-6.1-terra', cost: 50, tokens: 112e6, share: 0.27 }, { model: 'gpt-6.2-sol', cost: 44, tokens: 70e6, share: 0.23 }, { model: 'gpt-6-luna', cost: 25, tokens: 250e6, share: 0.13 }],
+      unpricedModels: [], trackedSince: addDays(today, -28), plan: 'plus',
+      windows: [{ label: '5-hour', minutes: 300, usedPercent: 34, resetsAt: Date.now() + (1 * 60 + 40) * 60e3, active: true, inferred: false, cost: null, asOf: Date.now() - 4 * 60e3 }, { label: 'Weekly', minutes: 10080, usedPercent: 59, resetsAt: Date.now() + 3.4 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 4 * 60e3 }] };
+    if (has('agents-low')) codex.windows[0].usedPercent = 93;
+    if (has('agents-none')) { codex.hasData = false; codex.windows = []; codex.today = sp(0, 0); }
+    return { enabled: true, scanning: has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: Date.now() - 90e3, error: null, agents: [claude, codex] };
+  };
   const clampSettings = (p) => {
     const out = {};
     if ('refreshMinutes' in p) out.refreshMinutes = Math.min(120, Math.max(1, Math.round(+p.refreshMinutes) || 1));
@@ -2477,7 +2631,7 @@ function makeMock() {
     if ('bannerStyle' in p && BANNER_STYLES.some(([v]) => v === p.bannerStyle)) out.bannerStyle = p.bannerStyle;
     if ('bannerColor' in p && BANNER_COLORS.some(([v]) => v === p.bannerColor)) out.bannerColor = p.bannerColor;
     if ('bannerVivid' in p) out.bannerVivid = !!p.bannerVivid;
-    ['notifications', 'statusBar', 'includeByok'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
+    ['notifications', 'statusBar', 'includeByok', 'agentUsage'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
     return out;
   };
 
@@ -2606,6 +2760,8 @@ function makeMock() {
       const quote = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
       return { suggestedName: `openrouter-${inp.kind}-${inp.range}-${today}.csv`, mimeType: 'text/csv;charset=utf-8', data: [['name_or_date', 'spend_usd'], ...out].map((r) => r.map(quote).join(',')).join('\r\n') };
     },
+    'agents.get': async () => (settings.agentUsage ? agentsMock() : { enabled: false, scanning: null, scannedAt: null, error: null, agents: [] }),
+    'agents.scan': async () => ({ ok: true }),
     'refresh': async () => ({ ok: true })
   };
 
@@ -2665,6 +2821,11 @@ const hashTab = (location.hash.match(/(?:^#|,)tab=([a-z]+)/) || [])[1];
 if (hashTab === 'settings') state.view = 'settings';
 else if (TABS.some(([id]) => id === hashTab)) state.tab = hashTab;
 host().on('report.changed', () => { if (state.status && state.status.configured) loadData(true); });
+// The worker reads the session files in the background; a long first read sends many of these, so they are batched.
+let agentsTimer = 0;
+host().on('agents.changed', () => { if (agentsTimer) return; agentsTimer = setTimeout(() => { agentsTimer = 0; loadAgents(); }, 1200); });
+// Reset times count down: keep the Agents tab fresh while it is open (not while a field has focus).
+setInterval(() => { const a = document.activeElement; if (state.agents && state.agents.enabled && state.tab === 'agents' && state.view === 'main' && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render(); }, 60000);
 host().on('status.changed', (s) => {
   const before = JSON.stringify(accounts());
   state.status = s;
@@ -2676,6 +2837,7 @@ host().on('theme', () => { if (onCharts()) { drawChart(); drawHeat(); } });
 render();
 refreshStatus().then(maybeAutoRefresh);
 loadSettings();
+loadAgents();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') maybeAutoRefresh(); });
 })();
 </script>

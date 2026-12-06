@@ -1,7 +1,11 @@
 // Runs src/worker.ts over a mock host with OpenRouter faked at the fetch boundary.
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 // @ts-ignore node typings are not shipped with Orca's test kit
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+// @ts-ignore node typings are not shipped with Orca's test kit
+import { tmpdir } from 'node:os'
+// @ts-ignore node typings are not shipped with Orca's test kit
+import { join } from 'node:path'
 import * as main from './worker'
 import type { DeepSeekView, Report, Settings, Status } from './protocol'
 
@@ -708,4 +712,74 @@ test('banner style is a real setting: quiet by default, coloured on request, any
   assert.equal(((await worker.request('settings.get')) as Settings).bannerStyle, 'quiet')
   assert.equal(((await worker.request('settings.set', { bannerStyle: 'coloured' })) as Settings).bannerStyle, 'coloured')
   assert.equal(((await worker.request('settings.set', { bannerStyle: 'loud' as never })) as Settings).bannerStyle, 'coloured')
+})
+
+// ---- Claude Code and Codex usage, read from their session files ----
+
+declare const process: { env: Record<string, string | undefined> }
+
+// Points the worker at a throwaway home with one Claude Code line and one Codex update, for the length of `run`.
+async function withAgentFiles<T>(run: () => Promise<T>): Promise<T> {
+  const home = mkdtempSync(join(tmpdir(), 'fishbone-worker-agents-'))
+  const saved = { HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME }
+  try {
+    const claude = join(home, '.claude', 'projects', 'p')
+    const codex = join(home, '.codex', 'sessions', '2026', '12', '05')
+    mkdirSync(claude, { recursive: true })
+    mkdirSync(codex, { recursive: true })
+    const today = new Date().toISOString().slice(0, 11) + '08:00:00.000Z'
+    writeFileSync(join(claude, 's.jsonl'), JSON.stringify({ type: 'assistant', timestamp: today, requestId: 'r1', message: { id: 'm1', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'PRIVATE' }], usage: { input_tokens: 1_000_000, output_tokens: 0 } } }) + '\n')
+    writeFileSync(join(codex, 'r.jsonl'), JSON.stringify({ type: 'turn_context', timestamp: today, payload: { model: 'gpt-6.1-terra' } }) + '\n' + JSON.stringify({ type: 'event_msg', timestamp: today, payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 0 } } } }) + '\n')
+    process.env.HOME = home
+    delete process.env.CLAUDE_CONFIG_DIR
+    delete process.env.CODEX_HOME
+    delete process.env.XDG_CONFIG_HOME
+    return await run()
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
+type AgentsReply = { enabled: boolean; scanning: unknown; scannedAt: number | null; agents: { kind: string; today: { cost: number } }[] }
+async function untilScanned(worker: { request: (n: string, i?: unknown) => Promise<unknown> }): Promise<AgentsReply> {
+  for (let i = 0; i < 200; i++) {
+    const v = (await worker.request('agents.get')) as AgentsReply
+    if (v.enabled && !v.scanning && v.scannedAt) return v
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  throw new Error('the session files were never read')
+}
+
+test('Claude Code and Codex usage is off until asked for: nothing is read', async () => {
+  const { host, worker } = await connected()
+  const view = (await worker.request('agents.get')) as AgentsReply
+  assert.equal(view.enabled, false)
+  assert.deepEqual(view.agents, [])
+  assert.equal((host.data().storage as Record<string, unknown>).agentState, undefined)
+})
+
+test('turning it on reads the session files, and turning it off forgets what was read', async () => {
+  await withAgentFiles(async () => {
+    const { host, worker } = await connected()
+    await worker.request('settings.set', { agentUsage: true })
+    const view = await untilScanned(worker)
+    assert.equal(view.agents.find((a) => a.kind === 'claude')?.today.cost, 2)
+    assert.equal(view.agents.find((a) => a.kind === 'codex')?.today.cost, 1)
+    const stored = JSON.stringify((host.data().storage as Record<string, unknown>).agentState)
+    assert.ok(stored.length > 10)
+    assert.ok(!stored.includes('PRIVATE'), 'message text is never stored')
+    await worker.request('settings.set', { agentUsage: false })
+    assert.equal(((await worker.request('agents.get')) as AgentsReply).enabled, false)
+    assert.equal((host.data().storage as Record<string, unknown>).agentState, undefined)
+  })
+})
+
+test('with the setting already on, the files are read when the worker starts', async () => {
+  await withAgentFiles(async () => {
+    const host = mockHost({ secrets: { mgmtKey: MGMT }, settings: { agentUsage: true } })
+    const worker = await mountWorker(main, { host })
+    const view = await untilScanned(worker)
+    assert.equal(view.agents.find((a) => a.kind === 'claude')?.today.cost, 2)
+  })
 })

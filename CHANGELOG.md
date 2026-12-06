@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0
+
+- **Claude Code and Codex, estimated.** A new **Agents** tab (off until you turn it on) reads the session files Claude Code and Codex keep on your machine and shows, per agent: what the tokens would cost at API list prices today, over 7 days and this month, spend per day, and the models behind it. Costs are estimates, marked ≈, not your subscription bill.
+- **Limit resets.** Codex reports its 5-hour and weekly limits in its session files, so those show exactly: percent used and when they reset. Claude doesn't share its limits with your machine, so its 5-hour window is worked out from when you sent messages (marked ≈); its weekly limit isn't shown.
+- The Overview gets one short line per agent, kept apart from the money totals so estimates are never added to real balances.
+- Only token counts, models and times are read, never message text, and nothing leaves your machine. Turning it off in Settings or on the tab forgets what was read.
+- The first read of a long history takes about a minute in the background; after that only new lines are read.
+- The preview data no longer depends on the day of the week, so the panel checks give the same answer every day.
+- No new permissions.
+
 ## 1.0.1
 
 - **A clearer listing.** The cover shows the name at the same size as the other fishbone plugins, with a plainer line about what the plugin does.

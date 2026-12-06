@@ -1,0 +1,311 @@
+// Claude Code and Codex usage, worked out from the session files they keep on this machine. Pure: no file access
+// here (src/node/agent-scan.ts reads the files and feeds lines in). Money is an estimate: the tokens priced at API
+// list prices (src/core/prices.ts), which is not what a subscription costs.
+import { PRICES, type Price } from './prices'
+
+export type AgentKind = 'claude' | 'codex'
+
+export interface Tokens {
+  /** Input tokens that were not served from the cache. */
+  input: number
+  cacheRead: number
+  cacheWrite5m: number
+  cacheWrite1h: number
+  /** Output tokens, reasoning included. */
+  output: number
+}
+export interface DayModel extends Tokens {
+  /** Messages (Claude) or usage updates (Codex) counted. */
+  n: number
+}
+/** UTC date -> model -> totals. */
+export type AgentDays = Record<string, Record<string, DayModel>>
+
+export interface CodexWindow { p: number; m: number; r: number }
+/** The newest rate-limit report found in a Codex session file: used percent, window length in minutes, reset time (s). */
+export interface CodexLimits { t: number; plan: string | null; primary: CodexWindow | null; secondary: CodexWindow | null }
+
+export interface FileState {
+  k: AgentKind
+  /** Bytes already read (always up to just after a newline). */
+  o: number
+  /** Codex: the model the file is currently using. */
+  m?: string
+  /** Codex: the cumulative [input, cached, output] tokens of the last usage update, so the next one gives a delta. */
+  p?: [number, number, number]
+}
+
+export interface AgentState {
+  v: 1
+  days: Record<AgentKind, AgentDays>
+  /** Claude, the last day or so: [minute since epoch, cost of that minute, tokens], to find the current 5-hour window. */
+  recent: [number, number, number][]
+  limits: CodexLimits | null
+  /** Hashes of messages seen in the last three days, flat as [hash, hour, hash, hour, ...], so a copied transcript counts once. */
+  seen: number[]
+  files: Record<string, FileState>
+  scannedAt: number | null
+}
+
+export const emptyState = (): AgentState => ({ v: 1, days: { claude: {}, codex: {} }, recent: [], limits: null, seen: [], files: {}, scannedAt: null })
+
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+export const KEEP_DAYS = 120
+const SEEN_HOURS = 72
+const RECENT_MINUTES = 26 * 60
+export const WINDOW_MS = 5 * HOUR
+
+// ---- prices ----
+
+/** "anthropic/claude-opus-4-1-20250805[1m]" and "claude-opus-4-1" are the same model. */
+export function normalizeModel(raw: string): string {
+  return raw.trim().toLowerCase().replace(/^[a-z_]+\//, '').replace(/\[[^\]]*\]$/, '').replace(/@.*$/, '').replace(/-(\d{8}|\d{4}-\d{2}-\d{2})$/, '')
+}
+
+/** The list price of a model, or null when it has none. A trailing variant such as "-high" falls back to the base model. */
+export function priceOf(model: string): Price | null {
+  let name = normalizeModel(model)
+  for (let i = 0; i < 3 && name; i++) {
+    const hit = PRICES[name]
+    if (hit) return hit
+    const cut = name.lastIndexOf('-')
+    if (cut < 0) break
+    name = name.slice(0, cut)
+  }
+  return null
+}
+
+const round4 = (n: number): number => Math.round(n * 10_000) / 10_000
+export const sumTokens = (t: Tokens): number => t.input + t.cacheRead + t.cacheWrite5m + t.cacheWrite1h + t.output
+export const costOf = (t: Tokens, p: Price): number => round4((t.input * p[0] + t.output * p[1] + t.cacheRead * p[2] + t.cacheWrite5m * p[3] + t.cacheWrite1h * p[4]) / 1e6)
+
+// ---- parsing ----
+
+export interface UsageEvent { t: number; date: string; model: string; tokens: Tokens; key: number | null }
+
+/** FNV-1a, 32 bits. */
+export function hash32(s: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) }
+  return h >>> 0
+}
+
+const int = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+
+/** One Claude Code transcript line, or null when it carries no usage. Claude Code repeats a message's usage on every content block line. */
+export function parseClaude(line: unknown): UsageEvent | null {
+  const o = obj(line)
+  const m = obj(o?.message)
+  const u = obj(m?.usage)
+  if (!o || !m || !u) return null
+  if (o.type !== undefined && o.type !== 'assistant') return null
+  const model = typeof m.model === 'string' ? m.model : ''
+  if (!model || model.startsWith('<')) return null
+  const t = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN
+  if (!Number.isFinite(t)) return null
+  const cc = obj(u.cache_creation)
+  const w5 = int(cc?.ephemeral_5m_input_tokens), w1 = int(cc?.ephemeral_1h_input_tokens)
+  const created = int(u.cache_creation_input_tokens)
+  const tokens: Tokens = { input: int(u.input_tokens), cacheRead: int(u.cache_read_input_tokens), cacheWrite5m: cc ? w5 : created, cacheWrite1h: cc ? w1 : 0, output: int(u.output_tokens) }
+  if (sumTokens(tokens) === 0) return null
+  const id = typeof m.id === 'string' ? m.id : ''
+  return { t, date: new Date(t).toISOString().slice(0, 10), model, tokens, key: id ? hash32(`${id}:${typeof o.requestId === 'string' ? o.requestId : ''}`) : null }
+}
+
+export interface CodexStep { event: UsageEvent | null; limits: CodexLimits | null }
+
+/**
+ * One Codex session line. Codex reports cumulative token totals, so each update's delta from the previous one is
+ * what that stretch of the session used; `st` carries the previous totals and the current model from line to line.
+ */
+export function codexStep(st: FileState, line: unknown): CodexStep {
+  const none: CodexStep = { event: null, limits: null }
+  const o = obj(line)
+  const p = obj(o?.payload)
+  if (!o || !p) return none
+  if (o.type === 'turn_context') {
+    if (typeof p.model === 'string' && p.model) st.m = p.model
+    return none
+  }
+  if (o.type !== 'event_msg' || p.type !== 'token_count') return none
+  const t = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN
+  if (!Number.isFinite(t)) return none
+  let limits: CodexLimits | null = null
+  const rl = obj(p.rate_limits)
+  if (rl) {
+    const win = (w: unknown): CodexWindow | null => { const x = obj(w); return x && typeof x.used_percent === 'number' && typeof x.resets_at === 'number' ? { p: x.used_percent, m: int(x.window_minutes), r: x.resets_at } : null }
+    const primary = win(rl.primary), secondary = win(rl.secondary)
+    if (primary || secondary) limits = { t, plan: typeof rl.plan_type === 'string' ? rl.plan_type : null, primary, secondary }
+  }
+  const total = obj(obj(p.info)?.total_token_usage)
+  if (!total) return { event: null, limits }
+  const cur: [number, number, number] = [int(total.input_tokens), int(total.cached_input_tokens), int(total.output_tokens)]
+  const prev = st.p ?? [0, 0, 0]
+  st.p = cur
+  const d = [cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]]
+  // A total that went down means the counter restarted: nothing to add for this update.
+  if (d.some((x) => x < 0) || d[0] + d[2] === 0) return { event: null, limits }
+  const cached = Math.min(d[1], d[0])
+  const tokens: Tokens = { input: d[0] - cached, cacheRead: cached, cacheWrite5m: 0, cacheWrite1h: 0, output: d[2] }
+  return { event: { t, date: new Date(t).toISOString().slice(0, 10), model: st.m || 'unknown', tokens, key: hash32(`${o.timestamp}|${cur[0]}|${cur[1]}|${cur[2]}`) }, limits }
+}
+
+// ---- folding events into the state ----
+
+/** Which message hashes were seen recently, in memory while scanning. */
+export class Seen {
+  private m = new Map<number, number>()
+  constructor(flat: number[]) { for (let i = 0; i + 1 < flat.length; i += 2) this.m.set(flat[i], flat[i + 1]) }
+  /** True when this hash was already counted; remembers it otherwise. */
+  has(key: number, t: number): boolean {
+    if (this.m.has(key)) return true
+    this.m.set(key, Math.floor(t / HOUR))
+    return false
+  }
+  flat(now: number): number[] {
+    const cutoff = Math.floor(now / HOUR) - SEEN_HOURS
+    const out: number[] = []
+    for (const [k, h] of this.m) if (h >= cutoff) out.push(k, h)
+    return out
+  }
+}
+
+export function addEvent(state: AgentState, kind: AgentKind, e: UsageEvent): void {
+  const day = (state.days[kind][e.date] ??= {})
+  const row = (day[e.model] ??= { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0 })
+  row.input += e.tokens.input; row.cacheRead += e.tokens.cacheRead; row.cacheWrite5m += e.tokens.cacheWrite5m
+  row.cacheWrite1h += e.tokens.cacheWrite1h; row.output += e.tokens.output; row.n++
+  if (kind === 'claude') {
+    const minute = Math.floor(e.t / 60_000)
+    const price = priceOf(e.model)
+    const cost = price ? costOf(e.tokens, price) : 0
+    const last = state.recent[state.recent.length - 1]
+    const hit = last && last[0] === minute ? last : state.recent.find((r) => r[0] === minute)
+    if (hit) { hit[1] = round4(hit[1] + cost); hit[2] += sumTokens(e.tokens) } else state.recent.push([minute, cost, sumTokens(e.tokens)])
+  }
+}
+
+/** Keeps only what is still useful: old days, old minutes and old message hashes go. */
+export function prune(state: AgentState, now: number): void {
+  const oldest = new Date(now - KEEP_DAYS * DAY).toISOString().slice(0, 10)
+  for (const kind of ['claude', 'codex'] as const) for (const d of Object.keys(state.days[kind])) if (d < oldest) delete state.days[kind][d]
+  const cut = Math.floor(now / 60_000) - RECENT_MINUTES
+  state.recent = state.recent.filter((r) => r[0] >= cut).sort((a, b) => a[0] - b[0])
+}
+
+// ---- the view ----
+
+export interface Spend { cost: number; tokens: number; /** Tokens of models with no price, which the cost leaves out. */ unpriced: number }
+export interface AgentWindow {
+  label: string
+  minutes: number
+  /** Percent of the window used, when the agent reports it (Codex); null when only inferred. */
+  usedPercent: number | null
+  /** When the window resets, ms; null when none is running. */
+  resetsAt: number | null
+  active: boolean
+  /** Worked out from activity here, not reported by the agent. */
+  inferred: boolean
+  /** Estimated cost so far in this window (inferred windows). */
+  cost: number | null
+  /** When the agent last reported it (ms), for reported windows. */
+  asOf: number | null
+}
+export interface AgentView {
+  kind: AgentKind
+  name: string
+  /** Any usage found at all. */
+  hasData: boolean
+  today: Spend
+  last7d: Spend
+  month: Spend
+  daily: { date: string; cost: number; tokens: number }[]
+  models: { model: string; cost: number | null; tokens: number; share: number }[]
+  unpricedModels: string[]
+  trackedSince: string | null
+  plan: string | null
+  windows: AgentWindow[]
+}
+
+const NAMES: Record<AgentKind, string> = { claude: 'Claude Code', codex: 'Codex' }
+
+function spendOf(days: AgentDays, from: string, to: string): Spend {
+  const out: Spend = { cost: 0, tokens: 0, unpriced: 0 }
+  for (const [date, models] of Object.entries(days)) {
+    if (date < from || date > to) continue
+    for (const [model, row] of Object.entries(models)) {
+      const tok = sumTokens(row)
+      out.tokens += tok
+      const price = priceOf(model)
+      if (price) out.cost += costOf(row, price)
+      else out.unpriced += tok
+    }
+  }
+  out.cost = round4(out.cost)
+  return out
+}
+
+/** The current Claude 5-hour window, worked out from when messages were sent: it opens at the first message after the
+ * previous one ended, rounded down to the hour, and lasts five hours. Claude reports no such window itself. */
+export function claudeWindow(recent: [number, number, number][], now: number): AgentWindow {
+  let start: number | null = null
+  for (const [minute] of recent) {
+    const t = minute * 60_000
+    if (t > now) break
+    if (start === null || t >= start + WINDOW_MS) start = Math.floor(t / HOUR) * HOUR
+  }
+  const active = start !== null && now < start + WINDOW_MS
+  let cost = 0
+  if (active && start !== null) for (const [minute, c] of recent) if (minute * 60_000 >= start) cost += c
+  return { label: '5-hour', minutes: 300, usedPercent: null, resetsAt: active && start !== null ? start + WINDOW_MS : null, active, inferred: true, cost: active ? round4(cost) : null, asOf: null }
+}
+
+export function codexWindows(limits: CodexLimits | null, now: number): AgentWindow[] {
+  if (!limits) return []
+  const mk = (w: CodexWindow | null, label: string, fallbackMinutes: number): AgentWindow | null => {
+    if (!w) return null
+    const resetsAt = w.r * 1000
+    const active = resetsAt > now
+    return { label, minutes: w.m || fallbackMinutes, usedPercent: active ? w.p : null, resetsAt: active ? resetsAt : null, active, inferred: false, cost: null, asOf: limits.t }
+  }
+  return [mk(limits.primary, '5-hour', 300), mk(limits.secondary, 'Weekly', 10080)].filter((w): w is AgentWindow => w !== null)
+}
+
+export function agentView(state: AgentState, kind: AgentKind, now: number): AgentView {
+  const days = state.days[kind]
+  const date = (offset: number): string => new Date(now - offset * DAY).toISOString().slice(0, 10)
+  const today = date(0)
+  const dates = Object.keys(days).sort()
+  const daily: AgentView['daily'] = []
+  for (let i = 13; i >= 0; i--) { const d = date(i); const s = spendOf(days, d, d); daily.push({ date: d, cost: s.cost, tokens: s.tokens }) }
+  // Models over the last 30 days, biggest first.
+  const byModel = new Map<string, Tokens>()
+  for (const [d, models] of Object.entries(days)) {
+    if (d < date(29)) continue
+    for (const [model, row] of Object.entries(models)) {
+      const key = normalizeModel(model)
+      const cur = byModel.get(key) ?? { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0 }
+      cur.input += row.input; cur.cacheRead += row.cacheRead; cur.cacheWrite5m += row.cacheWrite5m; cur.cacheWrite1h += row.cacheWrite1h; cur.output += row.output
+      byModel.set(key, cur)
+    }
+  }
+  const rows = [...byModel.entries()].map(([model, t]) => { const p = priceOf(model); return { model, cost: p ? costOf(t, p) : null, tokens: sumTokens(t) } })
+  const total = rows.reduce((a, r) => a + (r.cost ?? 0), 0) || 1
+  rows.sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.tokens - a.tokens)
+  return {
+    kind,
+    name: NAMES[kind],
+    hasData: dates.length > 0,
+    today: spendOf(days, today, today),
+    last7d: spendOf(days, date(6), today),
+    month: spendOf(days, today.slice(0, 7) + '-01', today),
+    daily,
+    models: rows.slice(0, 6).map((r) => ({ ...r, share: r.cost == null ? 0 : r.cost / total })),
+    unpricedModels: rows.filter((r) => r.cost == null).map((r) => r.model),
+    trackedSince: dates[0] ?? null,
+    plan: kind === 'codex' ? state.limits?.plan ?? null : null,
+    windows: kind === 'claude' ? (Object.keys(days).length ? [claudeWindow(state.recent, now)] : []) : codexWindows(state.limits, now),
+  }
+}

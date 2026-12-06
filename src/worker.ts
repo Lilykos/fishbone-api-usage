@@ -1,12 +1,14 @@
 // The plugin's worker: owns the API keys, the network, the cache and the alerts. The panel only
 // asks it for finished reports (src/protocol.ts) and never sees a key.
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { BannerColor, BannerStyle, DayRow, DeepSeekView, KeyInfo, Measure, Range, Report, Settings, Status } from './protocol'
+import type { AgentsView, BannerColor, BannerStyle, DayRow, DeepSeekView, KeyInfo, Measure, Range, Report, Settings, Status } from './protocol'
 import { OpenRouterError, createClient, getActivity, getCredits, getKeyActivity, getKeyMeta, listKeys } from './core/openrouter'
 import { buildReport, keyMayHaveRecentActivity, normalizeActivity, normalizeKeys, todaySpend } from './core/report'
 import { addSnapshot, mergeDays, pruneRows, type Snapshot } from './core/history'
 import { addSnapshots, addToDays, balanceHistory, burnPerDay, daysFromSnapshots, dsStats, spentSince, describeDeepSeekError, getBalance, maskKey, DeepSeekError, type DeepSeekAccount, type DeepSeekSnapshot, type DsDays } from './core/deepseek'
 import { reportCsv } from './core/csv'
+import { agentView, emptyState, type AgentState } from './core/agents'
+import { agentRoots, scanAgents } from './node/agent-scan'
 
 const MGMT_KEY = 'mgmtKey'
 const KEY_LABEL = 'keyLabel'
@@ -50,6 +52,7 @@ const DEFAULT_SETTINGS: Settings = {
   bannerStyle: 'quiet',
   bannerColor: 'purple',
   bannerVivid: false,
+  agentUsage: false,
 }
 
 const BANNER_COLORS: readonly BannerColor[] = ['purple', 'gold', 'teal', 'rose', 'graphite']
@@ -130,6 +133,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       bannerStyle: BANNER_STYLES.includes(raw.bannerStyle as BannerStyle) ? (raw.bannerStyle as BannerStyle) : DEFAULT_SETTINGS.bannerStyle,
       bannerColor: BANNER_COLORS.includes(raw.bannerColor as BannerColor) ? (raw.bannerColor as BannerColor) : DEFAULT_SETTINGS.bannerColor,
       bannerVivid: bool('bannerVivid'),
+      agentUsage: bool('agentUsage'),
     }
   }
 
@@ -466,7 +470,98 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Don't hold the process open on the timer alone (the host keeps the worker alive).
     ;(handle as unknown as { unref?: () => void }).unref?.()
     timer = handle
+    await rescheduleAgents(minutes)
   }
+
+  // ---- optional Claude Code and Codex usage: read from their session files on this machine, only when asked for ----
+  const AGENT_STORE = 'agentState'
+  // One load, shared by whoever asks first: two loads in flight would each make their own state.
+  let agentLoad: Promise<AgentState> | null = null
+  let agentScan: Promise<void> | null = null
+  let agentProgress: { done: number; total: number } | null = null
+  let agentError: string | null = null
+  let agentTimer: ReturnType<typeof setInterval> | null = null
+  /** Bumped when the setting is turned off, so a scan still running then cannot save what it read. */
+  let agentEpoch = 0
+
+  function loadAgentState(): Promise<AgentState> {
+    agentLoad ??= load<AgentState | null>(AGENT_STORE, null).then((stored) => (stored && stored.v === 1 ? stored : emptyState()))
+    return agentLoad
+  }
+
+  function runAgentScan(): Promise<void> {
+    if (agentScan) return agentScan
+    const epoch = agentEpoch
+    let savedAt = 0
+    const save = async (st: AgentState, force: boolean): Promise<void> => {
+      if (epoch !== agentEpoch) return
+      // A long first read saves now and then, not after every batch of files.
+      if (!force && Date.now() - savedAt < 10_000) return
+      savedAt = Date.now()
+      await orca.storage.set(AGENT_STORE, st as never)
+    }
+    const run = (async () => {
+      const st = await loadAgentState()
+      try {
+        agentError = null
+        await scanAgents(st, {
+          now: Date.now(),
+          roots: agentRoots(),
+          onProgress: async (done, total) => {
+            agentProgress = { done, total }
+            await save(st, false)
+            orca.panels.post('agents.changed', { at: Date.now() })
+          },
+        })
+      } catch (e) {
+        agentError = 'Could not read the Claude Code and Codex session files.'
+        orca.log(`agent scan failed: ${e instanceof Error ? e.message : 'error'}`)
+      }
+      agentProgress = null
+      await save(st, true)
+      orca.panels.post('agents.changed', { at: Date.now() })
+    })().finally(() => { agentScan = null })
+    agentScan = run
+    return run
+  }
+
+  async function rescheduleAgents(minutes: number): Promise<void> {
+    if (agentTimer) clearInterval(agentTimer)
+    agentTimer = null
+    if (!(await readSettings()).agentUsage) return
+    const handle = setInterval(() => detach(runAgentScan()), minutes * 60_000)
+    ;(handle as unknown as { unref?: () => void }).unref?.()
+    agentTimer = handle
+  }
+
+  // Turning it on reads the files; turning it off forgets everything read from them.
+  async function applyAgentSetting(on: boolean): Promise<void> {
+    if (on) {
+      detach(runAgentScan())
+      await rescheduleAgents((await readSettings()).refreshMinutes)
+      return
+    }
+    agentEpoch++
+    agentLoad = null
+    agentError = null
+    agentProgress = null
+    if (agentTimer) clearInterval(agentTimer)
+    agentTimer = null
+    await orca.storage.delete(AGENT_STORE)
+    orca.panels.post('agents.changed', { at: Date.now() })
+  }
+
+  orca.panels.handle('agents.get', async (): Promise<AgentsView> => {
+    if (!(await readSettings()).agentUsage) return { enabled: false, scanning: null, scannedAt: null, error: null, agents: [] }
+    const st = await loadAgentState()
+    const now = Date.now()
+    return { enabled: true, scanning: agentScan ? agentProgress ?? { done: 0, total: 0 } : null, scannedAt: st.scannedAt, error: agentError, agents: [agentView(st, 'claude', now), agentView(st, 'codex', now)] }
+  })
+
+  orca.panels.handle('agents.scan', async () => {
+    if ((await readSettings()).agentUsage) detach(runAgentScan())
+    return { ok: true as const }
+  })
 
   // ---- optional DeepSeek account: balance only; its failures never fail the OpenRouter refresh ----
   type DsMeta = { error: string | null; authFailed: boolean }
@@ -637,6 +732,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (patch.bannerStyle !== undefined && BANNER_STYLES.includes(patch.bannerStyle)) next.bannerStyle = patch.bannerStyle
     if (patch.bannerColor !== undefined && BANNER_COLORS.includes(patch.bannerColor)) next.bannerColor = patch.bannerColor
     if (typeof patch.bannerVivid === 'boolean') next.bannerVivid = patch.bannerVivid
+    if (typeof patch.agentUsage === 'boolean') next.agentUsage = patch.agentUsage
     const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => next[k] !== current[k])
     for (const k of changed) await orca.settings.set(k, next[k])
     // Alerts re-arm only when a threshold they depend on changed.
@@ -647,6 +743,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (changed.includes('monthlyBudgetUsd')) alerts.monthlyFiredMonth = null
       await orca.storage.set('alerts', alerts as never)
     }
+    if (changed.includes('agentUsage')) await applyAgentSetting(next.agentUsage)
     if (changed.length > 0) {
       await updateStatusBar()
       if (changed.includes('refreshMinutes')) await reschedule()
@@ -694,11 +791,14 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.settings.onDidChange(({ key }) => {
     if (key === 'refreshMinutes') detach(reschedule())
+    else if (key === 'agentUsage') detach(readSettings().then((s) => applyAgentSetting(s.agentUsage)))
     else detach(updateStatusBar())
   })
 
   detach(updateStatusBar())
   detach(reschedule())
+  // Read the session files on start, if they are being read at all.
+  detach(readSettings().then((s) => (s.agentUsage ? runAgentScan() : undefined)))
   // Refresh on start so the status bar is current, but only when the cache is older than a minute.
   detach(load<Meta>('meta', EMPTY_META).then(async (meta) => {
     if (!(await anyAccount())) return

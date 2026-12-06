@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "fishbone-api-usage",
   "name": "fishbone API Usage",
-  "version": "1.0.1",
-  "description": "OpenRouter and DeepSeek side by side in Orca's sidebar: what's left on each account and how long it lasts. Spend history, models and keys for OpenRouter; DeepSeek's spend is worked out from its balance. Read-only; keys stay in Orca's encrypted secret store.",
+  "version": "1.1.0",
+  "description": "OpenRouter and DeepSeek side by side in Orca's sidebar: what's left on each account and how long it lasts. Spend history, models and keys for OpenRouter; DeepSeek's spend is worked out from its balance. Optionally estimates Claude Code and Codex cost, and when their limits reset, from their session files on your machine. Read-only; keys stay in Orca's encrypted secret store.",
   "author": {
     "name": "Lilykos",
     "url": "https://github.com/Lilykos"
@@ -34,6 +34,12 @@
       "theme": "dark",
       "caption": "DeepSeek, from its balance",
       "alt": "The DeepSeek tab, dark: balance, can make calls, spend worked out from the balance and marked ≈, and spend per day for 14 days."
+    },
+    {
+      "path": "images/screenshot-agents.png",
+      "alt": "The Agents tab in light mode: Claude Code and Codex with estimated cost today, 7 days and this month, limit resets, spend per day and models",
+      "caption": "Claude Code and Codex, estimated",
+      "theme": "light"
     }
   ],
   "engines": {
@@ -151,6 +157,13 @@
         "key": "bannerVivid",
         "title": "Vivid banner",
         "description": "A bold, saturated banner instead of the quiet gradient.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "agentUsage",
+        "title": "Read Claude Code and Codex usage",
+        "description": "Reads the session files Claude Code and Codex keep on this machine (token counts, models and times, never message text) to estimate what they cost at API prices and when their limits reset. Nothing leaves your machine.",
         "type": "boolean",
         "default": false
       }

@@ -1,5 +1,6 @@
 // The contract between panel/index.html, src/worker.ts and src/core/*. Pure types, no runtime.
 // Money is USD. Dates are 'YYYY-MM-DD' (UTC). Tokens and counts are integers.
+import type { AgentView } from './core/agents'
 
 export type Range = '7d' | '30d' | 'all'
 export type Measure = 'cost' | 'tokens'
@@ -219,6 +220,18 @@ export interface Settings {
   bannerColor: BannerColor
   /** A bold, saturated banner instead of the quiet gradient. */
   bannerVivid: boolean
+  /** Read the Claude Code and Codex session files on this machine to estimate what they cost. Off until asked for. */
+  agentUsage: boolean
+}
+
+/** Claude Code and Codex usage read from this machine's session files, or a note that it is off. */
+export interface AgentsView {
+  enabled: boolean
+  /** Set while the session files are being read; the first read of a long history takes a minute or so. */
+  scanning: { done: number; total: number } | null
+  scannedAt: number | null
+  error: string | null
+  agents: AgentView[]
 }
 
 declare module 'orca' {
@@ -239,6 +252,10 @@ declare module 'orca' {
     /** Tags a key with the agent or app that uses it (trimmed, at most 40 characters); null or blank clears it. */
     'key.setAgent': { input: { hash: string; agent: string | null }; output: { ok: true; agent: string | null } }
     'export.csv': { input: { range: Range; kind: ExportKind }; output: CsvExport }
+    /** Claude Code and Codex usage, when the setting is on. */
+    'agents.get': { output: AgentsView }
+    /** Reads whatever is new in the session files now. */
+    'agents.scan': { output: { ok: true } }
     'refresh': { output: { ok: true } | { ok: false; error: string } }
     /** The DeepSeek account, or null when no DeepSeek key is saved. */
     'deepseek.get': { output: DeepSeekView | null }
@@ -253,5 +270,7 @@ declare module 'orca' {
     /** The worker finished a refresh; the panel should call report.get again. */
     'report.changed': { at: number }
     'status.changed': Status
+    /** The worker read more of the Claude Code and Codex session files; the panel should call agents.get again. */
+    'agents.changed': { at: number }
   }
 }
