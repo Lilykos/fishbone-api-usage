@@ -3,7 +3,7 @@
   "id": "fishbone-api-usage",
   "name": "fishbone API Usage",
   "version": "1.1.0",
-  "description": "OpenRouter, DeepSeek, Claude Code and Codex side by side in Orca's sidebar: balances, spend, and your real 5-hour and weekly limits, with one total of everything. Spend history, models and keys for OpenRouter; DeepSeek's spend is worked out from its balance; Claude Code and Codex are estimated at API prices from their session files on your machine. Read-only; keys stay in Orca's encrypted secret store.",
+  "description": "OpenRouter, DeepSeek, Claude Code, Codex, OpenCode and OMP side by side in Orca's sidebar: balances, spend, and your real limits, with one total of everything. Spend history, models and keys for OpenRouter; DeepSeek's spend is worked out from its balance; the coding agents are read from the files they keep on your machine. Read-only; keys stay in Orca's encrypted secret store.",
   "author": {
     "name": "Lilykos",
     "url": "https://github.com/Lilykos"
@@ -20,8 +20,8 @@
     {
       "path": "images/screenshot-overview.png",
       "theme": "dark",
-      "caption": "Four sources, one total",
-      "alt": "Overview, dark: today's and this month's spend in the header, the Everything total by source, then OpenRouter, DeepSeek, Claude Code and Codex cards."
+      "caption": "Every source, one total",
+      "alt": "Overview, dark: today's and this month's spend in the header, the Everything total by source, then a card for each of the six sources."
     },
     {
       "path": "images/screenshot-openrouter.png",
@@ -46,6 +46,12 @@
       "alt": "The Codex tab, dark: estimated cost today, 7 days and this month, the 5-hour and weekly limits with percent used and reset times, and spend per day",
       "caption": "Codex, estimated",
       "theme": "dark"
+    },
+    {
+      "path": "images/screenshot-opencode.png",
+      "alt": "The OpenCode tab, light: Go 5-hour, weekly and monthly limits with percent used and resets, the cost OpenCode recorded today and this month, and spend per day",
+      "caption": "OpenCode Go limits",
+      "theme": "light"
     }
   ],
   "engines": {

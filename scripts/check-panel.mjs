@@ -120,13 +120,17 @@ const views = [
   ['DeepSeek key rejected', 'light,deepseek,ds-rejected', ['Key rejected', 'Replace key', 'DeepSeek key rejected']],
   ['Claude Code is off by default, and says what turning it on does', 'dark,tab=claude', ['Claude Code, estimated', 'Turn on', 'never message text', 'not your subscription', '5-hour window']],
   ['Codex is off by default, and says what turning it on does', 'dark,tab=codex', ['Codex, estimated', 'Turn on', 'never message text', 'not your subscription', 'weekly limits']],
-  ['Claude Code on: estimates, its real limits from Anthropic, and models', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Last 7 days', 'This month', '41% used', '72% used', 'reported by Claude', 'so far', 'resets in', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'Turn off', 'never saved, logged or shown']],
+  ['Claude Code on: estimates, its real limits from Anthropic, and models', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Last 7 days', 'This month', '41% used', '72% used', 'reported by Claude', 'so far', 'Plan', 'Max 20x', 'resets in', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'Turn off', 'never saved, logged or shown']],
   ['Claude limits still being asked for say so, and what to do if macOS asks', 'dark,claude-limits-pending,tab=claude', ['Asking Anthropic for your limits', 'choose Allow', 'worked out']],
   ['Claude limits that could not be read say why, keep a worked-out window and offer a retry', 'dark,claude-limits-error,tab=claude', ["didn't accept Claude Code's sign-in", 'worked out from your messages', 'Try again', 'worked out']],
-  ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Today', 'Last 7 days', 'This month', 'resets in', '34% used', 'Weekly', '59% used', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now', 'Turn off']],
+  ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Plan', 'Plus', 'Today', 'Last 7 days', 'This month', 'resets in', '34% used', 'Weekly', '59% used', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now', 'Turn off']],
   ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '(26%)']],
-  ['Overview shows all four sources and one total of everything', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', 'Claude Code', 'Codex', '41%', '5-hour', 'Weekly', 'Everything', 'Adds up OpenRouter, DeepSeek, Claude Code and Codex', 'at API list prices', 'not your subscription']],
+  ['Overview shows every source and one total of everything', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', 'Claude Code', 'Codex', 'OpenCode', 'OMP', '41%', '18%', '5-hour', 'Weekly', 'Everything', 'Adds up OpenRouter, DeepSeek, Claude Code, Codex, OpenCode and OMP', 'at API list prices', 'not your subscription']],
   ['Overview with an agent switched off still has its card', 'dark,deepseek', ['Claude Code', 'Codex', 'Switched off']],
+  ['OpenCode with a Go key: recorded cost, Go meters with percent and reset, and its models', 'dark,opencode,tab=opencode', ['recorded', 'Today', 'This month', '18% used', '46% used', '31% used', 'Monthly', 'reported by OpenCode Go', 'glm-5.2', 'Disconnect Go key', 'never shown again', 'went through your OpenRouter and DeepSeek keys']],
+  ['OpenCode without a Go key asks for it, and says where the key goes', 'dark,opencode-nogo,tab=opencode', ['OpenCode Go limits', 'encrypted secret store', 'never comes back']],
+  ['OpenCode Go limits that could not be read say why and offer a retry', 'dark,opencode,opencode-limits-error,tab=opencode', ['OpenCode rejected this key', 'Try again']],
+  ['OMP: recorded cost, the part through OpenRouter and DeepSeek, and models', 'dark,omp,tab=omp', ['recorded', 'Today', 'deepseek/deepseek-v4.1-flash', 'went through your OpenRouter and DeepSeek keys', 'already in their spend']],
   ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],
   ['An agent with no usage yet', 'dark,codex,agents-none,tab=codex', ['No Codex usage found']],
   ['DeepSeek in yuan is never added to dollars', 'dark,deepseek,cny', ['$33.34', '¥12.50', 'Spent', "isn't added to dollars"]],
@@ -537,6 +541,26 @@ try {
     await click('[data-act="agents-off"]'); await wait(1400);
     check('Turn off on the tab turns it off', !!$('[data-act="agents-on"][data-val="codex"]') && !$('#h-ag-codex'));
   `))
+  // OpenCode and OMP: tabs only where they are on the machine, a Go key kept out of the panel, and the totals counting once.
+  report(drive('dark,agents,deepseek', `
+    const tabIds = $$('[role="tab"]').map((t) => t.dataset.val).join();
+    check('with all four agents here, the tabs are Overview, OpenRouter, DeepSeek, Claude, Codex, OpenCode, OMP', tabIds === 'overview,openrouter,deepseek,claude,codex,opencode,omp');
+    const everything = $('#h-all').closest('section');
+    check('the Everything total lists six sources, one line each', $$('.srcs li').length === 6 && /OpenCode/.test(everything.innerText) && /OMP/.test(everything.innerText));
+    check('what went through OpenRouter and DeepSeek is left out of the total, and the note says so', /already in their spend/.test(everything.innerText));
+    const omp = [...$$('.srcs li')].find((li) => /OMP/.test(li.innerText)).innerText;
+    check('OMP counts only what it spent outside the two accounts', /\\$0\\.14/.test(omp));
+    await tab('opencode');
+    check('the OpenCode tab shows its Go meters', /18% used/.test(txt()) && /Disconnect Go key/.test(txt()));
+    await click('[data-act="ocgo-disconnect"]'); await wait(900);
+    check('disconnecting asks for a key again, and the key box is a password field', !!$('#ocgo-key') && $('#ocgo-key').type === 'password' && !/18% used/.test(txt()));
+    $('#ocgo-key').value = 'bad'; await click('#ocgo-connect'); await wait(900);
+    check('a rejected key says so and stays out of the page', /rejected this key/.test($('#ocgo-msg').textContent) && ![...document.querySelectorAll('input')].some((i) => i.getAttribute('value')));
+    $('#ocgo-key').value = 'good-key'; await click('#ocgo-connect'); await wait(1200);
+    check('a good key connects and shows the meters, and the field is gone', /18% used/.test(txt()) && !$('#ocgo-key') && !document.querySelector('.ucard').innerHTML.includes('good-key'));
+    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
+    check('Settings has a switch for OpenCode and for OMP', !!$('[data-set="opencodeUsage"]') && !!$('[data-set="ompUsage"]'));
+  `))
   // Errors and stale data: alerts with Try again, cached data never blank.
   report(drive('dark,offline,deepseek', `
     const alert = $('.acard [role="alert"]');
@@ -623,7 +647,7 @@ section('Listing images')
   }
   const shots = manifest.screenshots ?? []
   const names = shots.map((s) => s.path.replace(/^images\//, '')).join(', ')
-  names === 'screenshot-overview.png, screenshot-openrouter.png, screenshot-deepseek.png, screenshot-claude.png, screenshot-codex.png' ? pass('five screenshots: Overview, OpenRouter, DeepSeek, Claude Code, Codex') : fail(`screenshots are ${names}`)
+  names === 'screenshot-overview.png, screenshot-openrouter.png, screenshot-deepseek.png, screenshot-claude.png, screenshot-codex.png, screenshot-opencode.png' ? pass('six screenshots: Overview, OpenRouter, DeepSeek, Claude Code, Codex, OpenCode') : fail(`screenshots are ${names}`)
   const themes = new Set(shots.map((s) => s.theme))
   themes.has('light') && themes.has('dark') ? pass('at least one light and one dark screenshot') : fail(`screenshot themes: ${[...themes].join(', ')}`)
   total <= 8192 ? pass(`screenshots total ${Math.round(total)} KB`) : fail('screenshots exceed 8 MB')

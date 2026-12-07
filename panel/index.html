@@ -587,18 +587,25 @@ html:not(.light) .kav { color: hsl(var(--h) 70% 72%); background: hsl(var(--h) 5
 }
 
 /* ---------- Claude Code and Codex: estimates read from this machine's session files ---------- */
-:root { --id-claude: #b4532f; --id-codex: #5d4fc0; }
-html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
+:root { --id-claude: #b4532f; --id-codex: #5d4fc0; --id-opencode: #66770f; --id-omp: #a8377f; }
+html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; --id-opencode: #b9d05a; --id-omp: #ee8fcd; }
 .dot.cl { background: var(--id-claude); }
 .dot.cx { background: var(--id-codex); }
+.dot.oc { background: var(--id-opencode); }
+.dot.om { background: var(--id-omp); }
 .prov-av.cl { color: color-mix(in srgb, var(--id-claude) 78%, var(--fb-fg)); background: color-mix(in srgb, var(--id-claude) 16%, transparent); }
 .prov-av.cx { color: color-mix(in srgb, var(--id-codex) 78%, var(--fb-fg)); background: color-mix(in srgb, var(--id-codex) 16%, transparent); }
+.prov-av.oc { color: color-mix(in srgb, var(--id-opencode) 78%, var(--fb-fg)); background: color-mix(in srgb, var(--id-opencode) 16%, transparent); }
+.prov-av.om { color: color-mix(in srgb, var(--id-omp) 78%, var(--fb-fg)); background: color-mix(in srgb, var(--id-omp) 16%, transparent); }
 .ucard.cl { --ag: var(--id-claude); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--id-claude) 22%, var(--fb-border)); }
 .ucard.cx { --ag: var(--id-codex); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--id-codex) 22%, var(--fb-border)); }
-.ucard.cl .ds-bars i, .ucard.cx .ds-bars i { background: color-mix(in srgb, var(--ag) 55%, transparent); }
-.ucard.cl .ds-bars i.now, .ucard.cx .ds-bars i.now { background: var(--ag); }
-.ucard.cl .grid6 > div, .ucard.cx .grid6 > div { background: color-mix(in srgb, var(--ag) 8%, var(--fb-surface-2)); }
+.ucard.oc { --ag: var(--id-opencode); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--id-opencode) 22%, var(--fb-border)); }
+.ucard.om { --ag: var(--id-omp); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--id-omp) 22%, var(--fb-border)); }
+.ucard.cl .ds-bars i, .ucard.cx .ds-bars i, .ucard.oc .ds-bars i, .ucard.om .ds-bars i { background: color-mix(in srgb, var(--ag) 55%, transparent); }
+.ucard.cl .ds-bars i.now, .ucard.cx .ds-bars i.now, .ucard.oc .ds-bars i.now, .ucard.om .ds-bars i.now { background: var(--ag); }
+.ucard.cl .grid6 > div, .ucard.cx .grid6 > div, .ucard.oc .grid6 > div, .ucard.om .grid6 > div { background: color-mix(in srgb, var(--ag) 8%, var(--fb-surface-2)); }
 .ag-sec { margin-top: 12px; }
+.ag-via { margin: 10px 0 0; }
 .ag-meta { display: flex; justify-content: space-between; align-items: flex-start; margin: 0 0 8px; min-height: 20px; }
 /* The plan, set like a tile's label and value, on the right. */
 .ag-plan { text-align: right; }
@@ -612,7 +619,7 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
 .win-h b { font-weight: 600; }
 .win-pct { font-variant-numeric: tabular-nums; color: var(--fb-fg-muted); }
 .win-m { font-size: 12px; color: var(--fb-fg-muted); font-variant-numeric: tabular-nums; }
-.ucard.cl .win .meter .now, .ucard.cx .win .meter .now { background: var(--ag); }
+.ucard.cl .win .meter .now, .ucard.cx .win .meter .now, .ucard.oc .win .meter .now, .ucard.om .win .meter .now { background: var(--ag); }
 .ucard .win .meter .now.warn { background: var(--fb-warning); }
 .ag-models { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
 .ag-models li { display: grid; grid-template-columns: minmax(0, 1fr) auto 38px; gap: 3px 8px; align-items: center; font-size: 12.5px; }
@@ -644,6 +651,8 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
 .tab-ic.ds, .ag-ic.ds { color: color-mix(in srgb, var(--id-deepseek) 80%, var(--fb-fg)); }
 .tab-ic.cl, .ag-ic.cl { color: color-mix(in srgb, var(--id-claude) 85%, var(--fb-fg)); }
 .tab-ic.cx, .ag-ic.cx { color: color-mix(in srgb, var(--id-codex) 85%, var(--fb-fg)); }
+.tab-ic.oc, .ag-ic.oc { color: color-mix(in srgb, var(--id-opencode) 85%, var(--fb-fg)); }
+.tab-ic.om, .ag-ic.om { color: color-mix(in srgb, var(--id-omp) 85%, var(--fb-fg)); }
 .prov-av.off .lg { opacity: .8; }
 </style>
 </head>
@@ -660,7 +669,11 @@ const CREDITS_URL = 'https://openrouter.ai/settings/credits';
 const PREF_KEY = 'fishbone-api-usage:prefs';
 const DISMISS_KEY = 'fishbone-api-usage:dismissed';
 // The two accounts are equals: each has a tab of the same rank, and Overview puts them side by side.
-const TABS = [['overview', 'Overview'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'], ['claude', 'Claude'], ['codex', 'Codex']];
+const TABS = [['overview', 'Overview'], ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek'], ['claude', 'Claude'], ['codex', 'Codex'], ['opencode', 'OpenCode'], ['omp', 'OMP']];
+const AGENT_IDS = ['claude', 'codex', 'opencode', 'omp'];
+// An agent has a tab when it has anything on this machine. Until that is known, Claude Code and Codex have theirs.
+const agentHere = (k) => (state.agents && state.agents.present ? !!state.agents.present[k] : k === 'claude' || k === 'codex');
+const visibleTabs = () => TABS.filter(([id]) => !AGENT_IDS.includes(id) || agentHere(id) || state.tab === id);
 const PROVIDERS = { openrouter: { name: 'OpenRouter', cls: '' }, deepseek: { name: 'DeepSeek', cls: 'ds' } };
 // The four services' logos (branding/logos, from LobeHub Icons, MIT; the marks belong to their owners and only identify the service).
 // One path each, drawn in the colour around them. `claude` is Claude Code's own mark.
@@ -668,6 +681,8 @@ const LOGOS = {
   openrouter: 'M18.654 3.87a5.087 5.087 0 110 10.174L23.7 19.09c.64.641.187 1.737-.72 1.737H8.48a8.479 8.479 0 010-16.958h10.175zM8.479 7.26a5.087 5.087 0 100 10.176 5.087 5.087 0 000-10.175z',
   deepseek: 'M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588zM11.581 18c-2.089-1.642-3.102-2.183-3.52-2.16-.392.024-.321.471-.235.763.09.288.207.486.371.739.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.167-1.361-.802-2.5-1.86-3.301-3.307-.774-1.393-1.224-2.887-1.298-4.482-.02-.386.093-.522.477-.592a4.696 4.696 0 011.529-.039c2.132.312 3.946 1.265 5.468 2.774.868.86 1.525 1.887 2.202 2.891.72 1.066 1.494 2.082 2.48 2.914.348.292.625.514.891.677-.802.09-2.14.11-3.054-.614zm1-6.44a.306.306 0 01.415-.287.302.302 0 01.2.288.306.306 0 01-.31.307.303.303 0 01-.304-.308zm3.11 1.596c-.2.081-.399.151-.59.16a1.245 1.245 0 01-.798-.254c-.274-.23-.47-.358-.552-.758a1.73 1.73 0 01.016-.588c.07-.327-.008-.537-.239-.727-.187-.156-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z',
   claude: 'M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z',
+  opencode: 'M16 6H8v12h8V6zm4 16H4V2h16v20z',
+  omp: 'M4 5h16v2.6H4zM8.2 7.6h2.6V19H8.2zM14 7.6h2.6v8.3c0 .9.5 1.3 1.4 1.3h1.3v2.4h-1.5c-2.3 0-3.8-1.3-3.8-3.7z',
   codex: 'M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z',
 };
 const logo = (k, px) => `<svg class="lg" viewBox="0 0 24 24" width="${px || 16}" height="${px || 16}" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false"><path d="${LOGOS[k]}"/></svg>`;
@@ -1103,7 +1118,7 @@ function bannerHtml(preview) {
 function headerHtml() {
   const st = state.status;
   const ready = !!(st && st.configured);
-  const agentNames = ['claude', 'codex'].filter((k) => state.agents && state.agents.enabled && state.agents.enabled[k]).map((k) => AGENTS[k].name);
+  const agentNames = AGENT_IDS.filter((k) => state.agents && state.agents.enabled && state.agents.enabled[k] && agentHere(k)).map((k) => AGENTS[k].name);
   const ctx = !st ? '' : !ready ? 'Not connected yet' : connected().map(nameOf).concat(agentNames).join(', ');
   return `<header class="fb-head">
     <div class="hd-id"><div class="hd-row">${LOGO}<h1 class="hd-title">${WORDMARK}</h1>${ready ? controlsHtml() : ''}</div>${ctx ? `<p class="hd-ctx">${esc(ctx)}</p>` : ''}</div>${ready && !coloured() ? headlineHtml() : ''}
@@ -1140,7 +1155,7 @@ function tabsHtml() {
     const sel = state.tab === id;
     return `<button type="button" role="tab" id="tab-${id}" aria-controls="tabpanel" aria-selected="${sel}" tabindex="${sel ? 0 : -1}" data-act="tab" data-val="${id}" data-fk="tab:${id}">${p ? `<span class="tab-ic ${p.cls}" aria-hidden="true">${logo(id, 14)}</span>` : ''}<span>${label}</span>${look[id] ? '<span class="tab-dot" aria-hidden="true"></span><span class="sr-only">, needs attention</span>' : ''}</button>`;
   };
-  return `<div class="tabs" role="tablist" aria-label="Accounts">${TABS.map(tab).join('')}</div>${state.exportMessage ? `<p class="menu-msg${state.exportMessage.ok ? ' ok' : ''}" role="status">${esc(state.exportMessage.text)}</p>` : ''}`;
+  return `<div class="tabs" role="tablist" aria-label="Accounts">${visibleTabs().map(tab).join('')}</div>${state.exportMessage ? `<p class="menu-msg${state.exportMessage.ok ? ' ok' : ''}" role="status">${esc(state.exportMessage.text)}</p>` : ''}`;
 }
 
 /* ---------- rendering: Overview ---------- */
@@ -1267,11 +1282,13 @@ function everything() {
   const t = usdTotals();
   const rows = t ? t.rows.map((r) => ({ p: r.p, today: r.today, month: r.month, est: r.est, sp: null })) : [];
   const v = state.agents;
-  if (v) for (const a of v.agents) if (a.hasData) rows.push({ p: a.kind, today: a.today.cost, month: a.month.cost, est: true, sp: { today: a.today, month: a.month } });
+  // What OpenCode and OMP spent through the OpenRouter and DeepSeek keys is already in those accounts, so it is not added again.
+  const own = (sp) => ({ ...sp, cost: round4(sp.cost - (sp.via || 0)) });
+  if (v) for (const a of v.agents) if (a.hasData && agentHere(a.kind)) rows.push({ p: a.kind, today: own(a.today).cost, month: own(a.month).cost, est: true, sp: { today: own(a.today), month: own(a.month) }, via: (a.month.via || 0) + (a.today.via || 0) });
   if (!rows.length) return null;
   const add = (k) => (rows.some((r) => r[k] != null) ? rows.reduce((x, r) => x + (r[k] || 0), 0) : null);
   const plus = rows.some((r) => r.sp && (r.sp.today.unpriced > 0 || r.sp.month.unpriced > 0));
-  return { rows, today: add('today'), month: add('month'), est: rows.some((r) => r.est), plus, agents: rows.some((r) => r.sp), accounts: t };
+  return { rows, today: add('today'), month: add('month'), est: rows.some((r) => r.est), plus, agents: rows.some((r) => r.sp), via: rows.some((r) => r.via > 0), accounts: t };
 }
 
 // Today and this month across accounts, in dollars, with the monthly budget on the combined month.
@@ -1304,8 +1321,11 @@ function combinedHtml() {
   // Each source on its own line: what it spent today and this month.
   const cell = (r, k) => (r.sp ? estSpend(r.sp[k]) : r[k] == null ? '—' : (r.est ? '≈' : '') + money(r[k]));
   const lines = all.agents ? `<ul class="srcs">${all.rows.map((r) => `<li><span class="ag-ic ${PROVIDERS[r.p] ? (PROVIDERS[r.p].cls || 'or') : AGENTS[r.p].cls}" aria-hidden="true">${logo(r.p, 15)}</span><span class="n">${esc(srcName(r.p))}</span><span class="d">${esc(cell(r, 'today'))}<small> today</small></span><span class="m">${esc(cell(r, 'month'))}<small> ${esc(month.slice(0, 3))}</small></span></li>`).join('')}</ul>` : '';
+  const kindsOf = (ks) => all.rows.filter((r) => ks.includes(r.p)).map((r) => srcName(r.p));
+  const joinNames = (ns) => (ns.length > 2 ? ns.slice(0, -1).join(', ') + ' and ' + ns[ns.length - 1] : ns.join(' and '));
+  const estN = kindsOf(['claude', 'codex']), recN = kindsOf(['opencode', 'omp']);
   const note = all.agents
-    ? `<p class="fine">Adds up ${esc(list)}. ${all.rows.some((r) => r.p === 'deepseek') ? "DeepSeek's share is worked out from its balance, and " : ''}Claude Code and Codex are their tokens at API list prices (≈): what the same use would cost on the API, not your subscription.${t && budget > 0 ? ' The budget counts your accounts only.' : ''}</p>`
+    ? `<p class="fine">Adds up ${esc(list)}. ${all.rows.some((r) => r.p === 'deepseek') ? "DeepSeek's share is worked out from its balance. " : ''}${estN.length ? `${esc(joinNames(estN))} ${estN.length > 1 ? 'are' : 'is'} their tokens at API list prices (≈): what the same use would cost on the API, not your subscription. ` : ''}${recN.length ? `${esc(joinNames(recN))} ${recN.length > 1 ? 'are' : 'is'} the cost ${recN.length > 1 ? 'they' : 'it'} recorded. ` : ''}${all.via ? 'What went through your OpenRouter and DeepSeek keys is left out here: it is already in their spend. ' : ''}${t && budget > 0 ? 'The budget counts your accounts only.' : ''}</p>`
     : all.est ? `<p class="fine">${all.rows.length > 1 ? 'Adds up ' + esc(list) + "; DeepSeek's share is worked out from its balance (≈)." : "Worked out from DeepSeek's balance (≈)."}</p>` : '';
   return `<section class="ucard" aria-labelledby="h-all">
     <div class="sec-h"><h2 id="h-all">${all.agents ? 'Everything' : 'All accounts'} <span class="scope">· in dollars</span></h2></div>
@@ -1326,7 +1346,7 @@ function staleOverviewHtml() {
 }
 
 function overviewHtml() {
-  const cards = connected().map((p) => (p === 'openrouter' ? orCardHtml() : dsCardHtml())).concat(['claude', 'codex'].map(agentCardOv)).join('');
+  const cards = connected().map((p) => (p === 'openrouter' ? orCardHtml() : dsCardHtml())).concat(AGENT_IDS.filter(agentHere).map(agentCardOv)).join('');
   return `${staleOverviewHtml()}${warningsHtml()}${combinedHtml()}<div class="acards two">${cards}</div>`;
 }
 
@@ -1599,6 +1619,8 @@ function deepseekHtml() {
 const AGENTS = {
   claude: { name: 'Claude Code', cls: 'cl', where: '~/.claude', pitch: 'See what it would cost at API prices, per day and per model, and when its 5-hour window resets. It is read from the session files Claude Code keeps on this machine, so nothing is asked of Anthropic.' },
   codex: { name: 'Codex', cls: 'cx', where: '~/.codex', pitch: 'See what it would cost at API prices, per day and per model, and the 5-hour and weekly limits Codex reports, with when they reset. It is read from the session files Codex keeps on this machine, so nothing is asked of OpenAI.' },
+  opencode: { name: 'OpenCode', cls: 'oc', where: '~/.local/share/opencode', recorded: true, pitch: 'See what it has cost, per day and per model, as OpenCode itself records it, and with an OpenCode Go key your Go 5-hour, weekly and monthly limits. It is read from the database OpenCode keeps on this machine.' },
+  omp: { name: 'OMP', cls: 'om', where: '~/.omp', recorded: true, pitch: 'See what it has cost, per day and per model, as OMP itself records it, and how much of that went through your OpenRouter and DeepSeek keys. It is read from the session files OMP keeps on this machine.' },
 };
 const ESTIMATE_TIP = 'The tokens priced at API list prices: what the same usage would cost on the API, not what a subscription costs.';
 
@@ -1628,7 +1650,7 @@ function windowHtml(w) {
   const head = (extra) => `<div class="win-h"><b>${esc(w.label)}</b>${extra || ''}</div>`;
   const worked = w.inferred ? '<span class="badge neutral" title="Worked out from when you sent messages. Claude does not report its limits to this machine.">≈ worked out</span>' : '';
   if (!w.active) return `<div class="win">${head(worked)}<div class="win-m">${w.inferred ? 'No window running. It starts with your next message.' : 'This window has ended. The next one starts with your next message.'}</div></div>`;
-  const reset = `resets in ${untilText(w.resetsAt)} (${esc(clockText(w.resetsAt, long))})`;
+  const reset = w.resetsAt ? `resets in ${untilText(w.resetsAt)} (${esc(clockText(w.resetsAt, long))})` : 'nothing counted yet';
   if (w.inferred) return `<div class="win">${head(worked)}<div class="win-m">${w.inferred ? '≈ ' : ''}${reset}${w.cost != null ? ' · ≈' + esc(money(w.cost)) + ' so far' : ''}</div></div>`;
   const p = Math.min(100, Math.max(0, Math.round(w.usedPercent)));
   return `<div class="win">${head(`<span class="win-pct">${p}% used</span>`)}
@@ -1636,30 +1658,66 @@ function windowHtml(w) {
     <div class="win-m">${reset}${w.cost != null ? ' · ≈' + esc(money(w.cost)) + ' so far' : ''}${w.asOf ? ' · reported ' + esc(relTime(w.asOf)) : ''}</div></div>`;
 }
 
+const RECORDED_TIP = (name) => `The cost ${name} wrote down for each message. On a subscription this is what the same use would cost at pay-as-you-go prices, not what the subscription costs.`;
+
+// OpenCode Go: the limits of a subscription, asked of OpenCode with the Go key the person pastes here.
+function goLimitsHtml(a) {
+  const g = state.agents && state.agents.go;
+  if (!g) return '';
+  if (!g.connected) return `<div class="ag-sec"><div class="kvl-h"><span>OpenCode Go limits</span></div>
+    <p class="fine">Have an OpenCode Go subscription? Paste its API key to see your 5-hour, weekly and monthly limits, asked of OpenCode. The key is checked, then kept in Orca's encrypted secret store; it never comes back to this panel.</p>
+    <div class="keyform"><label class="sr-only" for="ocgo-key">OpenCode Go API key</label><input id="ocgo-key" type="password" placeholder="Paste an OpenCode Go API key" autocomplete="off" autocapitalize="off" spellcheck="false" data-fk="ocgo-key">
+    <div class="acts"><button type="button" class="btn primary" id="ocgo-connect" data-act="ocgo-connect" data-fk="ocgo-connect">Verify &amp; save</button></div>
+    <p id="ocgo-msg" class="msg${state.goMsg ? ' err-t' : ''}" role="${state.goMsg ? 'alert' : 'status'}">${state.goMsg ? esc(state.goMsg) : ''}</p></div></div>`;
+  const err = g.error ? `<div class="notice warn" role="status"><span>${esc(said(g.error))}</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:go">Try again</button></div>` : '';
+  const loading = !a.windows.length && !g.error ? `<p class="fine"><span class="spinner" aria-hidden="true"></span> Asking OpenCode for your Go limits.</p>` : '';
+  return `<div class="ag-sec"><div class="kvl-h"><span>Limits</span><span class="kvl-tag">${a.windows.length ? 'reported by OpenCode Go' : ''}</span></div>${a.windows.map(windowHtml).join('')}${err}${loading}</div>`;
+}
+
+async function connectGo() {
+  const el = $('#ocgo-key'), btn = $('#ocgo-connect');
+  if (!el || !btn || btn.disabled) return;
+  const key = el.value.trim();
+  const say = (text) => { state.goMsg = text; const m = $('#ocgo-msg'); if (m) { m.className = 'msg err-t'; m.textContent = text; m.setAttribute('role', 'alert'); } };
+  if (!key) { say('Enter your OpenCode Go API key first.'); el.focus(); return; }
+  btn.disabled = true;
+  btn.textContent = 'Verifying…';
+  let res;
+  try { res = await req('opencode.connect', { apiKey: key }); } catch (e) { res = { ok: false, error: errMsg(e) }; }
+  if (res && res.ok) { el.value = ''; state.goMsg = null; await loadAgents(); return; }
+  btn.disabled = false;
+  btn.textContent = 'Verify & save';
+  say((res && res.error) || "Couldn't verify the key. Check it and try again.");
+}
+
 function agentCardHtml(a) {
   const m = AGENTS[a.kind];
   // The tab already says which agent this is: the name is only for screen readers, and the plan and the estimate mark are all that show.
-  const head = `<h2 id="h-ag-${a.kind}" class="sr-only">${m.name}</h2><div class="ag-meta"><span class="badge neutral" title="${esc(ESTIMATE_TIP)}">estimate</span>${a.plan ? `<div class="ag-plan"><div class="k">Plan</div><div class="v">${esc(a.plan)}</div></div>` : ''}</div>`;
-  if (!a.hasData) return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}<div class="empty sm"><h3>No ${m.name} usage found</h3><p>Nothing in ${m.where} yet. It shows up here once ${m.name} has been used on this machine.</p></div></section>`;
+  const rec = !!m.recorded;
+  const head = `<h2 id="h-ag-${a.kind}" class="sr-only">${m.name}</h2><div class="ag-meta"><span class="badge neutral" title="${esc(rec ? RECORDED_TIP(m.name) : ESTIMATE_TIP)}">${rec ? 'recorded' : 'estimate'}</span>${a.plan ? `<div class="ag-plan"><div class="k">Plan</div><div class="v">${esc(a.plan)}</div></div>` : ''}</div>`;
+  if (!a.hasData) return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}<div class="empty sm"><h3>No ${m.name} usage found</h3><p>Nothing in ${m.where} yet. It shows up here once ${m.name} has been used on this machine.</p></div>${a.kind === 'opencode' ? goLimitsHtml(a) : ''}</section>`;
+  const how = rec ? 'Recorded' : 'Estimated';
   const grid = `<div class="grid6">
-      ${cell('Today', estSpend(a.today), 'Estimated', '', ESTIMATE_TIP + ' Days follow UTC.')}
-      ${cell('Last 7 days', estSpend(a.last7d), 'Estimated')}
-      ${cell('This month', estSpend(a.month), 'Estimated')}
+      ${cell('Today', estSpend(a.today), how, '', (rec ? RECORDED_TIP(m.name) : ESTIMATE_TIP) + ' Days follow UTC.')}
+      ${cell('Last 7 days', estSpend(a.last7d), how)}
+      ${cell('This month', estSpend(a.month), how)}
       ${cell('Tokens today', compact(a.today.tokens), 'Counted')}
       ${cell('Tokens, 7 days', compact(a.last7d.tokens), 'Counted')}
       ${cell('Tokens, month', compact(a.month.tokens), 'Counted')}
     </div>`;
+  // What went through the OpenRouter and DeepSeek keys is already in those accounts' spend, so the Overview total leaves it out.
+  const viaLine = (a.month.via || 0) > 0 || (a.today.via || 0) > 0 ? `<p class="fine ag-via">Of ${esc(estSpend(a.month))} this month, ${esc('≈' + money(a.month.via))} went through your OpenRouter and DeepSeek keys. That is already in their spend, so the Overview total counts it once.</p>` : '';
   const inferredAll = a.windows.length > 0 && a.windows.every((w) => w.inferred);
   // Claude's limits come from Anthropic; when they could not be read, the window is worked out and the panel says why.
   const lerr = a.kind === 'claude' && state.agents && state.agents.limitsError;
   const ask = lerr ? `<div class="notice warn" role="status"><span>${esc(said(lerr))} Showing a window worked out from your messages meanwhile.</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:lim">Try again</button></div>` : '';
   const asking = a.kind === 'claude' && inferredAll && !lerr ? `<p class="fine"><span class="spinner" aria-hidden="true"></span> Asking Anthropic for your limits. If macOS asks to read Claude Code's sign-in, choose Allow.</p>` : '';
-  const wins = a.windows.length || ask ? `<div class="ag-sec"><div class="kvl-h"><span>Limits</span><span class="kvl-tag">${!a.windows.length ? '' : inferredAll ? 'worked out' : 'reported by ' + (a.kind === 'claude' ? 'Claude' : m.name)}</span></div>${a.windows.map(windowHtml).join('')}${ask}${asking}</div>` : '';
+  const wins = a.kind === 'opencode' ? goLimitsHtml(a) : a.windows.length || ask ? `<div class="ag-sec"><div class="kvl-h"><span>Limits</span><span class="kvl-tag">${!a.windows.length ? '' : inferredAll ? 'worked out' : 'reported by ' + (a.kind === 'claude' ? 'Claude' : m.name)}</span></div>${a.windows.map(windowHtml).join('')}${ask}${asking}</div>` : '';
   const total = a.daily.reduce((x, d) => x + d.cost, 0);
   const bars = dsBarsHtml(a.daily.map((d) => ({ date: d.date, spent: d.cost })), 'USD');
   const perDay = bars ? `<div class="ag-sec"><div class="kvl-h"><span>Spend per day</span><span class="kvl-tag">≈${esc(money(total))} in 14 days</span></div>${bars}</div>` : '';
   const models = a.models.length ? `<div class="ag-sec"><div class="kvl-h"><span>Models</span><span class="kvl-tag">last 30 days</span></div><ul class="ag-models">${a.models.map((x) => `<li><span class="n" title="${esc(x.model)}">${esc(x.model)}</span><span class="v">${x.cost == null ? '—' : '≈' + esc(money(x.cost))}</span><span class="p">${x.cost == null ? '' : pct(x.share)}</span><span class="bar"><i style="width:${(x.share * 100).toFixed(1)}%"></i></span></li>`).join('')}</ul>${a.unpricedModels.length ? `<p class="fine">No list price for ${esc(a.unpricedModels.join(', '))}: their tokens are counted, their cost is left out (marked +).</p>` : ''}</div>` : '';
-  return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}${grid}${wins}${perDay}${models}</section>`;
+  return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}${grid}${viaLine}${wins}${perDay}${models}</section>`;
 }
 
 // One tab for each agent: its own switch, its own numbers.
@@ -1667,20 +1725,26 @@ function agentTabHtml(kind) {
   const m = AGENTS[kind];
   const v = state.agents;
   if (!v) return state.agentsErr ? errorHtml(`read ${m.name} usage`, state.agentsErr, 'Try again in a moment.', 'agents-scan') : skelCards(`Loading ${m.name}`);
-  if (!v.enabled[kind]) return `<section class="ucard ${m.cls}"><div class="empty"><span class="prov-av big ${m.cls}" aria-hidden="true">${logo(kind, 28)}</span><h3>${m.name}, estimated</h3>
+  if (!v.enabled[kind]) return `<section class="ucard ${m.cls}"><div class="empty"><span class="prov-av big ${m.cls}" aria-hidden="true">${logo(kind, 28)}</span><h3>${m.name}${m.recorded ? '' : ', estimated'}</h3>
       <p>${m.pitch}</p>
       <button type="button" class="btn primary" data-act="agents-on" data-val="${kind}" data-fk="agents-on:${kind}">Turn on</button>
-      <p class="fine">Only token counts, models and times are read, never message text, and nothing leaves your machine. The cost is an estimate at list prices, not your subscription bill. You can turn it off any time and what was read is forgotten.</p></div></section>`;
+      <p class="fine">Only token counts, models and times are read, never message text, and nothing leaves your machine. ${m.recorded ? `The cost is what ${m.name} wrote down, not your subscription bill.` : 'The cost is an estimate at list prices, not your subscription bill.'} You can turn it off any time and what was read is forgotten.</p></div></section>`;
   const a = v.agents.find((x) => x.kind === kind);
   const prog = v.scanning ? `<div class="notice" role="status"><span><span class="spinner" aria-hidden="true"></span> Reading your session files${v.scanning.total ? ` (${Math.min(99, Math.floor((v.scanning.done / v.scanning.total) * 100))}%)` : ''}. The first read of a long history takes a minute or so; the numbers fill in as it goes.</span></div>` : '';
   const err = v.error ? `<div class="notice warn" role="status"><span>${esc(said(v.error))}</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:err">Try again</button></div>` : '';
   if (v.scanning && !(a && a.hasData)) return prog + skelCards(`Reading ${m.name} usage`);
   const read = v.scannedAt ? `<span data-rel="${v.scannedAt}" data-prefix="Read ">Read ${esc(relTime(v.scannedAt))}</span>` : '';
+  const rec = !!m.recorded;
+  const note = rec
+    ? `Read from ${kind === 'opencode' ? 'the database' : 'the session files'} ${m.name} keeps on this machine (${m.where}). Only token counts, models, times and the cost ${m.name} wrote down for each message are used, never message text, and nothing leaves your machine. On a subscription that cost is what the same use would cost at pay-as-you-go prices, not your bill. Days follow UTC.${kind === 'opencode' ? " Your Go limits are asked of OpenCode with the Go key you pasted: the key is kept in Orca's encrypted secret store and never shown again." : ''}`
+    : `Read from the session files ${m.name} keeps on this machine (${m.where}). Only token counts, models and times${kind === 'codex' ? ', and the limits Codex reports,' : ''} are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.${kind === 'claude' ? " Your 5-hour and weekly limits are asked of Anthropic, the way Orca's own usage bar does, with the sign-in Claude Code keeps on this machine: it is used for that request and never saved, logged or shown." : ''}`;
+  const goOff = kind === 'opencode' && v.go && v.go.connected ? '<button type="button" class="btn ghost" data-act="ocgo-disconnect" data-fk="ocgo-disconnect">Disconnect Go key</button>' : '';
   const about = `<section class="ucard" aria-labelledby="h-ag-about">${sumHead('h-ag-about', 'How this is worked out')}
-    <p class="ds-note">Read from the session files ${m.name} keeps on this machine (${m.where}). Only token counts, models and times${kind === 'codex' ? ', and the limits Codex reports,' : ''} are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.${kind === 'claude' ? " Your 5-hour and weekly limits are asked of Anthropic, the way Orca's own usage bar does, with the sign-in Claude Code keeps on this machine: it is used for that request and never saved, logged or shown." : ''}</p>
-    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button><button type="button" class="btn ghost" data-act="agents-off" data-val="${kind}" data-fk="agents-off:${kind}">Turn off</button></div>
+    <p class="ds-note">${note}</p>
+    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button>${goOff}<button type="button" class="btn ghost" data-act="agents-off" data-val="${kind}" data-fk="agents-off:${kind}">Turn off</button></div>
     <div class="ds-foot"><span class="fine">${read}</span></div></section>`;
-  return `${prog}${err}${a ? agentCardHtml(a) : ''}${about}`;
+  const nerr = v.notes && v.notes[kind] ? `<div class="notice warn" role="status"><span>${esc(said(v.notes[kind]))}</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:note">Try again</button></div>` : '';
+  return `${prog}${err}${nerr}${a ? agentCardHtml(a) : ''}${about}`;
 }
 
 async function loadAgents() {
@@ -2020,8 +2084,10 @@ function settingsHtml() {
     ${row('Daily budget', "When today's spend across both accounts passes", num('dailyBudgetUsd', 'Daily budget in dollars', '$', '', 'min="0" step="any"'))}
     ${row('Monthly budget', "When this month's spend or its pace across both accounts passes", num('monthlyBudgetUsd', 'Monthly budget in dollars', '$', '', 'min="0" step="any"'))}
     ${row('Desktop notifications', 'Also notify outside the panel', sw('notifications', 'Desktop notifications'))}`);
-  const agentsGroup = group('agents', 'Claude Code and Codex', 'Estimates what they cost, and shows their limits, from the session files on this machine. Each is read only while its switch is on.', `
+  const agentsGroup = group('agents', 'Coding agents', 'Estimates what each costs, and shows their limits, from the files they keep on this machine. Each is read only while its switch is on.', `
     ${row('Show Claude Code', "Token counts, models and times only, never message text. Cost is at API list prices, not your subscription. Your 5-hour and weekly limits are asked of Anthropic with the sign-in Claude Code keeps here (macOS may ask before it reads it); it is used for that request and never saved, logged or shown.", sw('claudeUsage', 'Show Claude Code'))}
+    ${row('Show OpenCode', "Token counts, models, times and the cost OpenCode wrote down, never message text, and nothing leaves your machine. With an OpenCode Go key pasted on its tab, your Go limits are asked of OpenCode too.", sw('opencodeUsage', 'Show OpenCode'))}
+    ${row('Show OMP', 'Token counts, models, times and the cost OMP wrote down, never message text, and nothing leaves your machine.', sw('ompUsage', 'Show OMP'))}
     ${row('Show Codex', 'Token counts, models, times and the limits it reports, never message text, and nothing leaves your machine. Cost is at API list prices, not your subscription.', sw('codexUsage', 'Show Codex'))}`);
   const bar = group('sb', 'Status bar', '', `
     ${row('Show today\'s spend', 'Across both accounts; hover it for each one, click it to open this panel', sw('statusBar', 'Show today\'s spend in the status bar'))}`);
@@ -2068,7 +2134,7 @@ function bodyHtml() {
   if (!st.configured) return headerHtml() + noticesHtml() + setupHtml();
   const h = headerHtml() + (coloured() ? bannerHtml() : '');
   if (state.view === 'settings') return h + noticesHtml() + settingsHtml() + footHtml();
-  const views = { overview: overviewHtml, openrouter: openrouterHtml, deepseek: deepseekHtml, claude: () => agentTabHtml('claude'), codex: () => agentTabHtml('codex') };
+  const views = { overview: overviewHtml, openrouter: openrouterHtml, deepseek: deepseekHtml, claude: () => agentTabHtml('claude'), codex: () => agentTabHtml('codex'), opencode: () => agentTabHtml('opencode'), omp: () => agentTabHtml('omp') };
   return `${h}${tabsHtml()}${noticesHtml()}<div class="tabpanel${state.loading ? ' busy' : ''}" id="tabpanel" role="tabpanel" aria-labelledby="tab-${state.tab}">${views[state.tab]()}</div>${footHtml()}`;
 }
 function render() {
@@ -2373,7 +2439,7 @@ function saveSetting(field, value) {
       if (m) { m.className = 'side set-saved'; m.textContent = 'Changes save on their own'; }
     }, 1500);
     if (field === 'includeByok' || field === 'monthlyBudgetUsd' || field === 'lowBalanceUsd') loadData(true);
-    if (field === 'claudeUsage' || field === 'codexUsage') loadAgents();
+    if (field === 'claudeUsage' || field === 'codexUsage' || field === 'opencodeUsage' || field === 'ompUsage') loadAgents();
   }).catch((e) => {
     state.notice = "Couldn't save the setting: " + said(errMsg(e)) + ' Try again.';
     render();
@@ -2436,6 +2502,8 @@ app.addEventListener('click', (e) => {
     case 'agents-on': saveSetting(v + 'Usage', true); break;
     case 'agents-off': saveSetting(v + 'Usage', false); break;
     case 'agents-scan': req('agents.scan').then(loadAgents, loadAgents); break;
+    case 'ocgo-connect': connectGo(); break;
+    case 'ocgo-disconnect': req('opencode.disconnect').then(loadAgents, loadAgents); break;
     case 'range':
       if (state.range !== v) { state.range = v; state.pin = null; state.hover = null; state.model = null; savePrefs(); loadData(); }
       break;
@@ -2550,7 +2618,7 @@ app.addEventListener('keydown', (e) => {
   }
   // Tabs (W3C tab pattern): arrows move and select, wrapping; Home and End jump to the ends.
   if (t.getAttribute && t.getAttribute('role') === 'tab') {
-    const ids = TABS.map(([id]) => id);
+    const ids = visibleTabs().map(([id]) => id);
     const i = ids.indexOf(t.dataset.val);
     const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ids.length - 1 }[e.key];
     if (to != null) { e.preventDefault(); selectTab(ids[(to + ids.length) % ids.length], true); }
@@ -2711,9 +2779,14 @@ function makeMock() {
   // Claude Code and Codex: #agents starts with them on; #agents-scanning shows the first read in progress.
   settings.claudeUsage = flags.some((f) => f === 'claude' || f.startsWith('claude-') || f.startsWith('agents'));
   settings.codexUsage = flags.some((f) => f === 'codex' || f.startsWith('agents'));
+  // #opencode and #omp put those agents on this machine; #agents has all four. #opencode-nogo: no Go key pasted yet.
+  settings.opencodeUsage = flags.some((f) => f.startsWith('opencode') || f.startsWith('agents'));
+  settings.ompUsage = flags.some((f) => f === 'omp' || f.startsWith('agents'));
+  const presentMock = { claude: true, codex: true, opencode: settings.opencodeUsage, omp: settings.ompUsage };
+  let goConnected = settings.opencodeUsage && !has('opencode-nogo');
   const agentsMock = () => {
     const days = (vals) => vals.map((c, i) => ({ date: addDays(today, -(vals.length - 1 - i)), cost: c, tokens: Math.round(c * 3.4e6) }));
-    const sp = (cost, tok) => ({ cost, tokens: tok, unpriced: 0 });
+    const sp = (cost, tok) => ({ cost, tokens: tok, unpriced: 0, via: 0 });
     const claude = { kind: 'claude', name: 'Claude Code', hasData: true, today: sp(151, 518.4e6), last7d: sp(1521.83, 6294.4e6), month: sp(1423.24, 5466.8e6),
       daily: days([210, 188, 240, 95, 60, 233, 190, 241, 204, 180, 252, 211, 198, 151]),
       models: [{ model: 'claude-opus-5-5', cost: 2153, tokens: 7.1e9, share: 0.76 }, { model: 'claude-sonnet-5-5', cost: 579, tokens: 2.9e9, share: 0.2 }, { model: 'claude-haiku-5-5', cost: 52, tokens: 1.6e9, share: 0.02 }, { model: 'claude-fable-5-2', cost: 14, tokens: 0.05e9, share: 0.005 }],
@@ -2730,9 +2803,22 @@ function makeMock() {
     if (has('agents-low')) codex.windows[0].usedPercent = 93;
     if (has('agents-none')) { codex.hasData = false; codex.windows = []; codex.today = sp(0, 0); }
     // #claude-limits-error: Anthropic would not give the limits, so the window is worked out (the default mock Claude window).
-    const enabled = { claude: !!settings.claudeUsage, codex: !!settings.codexUsage };
-    const any = enabled.claude || enabled.codex;
-    return { enabled, scanning: any && has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: any ? Date.now() - 90e3 : null, error: null, agents: [enabled.claude && claude, enabled.codex && codex].filter(Boolean), limitsError: has('claude-limits-error') ? "Anthropic didn't accept Claude Code's sign-in. Use Claude Code once so it renews, then try again." : null };
+    const rsp = (cost, tok, via) => ({ cost, tokens: tok, unpriced: 0, via });
+    const opencode = { kind: 'opencode', name: 'OpenCode', hasData: true, today: rsp(1.18, 9.4e6, 0), last7d: rsp(7.9, 61e6, 0.7), month: rsp(18.4, 143e6, 2.2),
+      daily: days([0.4, 0, 1.2, 2.1, 0, 0.6, 0.8, 1.9, 0.3, 0, 0.9, 1.4, 1.2, 1.18]),
+      models: [{ model: 'glm-5.2', cost: 9.8, tokens: 70e6, share: 0.53 }, { model: 'kimi-k3', cost: 6.1, tokens: 51e6, share: 0.33 }, { model: 'deepseek-v4.1-flash', cost: 2.5, tokens: 22e6, share: 0.14 }],
+      unpricedModels: [], trackedSince: addDays(today, -20), plan: null,
+      windows: goConnected && !has('opencode-limits-error') ? [
+        { label: '5-hour', minutes: 300, usedPercent: 18, resetsAt: Date.now() + (3 * 60 + 5) * 60e3, active: true, inferred: false, cost: null, asOf: Date.now() - 60e3 },
+        { label: 'Weekly', minutes: 10080, usedPercent: 46, resetsAt: Date.now() + 4.2 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 60e3 },
+        { label: 'Monthly', minutes: 43200, usedPercent: 31, resetsAt: Date.now() + 18 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 60e3 }] : [] };
+    const omp = { kind: 'omp', name: 'OMP', hasData: true, today: rsp(0.62, 6.1e6, 0.48), last7d: rsp(4.1, 38e6, 2.9), month: rsp(9.7, 90e6, 6.1),
+      daily: days([0.2, 0.9, 0, 0, 0.5, 1.1, 0.4, 0.3, 0, 0.7, 0.6, 0.4, 0.9, 0.62]),
+      models: [{ model: 'deepseek/deepseek-v4.1-flash', cost: 5.2, tokens: 52e6, share: 0.54 }, { model: 'gpt-5.6-terra', cost: 3.1, tokens: 20e6, share: 0.32 }, { model: 'moonshotai/kimi-k3.1-pro', cost: 1.4, tokens: 18e6, share: 0.14 }],
+      unpricedModels: [], trackedSince: addDays(today, -24), plan: null, windows: [] };
+    const enabled = { claude: !!settings.claudeUsage, codex: !!settings.codexUsage, opencode: !!settings.opencodeUsage, omp: !!settings.ompUsage };
+    const any = Object.values(enabled).some(Boolean);
+    return { enabled, present: presentMock, scanning: any && has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: any ? Date.now() - 90e3 : null, error: null, agents: [enabled.claude && claude, enabled.codex && codex, enabled.opencode && opencode, enabled.omp && omp].filter(Boolean), limitsError: has('claude-limits-error') ? "Anthropic didn't accept Claude Code's sign-in. Use Claude Code once so it renews, then try again." : null, go: { connected: goConnected, error: goConnected && has('opencode-limits-error') ? 'OpenCode rejected this key. It may be mistyped or revoked.' : null }, notes: {} };
   };
   const clampSettings = (p) => {
     const out = {};
@@ -2743,7 +2829,7 @@ function makeMock() {
     if ('bannerStyle' in p && BANNER_STYLES.some(([v]) => v === p.bannerStyle)) out.bannerStyle = p.bannerStyle;
     if ('bannerColor' in p && BANNER_COLORS.some(([v]) => v === p.bannerColor)) out.bannerColor = p.bannerColor;
     if ('bannerVivid' in p) out.bannerVivid = !!p.bannerVivid;
-    ['notifications', 'statusBar', 'includeByok', 'claudeUsage', 'codexUsage'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
+    ['notifications', 'statusBar', 'includeByok', 'claudeUsage', 'codexUsage', 'opencodeUsage', 'ompUsage'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
     return out;
   };
 
@@ -2873,6 +2959,8 @@ function makeMock() {
       return { suggestedName: `openrouter-${inp.kind}-${inp.range}-${today}.csv`, mimeType: 'text/csv;charset=utf-8', data: [['name_or_date', 'spend_usd'], ...out].map((r) => r.map(quote).join(',')).join('\r\n') };
     },
     'agents.get': async () => agentsMock(),
+    'opencode.connect': async ({ apiKey }) => { if (!apiKey || apiKey === 'bad') return { ok: false, error: 'OpenCode rejected this key. It may be mistyped or revoked.' }; goConnected = true; return { ok: true }; },
+    'opencode.disconnect': async () => { goConnected = false; return { ok: true }; },
     'agents.scan': async () => ({ ok: true }),
     'refresh': async () => ({ ok: true })
   };

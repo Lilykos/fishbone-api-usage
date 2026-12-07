@@ -7,7 +7,7 @@
   </picture>
 </h1>
 
-**What's left on your [OpenRouter](https://openrouter.ai) and [DeepSeek](https://platform.deepseek.com) accounts, what Claude Code and Codex cost and where their limits stand, and one total of everything, in your [Orca](https://orca.dev) sidebar.**
+**What's left on your [OpenRouter](https://openrouter.ai) and [DeepSeek](https://platform.deepseek.com) accounts, what your coding agents cost and where their limits stand, and one total of everything, in your [Orca](https://orca.dev) sidebar.**
 
 [![Release](https://img.shields.io/github/v/release/Lilykos/fishbone-api-usage?color=5b4fd6)](https://github.com/Lilykos/fishbone-api-usage/releases)
 [![Panel checks](https://github.com/Lilykos/fishbone-api-usage/actions/workflows/test.yml/badge.svg)](https://github.com/Lilykos/fishbone-api-usage/actions/workflows/test.yml)
@@ -16,9 +16,9 @@
 
 </div>
 
-fishbone API Usage shows four things side by side: the money left on your OpenRouter and DeepSeek accounts and how long it lasts, and what Claude Code and Codex cost, with where their 5-hour and weekly limits stand. One total adds up everything.
+fishbone API Usage shows your spend side by side: the money left on your OpenRouter and DeepSeek accounts and how long it lasts, and what Claude Code, Codex, OpenCode and OMP cost, with where their limits stand. One total adds up everything, counting what the agents spent through your OpenRouter and DeepSeek keys only once.
 
-<img src="images/screenshot-overview.png" alt="Overview: OpenRouter, DeepSeek, Claude Code and Codex cards side by side with balances, limits and spend, and one total of everything underneath">
+<img src="images/screenshot-overview.png" alt="Overview: the Everything total by source, then a card for OpenRouter, DeepSeek, Claude Code, Codex, OpenCode and OMP">
 
 ## Install
 
@@ -50,19 +50,23 @@ DeepSeek reports only its balance. Its spend is worked out from how the balance 
   </tr>
 </table>
 
-## Claude Code and Codex
+## Coding agents
 
-Each has its own tab, **Claude** and **Codex**, and a card on the Overview. Both are on by default and have a switch in Settings.
+Claude Code, Codex, OpenCode and OMP each get a tab (only if they are on your machine) and a card on the Overview. All are on by default and have a switch in Settings.
 
-- **What it would cost** at API list prices, per day and per model, from the session files each agent keeps on your machine (`~/.claude` and `~/.codex`). You are most likely on a subscription, so this is "what the same usage would cost on the API", not your bill. Every figure is marked ≈ and says so.
-- **Your real limits.** Codex writes its 5-hour and weekly limits into its session files, so those are exact: percent used and the reset time. Claude doesn't, so the plugin asks Anthropic, the way Orca's own usage bar does. It uses the sign-in Claude Code already keeps on your machine (the macOS Keychain item `Claude Code-credentials`, which macOS may ask you to allow, or `~/.claude/.credentials.json`) for one read-only request to `api.anthropic.com/api/oauth/usage`. The sign-in is used for that request and dropped: never saved, logged, shown or sent anywhere else, and never renewed here (Claude Code does that when you use it). If Anthropic can't be asked, the panel says why and shows a 5-hour window worked out from when you sent messages (marked ≈).
-- **One total.** The Overview adds OpenRouter, DeepSeek, Claude Code and Codex into a single "Everything" figure, with each source on its own line. It sits at the top of the Overview, and the header repeats it on every tab. The agents' share is an estimate at API prices, and the card says so. The banner's "left" figure and your budget alerts stay about your two accounts, since the agents have no balance.
+- **What it cost.** Claude Code and Codex are the tokens priced at API list prices, from the session files they keep (`~/.claude`, `~/.codex`): "what the same usage would cost on the API", not your subscription bill, marked ≈. OpenCode (its database, `~/.local/share/opencode`) and OMP (`~/.omp/agent/sessions`) write the cost of every message themselves, so those figures are as recorded.
+- **Your plan and your real limits.** Codex writes its 5-hour and weekly limits and plan into its session files, so those are exact. For Claude the plugin asks Anthropic, the way Orca's own usage bar does, using the sign-in Claude Code already keeps on your machine (the macOS Keychain item `Claude Code-credentials`, which macOS may ask you to allow, or `~/.claude/.credentials.json`) for one read-only request to `api.anthropic.com/api/oauth/usage`. That sign-in also names your plan. It is used for that request and dropped: never saved, logged, shown or sent anywhere else, and never renewed here. If Anthropic can't be asked, the panel says why and shows a 5-hour window worked out from your messages (≈).
+- **OpenCode Go.** Paste your OpenCode Go API key on the OpenCode tab and the plugin shows your 5-hour, weekly and monthly limits with percent used and reset times, from OpenCode's documented usage endpoint (`opencode.ai/inference/go/v1/usage`). The key is checked, kept in Orca's encrypted secret store like your OpenRouter and DeepSeek keys, and never sent back to the panel. Disconnect it any time.
+- **Spend split by agent.** OpenCode and OMP record which provider each message went to. What went through your OpenRouter or DeepSeek keys is shown on the agent's tab, but the "Everything" total leaves it out, because it is already in those accounts' spend. So you can see how much of your OpenRouter spend each agent was, and nothing is counted twice.
+- **One total.** The Overview adds every source into a single "Everything" figure at the top, each on its own line, and the header repeats it on every tab. The banner's alerts and your budget stay about your two accounts.
 
-Only token counts, models and times are read, never message text, and only daily totals are kept. Turning an agent off forgets everything read for it. The first read of a long history takes about a minute; after that only new lines are read.
+Only token counts, models, times and recorded costs are read, never message text, and only daily totals are kept. Turning an agent off forgets everything read for it. The first read of a long history takes about a minute; after that only new lines are read.
 
-<img src="images/screenshot-claude.png" alt="The Claude Code tab: real 5-hour and weekly limits, estimated cost, spend per day and models">
+<img src="images/screenshot-claude.png" alt="The Claude Code tab: plan, real 5-hour and weekly limits, estimated cost, spend per day and models">
 
-<img src="images/screenshot-codex.png" alt="The Codex tab: estimated cost, the 5-hour and weekly limits it reports, and spend per day">
+<img src="images/screenshot-opencode.png" alt="The OpenCode tab: Go 5-hour, weekly and monthly limits, recorded cost and spend per day">
+
+<img src="images/screenshot-codex.png" alt="The Codex tab: plan, the 5-hour and weekly limits it reports, estimated cost and spend per day">
 
 ## Features
 
@@ -71,13 +75,13 @@ Only token counts, models and times are read, never message text, and only daily
 - OpenRouter: spend or tokens by day, the models behind each day, and your keys with their limits.
 - DeepSeek: spend per day, the balance trend, and whether it can make calls.
 - Today's spend in the status bar, and alerts for low balances and budgets.
-- Claude Code and Codex: estimated cost and your real limits and resets, from their local session files and Anthropic.
-- One "Everything" total across all four.
+- Claude Code, Codex, OpenCode and OMP: cost, plan and your real limits and resets, from the files they keep and, for Claude and OpenCode Go, from the provider.
+- One "Everything" total across every source, counting spend through your own keys once.
 
 ## Privacy
 
-Keys stay in Orca's encrypted secret store and never reach the panel. The plugin only sends read-only requests: to OpenRouter and DeepSeek with your keys, and to Anthropic with Claude Code's own sign-in, only to read your Claude limits. Your history stays on your machine. Claude Code and Codex are read from their session files here (token counts, models and times, never message text), and none of that is sent anywhere. Both can be switched off in Settings.
+Keys stay in Orca's encrypted secret store and never reach the panel. The plugin only sends read-only requests: to OpenRouter and DeepSeek with your keys, to OpenCode with your Go key if you pasted one, and to Anthropic with Claude Code's own sign-in, only to read your limits. Your history stays on your machine. The coding agents are read from the files they keep here (token counts, models, times and recorded costs, never message text), and none of that is sent anywhere. Each agent can be switched off in Settings.
 
 ## Credits and licence
 
-The OpenRouter, DeepSeek, Claude Code and Codex logos are from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT, [licence](branding/logos/LOBEHUB-ICONS-LICENSE.txt)). The marks belong to their owners and are used only to identify those services here; this plugin is not made by or affiliated with any of them. The wordmark is set in [Antonio](https://github.com/googlefonts/antonioFont) by The Antonio Project Authors, under the [SIL Open Font License 1.1](branding/fishbone/ANTONIO-OFL.txt). The plugin is [MIT](LICENSE) licensed.
+The OpenRouter, DeepSeek, Claude Code, Codex and OpenCode logos are from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT, [licence](branding/logos/LOBEHUB-ICONS-LICENSE.txt)); the OMP mark is a simple π drawn for this plugin. The marks belong to their owners and are used only to identify those services here; this plugin is not made by or affiliated with any of them. The wordmark is set in [Antonio](https://github.com/googlefonts/antonioFont) by The Antonio Project Authors, under the [SIL Open Font License 1.1](branding/fishbone/ANTONIO-OFL.txt). The plugin is [MIT](LICENSE) licensed.
