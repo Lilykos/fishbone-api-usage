@@ -142,7 +142,10 @@ function seeded(prefs) {
   return f
 }
 
+// CHECK_ONLY=<regex> runs only the views and behaviours whose name, scene or steps match it (handy when the machine is slow).
+const only = process.env.CHECK_ONLY ? new RegExp(process.env.CHECK_ONLY, 'i') : null
 for (const [name, hash, expect, prefs] of views) {
+  if (only && !only.test(`${name} ${hash}`)) continue
   let dom, log
   try {
     ;({ dom, log } = dump(chrome, prefs ? seeded(prefs) : panelPath, hash))
@@ -196,6 +199,7 @@ section('HTML injection')
 // ---- 4. click-through behaviours (a script driven inside the page, like a person would) ----
 section('Behaviours')
 function drive(hash, steps, prefs) {
+  if (only && !only.test(`${hash} ${steps}`)) return []
   const f = join(tmp, `drive-${hash.replace(/\W+/g, '-')}-${Math.random().toString(36).slice(2, 7)}.html`)
   const driver = `<script>(async () => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -240,7 +244,7 @@ try {
     check('the context line names the connected accounts', $('.hd-ctx').textContent === 'OpenRouter, DeepSeek');
     check('the headline is one sentence: money left across both accounts, then whose runway is shorter', /^\\$45\\.84 left across 2 accounts, DeepSeek ~ ?about 10 days left/.test($('.hd-headline').textContent.replace(/\\s+/g, ' ')) && !!$('.hd-headline .hl-pill'));
     const tabs = $$('[role="tablist"] [role="tab"]');
-    check('the tablist has five tabs: Overview, OpenRouter, DeepSeek, Claude Code, Codex', tabs.length === 5 && tabs.map((t) => t.dataset.val).join() === 'overview,openrouter,deepseek,claude,codex');
+    check('the tablist has five tabs: Overview, OpenRouter, DeepSeek, Claude, Codex', tabs.length === 5 && tabs.map((t) => t.dataset.val).join() === 'overview,openrouter,deepseek,claude,codex');
     check('only the selected tab is in the tab order, and the panel is labelled by it', tabs.filter((t) => t.tabIndex === 0).length === 1 && $('[role="tabpanel"]').getAttribute('aria-labelledby') === 'tab-overview');
     check('Overview has one card per account, with the same four facts', $$('.acard').length === 2 && $$('.acard').every((c) => ['Balance', 'Today', 'This month', 'Days left'].every((k) => c.innerText.toLowerCase().includes(k.toLowerCase()))));
     check('every fact says whether it was reported or worked out', $$('.acard .tile').every((t) => /Reported|Worked out|in 7 days|after/.test(t.querySelector('.s').innerText)));
