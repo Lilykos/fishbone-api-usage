@@ -21,7 +21,7 @@
       "path": "images/screenshot-overview.png",
       "theme": "dark",
       "caption": "Four sources, one total",
-      "alt": "Overview, dark: Claude Code and Codex cards with estimated cost and limits, and the Everything total listing OpenRouter, DeepSeek, Claude Code and Codex."
+      "alt": "Overview, dark: today's and this month's spend in the header, the Everything total by source, then OpenRouter, DeepSeek, Claude Code and Codex cards."
     },
     {
       "path": "images/screenshot-openrouter.png",
@@ -126,7 +126,7 @@
       {
         "key": "bannerStyle",
         "title": "Banner",
-        "description": "Show the headline (what's left and for how long) quietly under the panel's title, or in a coloured banner.",
+        "description": "Show the headline (what everything cost today and this month, and anything that needs you) quietly under the panel's title, or in a coloured banner.",
         "type": "string",
         "default": "quiet",
         "enum": [

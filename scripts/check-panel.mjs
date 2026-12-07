@@ -79,10 +79,10 @@ if (!chrome) {
 // the error and stale states of each account (see makeMock in the panel).
 section('Views')
 const views = [
-  ['Overview, both accounts', 'dark,deepseek', ['OpenRouter, DeepSeek', 'left across 2 accounts', 'about 10 days', 'Overview', 'Balance', 'Today', 'This month', 'Days left', 'Reported', 'Worked out', '≈$0.90', 'All accounts', 'in dollars', 'Can make calls']],
-  ['Overview, both accounts, light', 'light,deepseek', ['left across 2 accounts', 'All accounts', "DeepSeek's share is worked out"]],
-  ['Overview, OpenRouter only', 'dark', ['$33.34 left', 'OpenRouter', 'Days left', 'active keys']],
-  ['Overview, DeepSeek only', 'dark,ds-only', ['$12.50 left', 'DeepSeek', '≈$18.60', 'Worked out', 'Can make calls']],
+  ['Overview, both accounts', 'dark,deepseek', ['OpenRouter, DeepSeek', 'Spent', 'today', 'Overview', 'Balance', 'Today', 'This month', 'Days left', 'Reported', 'Worked out', '≈$0.90', 'All accounts', 'in dollars', 'Can make calls']],
+  ['Overview, both accounts, light', 'light,deepseek', ['Spent', 'All accounts', "DeepSeek's share is worked out"]],
+  ['Overview, OpenRouter only', 'dark', ['$33.34', 'Spent', 'OpenRouter', 'Days left', 'active keys']],
+  ['Overview, DeepSeek only', 'dark,ds-only', ['$12.50', 'Spent', 'DeepSeek', '≈$18.60', 'Worked out', 'Can make calls']],
   ['Overview, monthly budget on one account', 'dark,budget', ['Monthly budget', 'Budget $25.00', 'over budget']],
   ['Overview, monthly budget across accounts', 'dark,deepseek,budget', ['All accounts', 'Budget $25.00', 'on pace for ≈']],
   ['key warnings on Overview', 'dark', ['expires', 'has used 94% of its']],
@@ -103,13 +103,13 @@ const views = [
   ['settings', 'dark,deepseek,tab=settings', ['Settings', 'Back', 'Accounts', 'Connect either or both', 'Appearance', 'Banner', 'Quiet', 'Alerts and budgets', 'both accounts', 'Low balance', 'Status bar', "Show today's spend", 'Data', 'Refresh every', 'Count BYOK usage', 'Days follow UTC', 'Orca Settings › Plugins']],
   ['settings list a missing account the same way', 'dark,tab=settings', ['Not connected', 'Connect DeepSeek', 'Connected']],
   ['coloured banner', 'dark,coloured,banner=gold,vivid', ['Left', 'about 42 days']],
-  ['coloured banner, both accounts', 'light,deepseek,coloured,banner=graphite', ['Left across 2 accounts']],
+  ['coloured banner, both accounts', 'light,deepseek,coloured,banner=graphite', ['Spent today']],
   ['setup (nothing connected)', 'dark,setup', ['Not connected yet', 'Connect an account', 'either one is enough', 'Connect OpenRouter', 'Connect DeepSeek', 'management key', 'API key', 'encrypted secret store']],
   ['empty (connected, nothing spent)', 'dark,empty,tab=openrouter', ['No spend recorded yet', 'Refresh now']],
   ['new account', 'dark,new,tab=openrouter', ['No spend recorded yet', 'No API keys']],
   ['OpenRouter stale', 'dark,stale', ['Offline', 'Showing cached data', 'Try again']],
   ['OpenRouter stale, its tab', 'dark,stale,tab=openrouter', ['OpenRouter offline since', 'Showing cached data', 'HTTP 503']],
-  ['OpenRouter offline (no data)', 'dark,offline,deepseek', ["Couldn't load OpenRouter", 'Try again', '$12.50 left on DeepSeek']],
+  ['OpenRouter offline (no data)', 'dark,offline,deepseek', ["Couldn't load OpenRouter", 'Try again', 'Spent', 'DeepSeek']],
   ['OpenRouter key rejected', 'dark,revoked', ['Key rejected', 'Replace key', 'OpenRouter key rejected']],
   ['low balance', 'dark,low', ['days left', 'until around']],
   ['DeepSeek low warning', 'light,deepseek-low', ['DeepSeek has about 2 days left']],
@@ -129,7 +129,7 @@ const views = [
   ['Overview with an agent switched off still has its card', 'dark,deepseek', ['Claude Code', 'Codex', 'Switched off']],
   ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],
   ['An agent with no usage yet', 'dark,codex,agents-none,tab=codex', ['No Codex usage found']],
-  ['DeepSeek in yuan is never added to dollars', 'dark,deepseek,cny', ['$33.34 left on OpenRouter', '¥12.50 on DeepSeek', "isn't added to dollars"]],
+  ['DeepSeek in yuan is never added to dollars', 'dark,deepseek,cny', ['$33.34', '¥12.50', 'Spent', "isn't added to dollars"]],
   ['keys labelled by agent', 'dark,tab=openrouter,agents', ['Claude Code', 'Codex', 'n8n', 'Not labelled']],
   ['keys with no labels hint at it', 'dark,tab=openrouter', ['set “Used by”']],
 ]
@@ -243,7 +243,7 @@ try {
       check('refresh and ⋯ sit at the end of the lockup row, the accounts line and the headline under it', ctl.left >= wm.right && ctl.top < logo.bottom && ctx.top >= wm.bottom && $('.hd-headline').getBoundingClientRect().top >= ctx.bottom);
     }
     check('the context line names the connected accounts', $('.hd-ctx').textContent === 'OpenRouter, DeepSeek');
-    check('the headline is one sentence: money left across both accounts, then whose runway is shorter', /^\\$45\\.84 left across 2 accounts, DeepSeek ~ ?about 10 days left/.test($('.hd-headline').textContent.replace(/\\s+/g, ' ')) && !!$('.hd-headline .hl-pill'));
+    check('the headline says what everything cost today and this month, in one plain sentence with no pill, and no balance', /^Spent ≈?\\$[\\d,.]+ today · ≈?\\$[\\d,.]+ in [A-Z][a-z]+/.test($('.hd-headline').textContent.replace(/\\s+/g, ' ')) && !$('.hl-pill') && !/left/.test($('.hd-headline').textContent));
     const tabs = $$('[role="tablist"] [role="tab"]');
     check('the tablist has five tabs: Overview, OpenRouter, DeepSeek, Claude, Codex', tabs.length === 5 && tabs.map((t) => t.dataset.val).join() === 'overview,openrouter,deepseek,claude,codex');
     check('only the selected tab is in the tab order, and the panel is labelled by it', tabs.filter((t) => t.tabIndex === 0).length === 1 && $('[role="tabpanel"]').getAttribute('aria-labelledby') === 'tab-overview');
@@ -422,7 +422,7 @@ try {
   report(drive('dark,ds-only', `
     await wait(600);
     check('Overview shows one card, DeepSeek, and no OpenRouter skeleton', $$('.acard:not(.ag)').length === 1 && /DeepSeek/.test($('.acard:not(.ag) h2').innerText) && !$('.skel') && !$('.later'));
-    check('the headline reads from DeepSeek alone', /^\\$12\\.50 left/.test($('.hd-headline').textContent));
+    check('the headline reads from DeepSeek alone', /^Spent ≈\\$/.test($('.hd-headline').textContent));
     check('the footer has a time (from the DeepSeek reading)', /Updated/.test($('.p-foot').innerText));
     await click('[data-act="menu"]');
     check('the menu offers Settings and Top up DeepSeek, nothing OpenRouter-only', /Settings/.test($('.menu').innerText) && /Top up DeepSeek/.test($('.menu').innerText) && !/OpenRouter/.test($('.menu').innerText) && !$('.menu [data-act="export"]'));
@@ -466,7 +466,7 @@ try {
     check('it keeps the honest note that DeepSeek only reports its balance', /only reports your balance/.test(txt()));
     check('it is a full view, not a collapsible card', !$('[data-act="toggle"][data-val="ds"]') && $$('.tabpanel > .ucard').length >= 4);
     await tab('overview');
-    check('Overview now has a card for each account', $$('.acard:not(.ag)').length === 2 && /left across 2 accounts/.test($('.hd-headline').innerText));
+    check('Overview now has a card for each account', $$('.acard:not(.ag)').length === 2 && /^Spent /.test($('.hd-headline').innerText));
     await click('[data-act="menu"]'); await click('[data-act="settings"]');
     check('Settings lists both accounts the same way', $$('.acct-sec').length === 2 && $$('.acct-sec .badge.ok').length === 2 && $$('.acct-sec [data-act$="test"]').length === 2);
     await click('[data-act="ds-test"]'); await wait(800);
@@ -478,11 +478,11 @@ try {
     const style = () => $('[data-set="bannerStyle"]');
     check('the header is quiet by default: the headline sits in it and there is no banner', !!$('.fb-head .hd-headline') && !$('.banner') && !$('[data-set="bannerColor"]'));
     style().value = 'coloured'; style().dispatchEvent(new Event('change', { bubbles: true })); await wait(150);
-    check('Banner: Coloured brings the banner and its colour settings', !!$('.banner[aria-label="Balance"]') && !$('.fb-head .hd-headline') && !!$('[data-set="bannerColor"]'));
+    check('Banner: Coloured brings the banner and its colour settings', !!$('.banner[aria-label="Spend"]') && !$('.fb-head .hd-headline') && !!$('[data-set="bannerColor"]'));
     check('with the banner the header keeps its lockup: logo and wordmark top-aligned, the controls beside them', (() => { const l = $('.fb-head .hd-logo').getBoundingClientRect(), w = $('.fb-head h1 > svg').getBoundingClientRect(); return Math.abs(l.height - 37) < 0.5 && Math.abs(w.top - l.top) < 0.5 && !!$('.fb-head .hd-row .hd-ctl'); })());
     const preview = () => $$('.bn-preview');
     check('Settings shows exactly one banner preview', preview().length === 1 && preview()[0].getAttribute('aria-hidden') === 'true' && !preview()[0].querySelector('[data-fk]'));
-    const top = () => $('.banner[aria-label="Balance"]').className;
+    const top = () => $('.banner[aria-label="Spend"]').className;
     check('the banner starts purple and quiet', /\\bc-purple\\b/.test(top()) && !/\\bvivid\\b/.test(top()));
     const colour = $('[data-set="bannerColor"]');
     colour.value = 'gold'; colour.dispatchEvent(new Event('change', { bubbles: true })); await wait(150);
@@ -511,6 +511,7 @@ try {
     await click('[data-act="agents-on"]'); await wait(1400);
     check('turning Claude Code on shows it, and only it', !!$('#h-ag-claude') && !$('#h-ag-codex') && !$('[data-act="agents-on"]'));
     const claude = $('#h-ag-claude').closest('section').innerText;
+    check('the agent is named by its tab, not again inside: no title row, only the estimate mark', !$('.ag-title') && getComputedStyle($('#h-ag-claude')).position === 'absolute' && !!$('.ag-meta .badge'));
     check("Claude's limits are Anthropic's own report: percent used, no offer and no extra switch", /41% used/.test(claude) && /72% used/.test(claude) && /reported by Claude/.test(claude) && !/real limits/i.test(claude));
     check('its costs are marked as estimates and its models listed', /≈\\$/.test(claude) && /estimate/i.test(claude) && $$('.ag-models').length === 1 && /claude-opus-5-5/.test(claude));
     await click('[data-act="tab"][data-val="codex"]');
@@ -522,7 +523,8 @@ try {
     const everything = $('#h-all') && $('#h-all').closest('section');
     check('the Overview has a card for each agent that is on, with its limits', !!$('#ac-claude') && !!$('#ac-codex') && /41%/.test($('#ac-claude').closest('section').innerText) && /34%/.test($('#ac-codex').closest('section').innerText));
     check('the total is of everything: each source on its own line, agents included', !!everything && /Everything/.test(everything.innerText) && $$('.srcs li').length === 4 && /Claude Code/.test(everything.innerText) && /Codex/.test(everything.innerText) && /not your subscription/.test(everything.innerText));
-    check('the banner still says money left on the accounts, with nothing of the agents', !/Claude|Codex/.test($('.hd-headline').innerText));
+    check('the header spends the same total as the Everything card, agents included', $('.hd-headline b').innerText === everything.querySelector('.pair .v').innerText.replace(/\\s+/g, ''));
+    check('the Everything card is the first thing on the Overview, above the cards', !!($('#h-all').compareDocumentPosition($('.acards')) & 4));
     $('.acard.ag [data-act="tab"][data-val="claude"]').click(); await wait(300);
     check('a card on the Overview opens that agent tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'claude');
     await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);

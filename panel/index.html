@@ -489,7 +489,7 @@ html:not(.light) .kav { color: hsl(var(--h) 70% 72%); background: hsl(var(--h) 5
 
 /* ---------- the headline (guide §5.1): an accent pill, then facts, problems in ink ---------- */
 .hd-headline { margin: 0; font-size: 12px; line-height: 20px; color: var(--fb-fg-muted); font-variant-numeric: tabular-nums; }
-.hl-pill { display: inline-block; background: var(--fb-accent); color: var(--fb-accent-fg); font-size: 11px; line-height: 18px; font-weight: 700; letter-spacing: 0.2px; padding: 0 8px; border-radius: 999px; }
+.hl-spend b { color: var(--fb-fg); font-weight: 600; }
 .hl-skel { display: inline-block; vertical-align: middle; width: 180px; max-width: 80%; height: 18px; border-radius: 999px; }
 .ink-warning { color: var(--fb-warning-ink); }
 .ink-danger { color: var(--fb-danger-ink); }
@@ -599,6 +599,7 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
 .ucard.cl .ds-bars i.now, .ucard.cx .ds-bars i.now { background: var(--ag); }
 .ucard.cl .grid6 > div, .ucard.cx .grid6 > div { background: color-mix(in srgb, var(--ag) 8%, var(--fb-surface-2)); }
 .ag-sec { margin-top: 12px; }
+.ag-meta { display: flex; justify-content: space-between; align-items: center; margin: 0 0 8px; min-height: 20px; }
 .ag-title { display: flex; align-items: center; gap: 8px; }
 .ag-title .prov-av { width: 28px; height: 28px; }
 .prov-av.big { width: 48px; height: 48px; margin: 0 auto 10px; }
@@ -1038,23 +1039,17 @@ const approxDays = (n) => `<span aria-hidden="true">~</span><span class="sr-only
 
 // The headline (guide §5.1): how much is left and for how long, across the connected accounts, then what needs
 // the person. lead: the money in the main currency; facts: the rest, each with an optional tone (problems in ink).
+// What the header says: how much everything has cost, then only what needs the person (an account running out, offline,
+// or refused). What is left on each account is on its card.
 function headline() {
-  const { groups, soonest, items } = balances();
+  const { soonest, items } = balances();
   const many = connected().length > 1;
   const facts = [];
-  let lead = null;
-  if (groups.length) {
-    const g = groups[0];
-    lead = { total: g.total, currency: g.currency, n: g.ps.length, text: `${cur(g.total, g.currency)} left${g.ps.length > 1 ? ` across ${g.ps.length} accounts` : many ? ' on ' + nameOf(g.ps[0]) : ''}` };
-    for (const o of groups.slice(1)) facts.push({ html: esc(`${cur(o.total, o.currency)} on ${o.ps.map(nameOf).join(' and ')}`) });
-  }
   if (soonest) {
     const n = Math.max(0, Math.round(soonest.days));
     const who = many ? nameOf(soonest.p) + ' ' : '';
     if (soonest.days < 1) facts.push({ tone: 'danger', html: `${who}runs out today` });
     else if (soonest.days <= 3) facts.push({ tone: 'warning', html: `${who}${approxDays(n)} left` });
-    // With two accounts the runway is the one that runs out first, so it says whose it is.
-    else facts.push({ html: many ? `${who}${approxDays(n)} left` : approxDays(n) });
   }
   for (const it of items) if (it.short && !(it.days != null && it.days <= 3)) facts.push({ tone: 'warning', html: `${nameOf(it.p)} under ${esc(money(lowOf()))}` });
   const or = orState(), dss = dsState();
@@ -1062,35 +1057,39 @@ function headline() {
   else if (or === 'ok' && state.report.stale) facts.push({ tone: 'warning', html: 'OpenRouter offline' });
   if (dss === 'rejected') facts.push({ tone: 'danger', html: 'DeepSeek key rejected' });
   else if (dss === 'error') facts.push({ tone: 'warning', html: "Couldn't read DeepSeek" });
-  else if (dss === 'waiting' && !lead) facts.push({ html: 'Waiting for the first DeepSeek balance' });
+  else if (dss === 'waiting') facts.push({ html: 'Waiting for the first DeepSeek balance' });
   else if (state.ds && accounts().deepseek && state.ds.available === false) facts.push({ tone: 'danger', html: 'DeepSeek used up' });
   else if (dss === 'ok' && state.ds.error) facts.push({ tone: 'warning', html: 'DeepSeek offline' });
-  const loading = !lead && connected().some((p) => (p === 'openrouter' ? or : dss) === 'loading');
-  return { lead, facts, loading };
+  const all = everything();
+  const loading = !all && connected().some((p) => (p === 'openrouter' ? or : dss) === 'loading');
+  return { all, facts, loading };
 }
 
-const factsHtml = (facts, first) => facts.map((f, i) => `<span class="hl-f${f.tone ? ' ink-' + f.tone : ''}">${i || !first ? ', ' : ''}${f.html}</span>`).join('');
+const factsHtml = (facts, first) => facts.map((f, i) => `<span class="hl-f${f.tone ? ' ink-' + f.tone : ''}">${i || !first ? ' · ' : ''}${f.html}</span>`).join('');
+// "≈$152.82", with + when some tokens had no price.
+const spendFmt = (all, k) => (all[k] == null ? '—' : (all.est ? '≈' : '') + money(all[k]) + (all.plus ? '+' : ''));
+const spendMonth = () => MONTHS_LONG[+utcToday().slice(5, 7) - 1];
 
 function headlineHtml() {
   const h = headline();
-  if (h.loading) return '<p class="hd-headline"><span class="skel hl-skel" aria-hidden="true"></span><span class="sr-only">Loading balances</span></p>';
-  if (!h.lead && !h.facts.length) return '';
-  return `<p class="hd-headline">${h.lead ? `<span class="hl-pill">${esc(h.lead.text)}</span>` : ''}${factsHtml(h.facts, !h.lead)}</p>`;
+  if (h.loading) return '<p class="hd-headline"><span class="skel hl-skel" aria-hidden="true"></span><span class="sr-only">Loading spend</span></p>';
+  const spend = h.all ? `<span class="hl-spend">Spent <b>${esc(spendFmt(h.all, 'today'))}</b> today · <b>${esc(spendFmt(h.all, 'month'))}</b> in ${esc(spendMonth())}</span>` : '';
+  if (!spend && !h.facts.length) return '';
+  return `<p class="hd-headline">${spend}${factsHtml(h.facts, !spend)}</p>`;
 }
 
-// The coloured banner, an option in Settings: the same headline, with the money as the hero number.
+// The coloured banner, an option in Settings: the same headline, with today's spend as the hero number.
 // preview: the copy shown in Settings, hidden from screen readers.
 function bannerHtml(preview) {
   const h = headline();
-  const attrs = preview ? ' bn-preview" aria-hidden="true"' : '" aria-label="Balance"';
+  const attrs = preview ? ' bn-preview" aria-hidden="true"' : '" aria-label="Spend"';
   let inner;
-  if (!h.lead) inner = h.loading ? '<div class="bn-label">Balance</div><span class="bn-skel" aria-hidden="true"></span><span class="sr-only">Loading balances</span>' : `<div class="bn-label">Balance</div><div class="bn-facts">${factsHtml(h.facts, true)}</div>`;
+  if (!h.all) inner = h.loading ? '<div class="bn-label">Spent today</div><span class="bn-skel" aria-hidden="true"></span><span class="sr-only">Loading spend</span>' : `<div class="bn-label">Spent today</div><div class="bn-facts">${factsHtml(h.facts, true)}</div>`;
   else {
-    const [whole, cents] = cur(h.lead.total, h.lead.currency).split('.');
-    const many = connected().length > 1;
-    const label = h.lead.n > 1 ? `Left across ${h.lead.n} accounts` : many ? 'Left on ' + h.lead.text.split(' on ').pop() : 'Left';
-    inner = `${preview ? '' : '<h2 class="sr-only">Balance</h2>'}<div class="bn-label">${esc(label)}</div>
-      <div class="hero-num">${esc(whole)}${cents ? `<span class="c">.${esc(cents)}</span>` : ''}</div>${h.facts.length ? `<div class="bn-facts">${factsHtml(h.facts, true)}</div>` : ''}`;
+    const [whole, cents] = spendFmt(h.all, 'today').split('.');
+    const facts = [{ html: `<b>${esc(spendFmt(h.all, 'month'))}</b> in ${esc(spendMonth())}` }, ...h.facts];
+    inner = `${preview ? '' : '<h2 class="sr-only">Spend</h2>'}<div class="bn-label">Spent today</div>
+      <div class="hero-num">${esc(whole)}${cents ? `<span class="c">.${esc(cents)}</span>` : ''}</div><div class="bn-facts">${factsHtml(facts, true)}</div>`;
   }
   return `<section class="banner ${bannerClass()}${attrs}><div class="bn-main">${inner}</div></section>`;
 }
@@ -1100,7 +1099,8 @@ function bannerHtml(preview) {
 function headerHtml() {
   const st = state.status;
   const ready = !!(st && st.configured);
-  const ctx = !st ? '' : !ready ? 'Not connected yet' : connected().map(nameOf).join(', ');
+  const agentNames = ['claude', 'codex'].filter((k) => state.agents && state.agents.enabled && state.agents.enabled[k]).map((k) => AGENTS[k].name);
+  const ctx = !st ? '' : !ready ? 'Not connected yet' : connected().map(nameOf).concat(agentNames).join(', ');
   return `<header class="fb-head">
     <div class="hd-id"><div class="hd-row">${LOGO}<h1 class="hd-title">${WORDMARK}</h1>${ready ? controlsHtml() : ''}</div>${ctx ? `<p class="hd-ctx">${esc(ctx)}</p>` : ''}</div>${ready && !coloured() ? headlineHtml() : ''}
   </header>`;
@@ -1323,7 +1323,7 @@ function staleOverviewHtml() {
 
 function overviewHtml() {
   const cards = connected().map((p) => (p === 'openrouter' ? orCardHtml() : dsCardHtml())).concat(['claude', 'codex'].map(agentCardOv)).join('');
-  return `${staleOverviewHtml()}${warningsHtml()}<div class="acards two">${cards}</div>${combinedHtml()}`;
+  return `${staleOverviewHtml()}${warningsHtml()}${combinedHtml()}<div class="acards two">${cards}</div>`;
 }
 
 /* ---------- rendering: OpenRouter ---------- */
@@ -1634,7 +1634,8 @@ function windowHtml(w) {
 
 function agentCardHtml(a) {
   const m = AGENTS[a.kind];
-  const head = `<div class="sec-h"><h2 id="h-ag-${a.kind}" class="ag-title"><span class="prov-av ${m.cls}" aria-hidden="true">${logo(a.kind)}</span><span>${m.name}${a.plan ? ` <span class="scope">· ${esc(a.plan)}</span>` : ''}</span></h2><span class="badge neutral" title="${esc(ESTIMATE_TIP)}">estimate</span></div>`;
+  // The tab already says which agent this is: the name is only for screen readers, and the plan and the estimate mark are all that show.
+  const head = `<h2 id="h-ag-${a.kind}" class="sr-only">${m.name}</h2><div class="ag-meta"><span class="scope">${a.plan ? esc(a.plan) + ' plan' : ''}</span><span class="badge neutral" title="${esc(ESTIMATE_TIP)}">estimate</span></div>`;
   if (!a.hasData) return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}<div class="empty sm"><h3>No ${m.name} usage found</h3><p>Nothing in ${m.where} yet. It shows up here once ${m.name} has been used on this machine.</p></div></section>`;
   const grid = `<div class="grid6">
       ${cell('Today', estSpend(a.today), 'Estimated', '', ESTIMATE_TIP + ' Days follow UTC.')}

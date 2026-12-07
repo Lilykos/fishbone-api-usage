@@ -56,7 +56,7 @@ Each has its own tab, **Claude** and **Codex**, and a card on the Overview. Both
 
 - **What it would cost** at API list prices, per day and per model, from the session files each agent keeps on your machine (`~/.claude` and `~/.codex`). You are most likely on a subscription, so this is "what the same usage would cost on the API", not your bill. Every figure is marked ≈ and says so.
 - **Your real limits.** Codex writes its 5-hour and weekly limits into its session files, so those are exact: percent used and the reset time. Claude doesn't, so the plugin asks Anthropic, the way Orca's own usage bar does. It uses the sign-in Claude Code already keeps on your machine (the macOS Keychain item `Claude Code-credentials`, which macOS may ask you to allow, or `~/.claude/.credentials.json`) for one read-only request to `api.anthropic.com/api/oauth/usage`. The sign-in is used for that request and dropped: never saved, logged, shown or sent anywhere else, and never renewed here (Claude Code does that when you use it). If Anthropic can't be asked, the panel says why and shows a 5-hour window worked out from when you sent messages (marked ≈).
-- **One total.** The Overview adds OpenRouter, DeepSeek, Claude Code and Codex into a single "Everything" figure, with each source on its own line. The agents' share is an estimate at API prices, and the card says so. The banner's "left" figure and your budget alerts stay about your two accounts, since the agents have no balance.
+- **One total.** The Overview adds OpenRouter, DeepSeek, Claude Code and Codex into a single "Everything" figure, with each source on its own line. It sits at the top of the Overview, and the header repeats it on every tab. The agents' share is an estimate at API prices, and the card says so. The banner's "left" figure and your budget alerts stay about your two accounts, since the agents have no balance.
 
 Only token counts, models and times are read, never message text, and only daily totals are kept. Turning an agent off forgets everything read for it. The first read of a long history takes about a minute; after that only new lines are read.
 
@@ -66,7 +66,7 @@ Only token counts, models and times are read, never message text, and only daily
 
 ## Features
 
-- One headline: the money left across your accounts, and the shorter runway.
+- One headline: what everything cost today and this month, and anything that needs you (an account running out, offline or refused). What is left on each account is on its card.
 - A card per account with balance, today, this month and days left, each marked reported or worked out.
 - OpenRouter: spend or tokens by day, the models behind each day, and your keys with their limits.
 - DeepSeek: spend per day, the balance trend, and whether it can make calls.

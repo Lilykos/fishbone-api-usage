@@ -12,7 +12,7 @@ poster() {
 }
 shot --window-size=1600,1000 --screenshot=images/cover.png "$R/cover.html"
 shot --window-size=1280,640 --screenshot=images/social-preview.png "$R/social.html"
-poster screenshot-overview.png "Four sources, one total" "Claude Code and Codex beside your OpenRouter and DeepSeek accounts, and one total of everything." "dark,deepseek,agents,scroll=ac-claude,calm" 500
+poster screenshot-overview.png "Four sources, one total" "One total of everything on top, then OpenRouter, DeepSeek, Claude Code and Codex, each on its own card." "dark,deepseek,agents,calm" 500
 poster screenshot-openrouter.png "OpenRouter, day by day" "Spend for each day, the models behind it, and how long your credits last." "light,deepseek,tab=openrouter,pin=3,scroll=tab-openrouter,calm"
 poster screenshot-deepseek.png "DeepSeek, from its balance" "DeepSeek reports only a balance. Its spend is worked out from it and marked ≈." "dark,deepseek,tab=deepseek,calm"
 poster screenshot-claude.png "Claude Code, with real limits" "Your real 5-hour and weekly limits, and what the same usage would cost at API prices, per day and per model." "light,deepseek,claude,tab=claude,calm" 440
