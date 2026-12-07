@@ -1,5 +1,5 @@
 // Runs src/worker.ts over a mock host with OpenRouter faked at the fetch boundary.
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, mockHost as baseMockHost, mountWorker, test } from 'orca/testing'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 // @ts-ignore node typings are not shipped with Orca's test kit
@@ -11,6 +11,10 @@ import type { DeepSeekView, Report, Settings, Status } from './protocol'
 
 const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(new URL(`../tests/fixtures/${name}.json`, import.meta.url), 'utf8'))
+
+// The agents are on unless switched off, and would read this machine's own session files: every test starts with them off.
+type HostOptions = NonNullable<Parameters<typeof baseMockHost>[0]>
+const mockHost = (opts: HostOptions = {}): ReturnType<typeof baseMockHost> => baseMockHost({ ...opts, settings: { claudeUsage: false, codexUsage: false, ...(opts.settings ?? {}) } })
 
 const MGMT = 'sk-or-v1-fake-management-key'
 const QUERY = { range: '30d', measure: 'cost' } as const
@@ -730,6 +734,8 @@ async function withAgentFiles<T>(run: () => Promise<T>): Promise<T> {
     const today = new Date().toISOString().slice(0, 11) + '08:00:00.000Z'
     writeFileSync(join(claude, 's.jsonl'), JSON.stringify({ type: 'assistant', timestamp: today, requestId: 'r1', message: { id: 'm1', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'PRIVATE' }], usage: { input_tokens: 1_000_000, output_tokens: 0 } } }) + '\n')
     writeFileSync(join(codex, 'r.jsonl'), JSON.stringify({ type: 'turn_context', timestamp: today, payload: { model: 'gpt-6.1-terra' } }) + '\n' + JSON.stringify({ type: 'event_msg', timestamp: today, payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 0 } } } }) + '\n')
+    // A sign-in in the throwaway home, so Claude's limits are never looked for in this machine's real Keychain.
+    writeFileSync(join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() + 3_600_000 } }))
     process.env.HOME = home
     delete process.env.CLAUDE_CONFIG_DIR
     delete process.env.CODEX_HOME
@@ -752,35 +758,47 @@ async function untilScanned(worker: { request: (n: string, i?: unknown) => Promi
 }
 const costOfAgent = (v: AgentsReply, kind: string) => v.agents.find((a) => a.kind === kind)?.today.cost
 
-test('Claude Code and Codex usage is off until asked for: nothing is read', async () => {
+test('Claude Code and Codex are on unless switched off: with no setting stored, both are read', async () => {
+  await withAgentFiles(async () => {
+    // A host with no agent settings stored, as a fresh install has before Orca fills in the defaults.
+    const host = baseMockHost({ secrets: { mgmtKey: MGMT } })
+    const worker = await mountWorker(main, { host })
+    await withFetch(fakeFetch(), async () => {
+      const v = await untilScanned(worker, 2)
+      assert.deepEqual(v.enabled, { claude: true, codex: true })
+      assert.equal(costOfAgent(v, 'codex'), 1)
+    })
+  })
+})
+
+test('an agent that is switched off is not read, and nothing is kept when both are off', async () => {
   const { host, worker } = await connected()
   const view = (await worker.request('agents.get')) as AgentsReply
   assert.deepEqual(view.enabled, { claude: false, codex: false })
   assert.deepEqual(view.agents, [])
-  assert.equal((host.data().storage as Record<string, unknown>).agentState, undefined)
+  assert.deepEqual(Object.keys(host.data().storage as Record<string, unknown>).filter((k) => k.startsWith('agentState')), [])
 })
 
-test('each agent is read only when its own setting is on, and forgotten when it goes off', async () => {
+test('each agent is read while its own setting is on, and forgotten when it goes off', async () => {
   await withAgentFiles(async () => {
     const { host, worker } = await connected()
     const stored = () => JSON.stringify(Object.entries(host.data().storage as Record<string, unknown>).filter(([k]) => k.startsWith('agentState')))
-    await worker.request('settings.set', { claudeUsage: true })
-    let view = await untilScanned(worker, 1)
-    assert.deepEqual(view.enabled, { claude: true, codex: false })
-    assert.equal(costOfAgent(view, 'claude'), 2)
-    assert.equal(costOfAgent(view, 'codex'), undefined)
-    assert.ok(!stored().includes('gpt-6.1-terra'), "Codex's files were not read")
-    assert.ok(!stored().includes('PRIVATE'), 'message text is never stored')
-    // Turning Codex on adds it without a second read of Claude's files.
     await worker.request('settings.set', { codexUsage: true })
-    view = await untilScanned(worker, 2)
+    let view = await untilScanned(worker, 1)
+    assert.deepEqual(view.enabled, { claude: false, codex: true })
+    assert.equal(costOfAgent(view, 'codex'), 1)
+    assert.ok(!stored().includes('claude-sonnet-5-5'), "Claude's files were not read")
+    assert.ok(!stored().includes('PRIVATE'), 'message text is never stored')
+    await withFetch(async () => new Response('{}', { status: 401 }), async () => {
+      await worker.request('settings.set', { claudeUsage: true })
+      view = await untilScanned(worker, 2)
+    })
     assert.equal(costOfAgent(view, 'claude'), 2)
     assert.equal(costOfAgent(view, 'codex'), 1)
     // Turning Claude off forgets Claude only.
     await worker.request('settings.set', { claudeUsage: false })
     view = (await worker.request('agents.get')) as AgentsReply
     assert.deepEqual(view.agents.map((a) => a.kind), ['codex'])
-    assert.equal(costOfAgent(view, 'codex'), 1)
     assert.ok(!stored().includes('claude-sonnet-5-5'), 'what was read for Claude is gone')
     assert.ok(stored().includes('gpt-6.1-terra'))
     // Both off: nothing is kept at all.
@@ -790,21 +808,12 @@ test('each agent is read only when its own setting is on, and forgotten when it 
   })
 })
 
-test('with a setting already on, its files are read when the worker starts', async () => {
-  await withAgentFiles(async () => {
-    const host = mockHost({ secrets: { mgmtKey: MGMT }, settings: { codexUsage: true } })
-    const worker = await mountWorker(main, { host })
-    const view = await untilScanned(worker, 1)
-    assert.deepEqual(view.enabled, { claude: false, codex: true })
-    assert.equal(costOfAgent(view, 'codex'), 1)
-  })
-})
+// ---- Claude's real limits, asked of Anthropic whenever Claude Code is shown ----
 
-// ---- Claude's real limits, asked of Anthropic only when switched on ----
-
-async function untilLimits(worker: { request: (n: string, i?: unknown) => Promise<unknown> }, done: (v: AgentsReply & { claudeLimits: { on: boolean; error: string | null } }) => boolean) {
+type LimitsReply = AgentsReply & { limitsError: string | null }
+async function untilLimits(worker: { request: (n: string, i?: unknown) => Promise<unknown> }, done: (v: LimitsReply) => boolean) {
   for (let i = 0; i < 200; i++) {
-    const v = (await worker.request('agents.get')) as AgentsReply & { claudeLimits: { on: boolean; error: string | null } }
+    const v = (await worker.request('agents.get')) as LimitsReply
     if (done(v)) return v
     await new Promise((r) => setTimeout(r, 25))
   }
@@ -812,64 +821,61 @@ async function untilLimits(worker: { request: (n: string, i?: unknown) => Promis
 }
 type Win = { inferred: boolean; usedPercent: number | null }
 const claudeWins = (v: AgentsReply) => ((v.agents.find((a) => a.kind === 'claude') as unknown as { windows: Win[] }).windows)
+function signIn(): void {
+  const dir = join(process.env.HOME as string, '.claude')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() + 3_600_000 } }))
+}
 
-test("Claude's real limits are not asked for until switched on, and are worked out in the meantime", async () => {
+test("Claude's limits come from Anthropic, with the sign-in from Claude Code, and the sign-in is never kept", async () => {
   await withAgentFiles(async () => {
+    signIn()
+    const calls: { url: string; auth: string | null }[] = []
+    const f = (async (u: string, init?: RequestInit) => {
+      if (!String(u).includes('anthropic')) return new Response('{}')
+      calls.push({ url: String(u), auth: new Headers(init?.headers).get('authorization') })
+      return new Response(JSON.stringify({ five_hour: { utilization: 25, resets_at: new Date(Date.now() + 3_600_000).toISOString() }, seven_day: { utilization: 50, resets_at: new Date(Date.now() + 86_400_000).toISOString() } }))
+    }) as unknown as typeof fetch
+    await withFetch(f, async () => {
+      const { host, worker } = await connected()
+      await worker.request('settings.set', { claudeUsage: true })
+      const v = await untilLimits(worker, (x) => x.agents.length === 1 && claudeWins(x)[0]?.inferred === false)
+      assert.equal(claudeWins(v)[0].usedPercent, 25)
+      assert.equal(claudeWins(v).length, 2)
+      assert.equal(v.limitsError, null)
+      assert.deepEqual(calls.map((c) => c.url), ['https://api.anthropic.com/api/oauth/usage'])
+      assert.equal(calls[0].auth, 'Bearer tok')
+      assert.ok(!JSON.stringify(host.data()).includes('Bearer') && !JSON.stringify(host.data().storage).includes('"tok"'))
+      // Switching Claude Code off drops them.
+      await worker.request('settings.set', { claudeUsage: false })
+      assert.equal(((await worker.request('agents.get')) as LimitsReply).limitsError, null)
+    })
+  })
+})
+
+test('Codex alone never asks Anthropic anything', async () => {
+  await withAgentFiles(async () => {
+    signIn()
     const urls: string[] = []
     const f = (async (u: string) => { urls.push(String(u)); return new Response('{}') }) as unknown as typeof fetch
     await withFetch(f, async () => {
       const { worker } = await connected()
-      await worker.request('settings.set', { claudeUsage: true })
-      const v = await untilScanned(worker, 1)
-      assert.deepEqual((v as unknown as { claudeLimits: unknown }).claudeLimits, { on: false, error: null })
-      assert.equal(claudeWins(v)[0].inferred, true)
+      await worker.request('settings.set', { codexUsage: true })
+      await untilScanned(worker, 1)
       assert.equal(urls.filter((u) => u.includes('anthropic')).length, 0)
     })
   })
 })
 
-test("with it switched on, Claude's limits come from Anthropic, using the sign-in from Claude Code, and go when it is off", async () => {
+test('when Anthropic turns the sign-in down, the panel is told why and keeps the worked-out window', async () => {
   await withAgentFiles(async () => {
-    const dir = join(process.env.HOME as string, '.claude')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() + 3_600_000 } }))
-    const calls: { url: string; auth: string | null }[] = []
-    let status = 200
-    const f = (async (u: string, init?: RequestInit) => {
-      if (!String(u).includes('anthropic')) return new Response('{}')
-      calls.push({ url: String(u), auth: new Headers(init?.headers).get('authorization') })
-      return new Response(JSON.stringify({ five_hour: { utilization: 25, resets_at: new Date(Date.now() + 3_600_000).toISOString() }, seven_day: { utilization: 50, resets_at: new Date(Date.now() + 86_400_000).toISOString() } }), { status })
-    }) as unknown as typeof fetch
-    await withFetch(f, async () => {
-      const { host, worker } = await connected()
-      await worker.request('settings.set', { claudeUsage: true, claudeLimits: true })
-      let v = await untilLimits(worker, (x) => x.agents.length === 1 && claudeWins(x)[0]?.inferred === false)
-      assert.equal(claudeWins(v)[0].usedPercent, 25)
-      assert.equal(v.claudeLimits.error, null)
-      assert.deepEqual(calls.map((c) => c.url), ['https://api.anthropic.com/api/oauth/usage'])
-      assert.equal(calls[0].auth, 'Bearer tok')
-      // The sign-in is never saved.
-      assert.ok(!JSON.stringify(host.data()).includes('tok"') && !JSON.stringify(host.data().storage).includes('Bearer'))
-      // Switching it off goes back to the worked-out window.
-      await worker.request('settings.set', { claudeLimits: false })
-      v = (await worker.request('agents.get')) as typeof v
-      assert.equal(v.claudeLimits.on, false)
-      assert.equal(claudeWins(v)[0].inferred, true)
-    })
-  })
-})
-
-test("when Anthropic turns the sign-in down, the panel is told why and keeps the worked-out window", async () => {
-  await withAgentFiles(async () => {
-    const dir = join(process.env.HOME as string, '.claude')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() + 3_600_000 } }))
+    signIn()
     const f = (async (u: string) => (String(u).includes('anthropic') ? new Response('{}', { status: 401 }) : new Response('{}'))) as unknown as typeof fetch
     await withFetch(f, async () => {
       const { worker } = await connected()
-      await worker.request('settings.set', { claudeUsage: true, claudeLimits: true })
-      const v = await untilLimits(worker, (x) => x.claudeLimits.error !== null)
-      assert.match(v.claudeLimits.error as string, /Claude Code/)
+      await worker.request('settings.set', { claudeUsage: true })
+      const v = await untilLimits(worker, (x) => x.limitsError !== null)
+      assert.match(v.limitsError as string, /Claude Code/)
       assert.equal(claudeWins(v)[0].inferred, true)
     })
   })

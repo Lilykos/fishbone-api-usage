@@ -3,7 +3,7 @@
   "id": "fishbone-api-usage",
   "name": "fishbone API Usage",
   "version": "1.1.0",
-  "description": "OpenRouter and DeepSeek side by side in Orca's sidebar: what's left on each account and how long it lasts. Spend history, models and keys for OpenRouter; DeepSeek's spend is worked out from its balance. Optionally estimates Claude Code and Codex cost, and when their limits reset, from their session files on your machine. Read-only; keys stay in Orca's encrypted secret store.",
+  "description": "OpenRouter, DeepSeek, Claude Code and Codex side by side in Orca's sidebar: balances, spend, and your real 5-hour and weekly limits, with one total of everything. Spend history, models and keys for OpenRouter; DeepSeek's spend is worked out from its balance; Claude Code and Codex are estimated at API prices from their session files on your machine. Read-only; keys stay in Orca's encrypted secret store.",
   "author": {
     "name": "Lilykos",
     "url": "https://github.com/Lilykos"
@@ -20,8 +20,8 @@
     {
       "path": "images/screenshot-overview.png",
       "theme": "dark",
-      "caption": "Both accounts at a glance",
-      "alt": "Overview, dark: $45.84 left across 2 accounts, with OpenRouter and DeepSeek cards side by side showing balance, today, this month and days left."
+      "caption": "Four sources, one total",
+      "alt": "Overview, dark: Claude Code and Codex cards with estimated cost and limits, and the Everything total listing OpenRouter, DeepSeek, Claude Code and Codex."
     },
     {
       "path": "images/screenshot-openrouter.png",
@@ -168,24 +168,17 @@
       },
       {
         "key": "claudeUsage",
-        "title": "Read Claude Code usage",
-        "description": "Reads the session files Claude Code keeps on this machine (token counts, models and times, never message text) to estimate what it costs at API prices and when its 5-hour window resets. Nothing leaves your machine.",
+        "title": "Show Claude Code",
+        "description": "Estimates what Claude Code costs at API prices from the session files it keeps on this machine (token counts, models and times, never message text), and shows your real 5-hour and weekly limits, asked of Anthropic the way Orca's own usage bar does, with the sign-in Claude Code keeps here. macOS may ask before it reads that from the Keychain. The sign-in is used for that one request and never saved, logged or shown.",
         "type": "boolean",
-        "default": false
-      },
-      {
-        "key": "claudeLimits",
-        "title": "Show Claude's real limits",
-        "description": "Asks Anthropic how much of your Claude 5-hour and weekly limits is used, the way Orca's own usage bar does. It uses the sign-in Claude Code keeps on this machine (macOS asks before the Keychain is read), only for that request: it is never saved, logged or shown. Needs Read Claude Code usage.",
-        "type": "boolean",
-        "default": false
+        "default": true
       },
       {
         "key": "codexUsage",
-        "title": "Read Codex usage",
-        "description": "Reads the session files Codex keeps on this machine (token counts, models, times and the limits it reports, never message text) to estimate what it costs at API prices and show when its limits reset. Nothing leaves your machine.",
+        "title": "Show Codex",
+        "description": "Estimates what Codex costs at API prices from the session files it keeps on this machine (token counts, models, times and the limits it reports, never message text), and shows when its limits reset. Nothing leaves your machine.",
         "type": "boolean",
-        "default": false
+        "default": true
       }
     ],
     "statusBarItems": [

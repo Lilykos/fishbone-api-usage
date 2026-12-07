@@ -120,12 +120,13 @@ const views = [
   ['DeepSeek key rejected', 'light,deepseek,ds-rejected', ['Key rejected', 'Replace key', 'DeepSeek key rejected']],
   ['Claude Code is off by default, and says what turning it on does', 'dark,tab=claude', ['Claude Code, estimated', 'Turn on', 'never message text', 'not your subscription', '5-hour window']],
   ['Codex is off by default, and says what turning it on does', 'dark,tab=codex', ['Codex, estimated', 'Turn on', 'never message text', 'not your subscription', 'weekly limits']],
-  ['Claude Code on: estimates, its worked-out window, an offer of the real limits, and models', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Last 7 days', 'This month', 'resets in', 'worked out', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'Turn off', 'Want your real limits?', 'Show my real limits', 'never saved, logged or shown']],
-  ['Claude real limits: percent used, reset and spend in the window', 'dark,claude-real,tab=claude', ['41% used', '72% used', 'reported by Claude', 'so far', 'Stop asking Anthropic']],
-  ['Claude real limits that could not be read say why, keep the worked-out window and offer a retry', 'dark,claude-real-error,tab=claude', ["didn't accept Claude Code's sign-in", 'Showing the worked-out window meanwhile', 'Try again', 'worked out']],
+  ['Claude Code on: estimates, its real limits from Anthropic, and models', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Last 7 days', 'This month', '41% used', '72% used', 'reported by Claude', 'so far', 'resets in', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'Turn off', 'never saved, logged or shown']],
+  ['Claude limits still being asked for say so, and what to do if macOS asks', 'dark,claude-limits-pending,tab=claude', ['Asking Anthropic for your limits', 'choose Allow', 'worked out']],
+  ['Claude limits that could not be read say why, keep a worked-out window and offer a retry', 'dark,claude-limits-error,tab=claude', ["didn't accept Claude Code's sign-in", 'worked out from your messages', 'Try again', 'worked out']],
   ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Today', 'Last 7 days', 'This month', 'resets in', '34% used', 'Weekly', '59% used', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now', 'Turn off']],
   ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '340 of 1292']],
-  ['Overview has a line for each agent that is on, kept apart from the accounts', 'dark,agents', ['Coding agents', 'estimates', 'today', 'Claude Code', 'Codex']],
+  ['Overview shows all four sources and one total of everything', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', 'Claude Code', 'Codex', '41%', '5-hour', 'Weekly', 'Everything', 'Adds up OpenRouter, DeepSeek, Claude Code and Codex', 'at API list prices', 'not your subscription']],
+  ['Overview with an agent switched off still has its card', 'dark,deepseek', ['Claude Code', 'Codex', 'Switched off']],
   ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],
   ['An agent with no usage yet', 'dark,codex,agents-none,tab=codex', ['No Codex usage found']],
   ['DeepSeek in yuan is never added to dollars', 'dark,deepseek,cny', ['$33.34 left on OpenRouter', '¥12.50 on DeepSeek', "isn't added to dollars"]],
@@ -246,7 +247,7 @@ try {
     const tabs = $$('[role="tablist"] [role="tab"]');
     check('the tablist has five tabs: Overview, OpenRouter, DeepSeek, Claude, Codex', tabs.length === 5 && tabs.map((t) => t.dataset.val).join() === 'overview,openrouter,deepseek,claude,codex');
     check('only the selected tab is in the tab order, and the panel is labelled by it', tabs.filter((t) => t.tabIndex === 0).length === 1 && $('[role="tabpanel"]').getAttribute('aria-labelledby') === 'tab-overview');
-    check('Overview has one card per account, with the same four facts', $$('.acard').length === 2 && $$('.acard').every((c) => ['Balance', 'Today', 'This month', 'Days left'].every((k) => c.innerText.toLowerCase().includes(k.toLowerCase()))));
+    check('Overview has one card per account, with the same four facts', $$('.acard:not(.ag)').length === 2 && $$('.acard:not(.ag)').every((c) => ['Balance', 'Today', 'This month', 'Days left'].every((k) => c.innerText.toLowerCase().includes(k.toLowerCase()))));
     check('every fact says whether it was reported or worked out', $$('.acard .tile').every((t) => /Reported|Worked out|in 7 days|after/.test(t.querySelector('.s').innerText)));
     check("DeepSeek's spend is marked as an estimate (≈), its balance is not", /≈/.test($('#ac-deepseek').closest('.acard').querySelector('.tile:nth-child(2) .v').innerText) && !/≈/.test($('#ac-deepseek').closest('.acard').querySelector('.tile .v').innerText));
     check('no provider gets a coloured card', $$('.acard').every((c) => getComputedStyle(c).backgroundColor === getComputedStyle($$('.acard')[0]).backgroundColor));
@@ -408,19 +409,19 @@ try {
     $('#ds-key').value = 'bad'; await click('[data-act="ds-save"]'); await wait(600);
     check('a rejected key shows its error and stays on setup', !!$('#ds-key') && /DeepSeek rejected this key/.test(txt()) && $('#ds-msg').getAttribute('role') === 'alert');
     $('#ds-key').value = 'sk-good-deepseek-key'; await click('[data-act="ds-save"]'); await wait(1600);
-    check('a DeepSeek key alone opens the panel on Overview', $('[role="tab"][aria-selected="true"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && $$('.acard').length === 1 && /DeepSeek/.test($('.acard').innerText));
+    check('a DeepSeek key alone opens the panel on Overview', $('[role="tab"][aria-selected="true"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && $$('.acard:not(.ag)').length === 1 && /DeepSeek/.test($('.acard:not(.ag)').innerText));
     check('the key is shown masked, never as typed', !/sk-good-deepseek-key/.test(txt()));
   `))
   report(drive('dark,setup', `
     $('#mgmt').value = 'bad'; await click('[data-act="save-keys"]'); await wait(600);
     check('a rejected OpenRouter key shows its error', !!$('#mgmt') && /rejected/.test(txt()));
     $('#mgmt').value = 'sk-or-v1-good'; await click('[data-act="save-keys"]'); await wait(1600);
-    check('an OpenRouter key alone leads to the dashboard', !!$('[role="tab"][data-val="openrouter"]') && $$('.acard').length === 1 && /OpenRouter/.test($('.acard').innerText));
+    check('an OpenRouter key alone leads to the dashboard', !!$('[role="tab"][data-val="openrouter"]') && $$('.acard:not(.ag)').length === 1 && /OpenRouter/.test($('.acard:not(.ag)').innerText));
   `))
   // DeepSeek alone is fully usable: no OpenRouter skeleton, no OpenRouter-only menu items.
   report(drive('dark,ds-only', `
     await wait(600);
-    check('Overview shows one card, DeepSeek, and no OpenRouter skeleton', $$('.acard').length === 1 && /DeepSeek/.test($('.acard h2').innerText) && !$('.skel') && !$('.later'));
+    check('Overview shows one card, DeepSeek, and no OpenRouter skeleton', $$('.acard:not(.ag)').length === 1 && /DeepSeek/.test($('.acard:not(.ag) h2').innerText) && !$('.skel') && !$('.later'));
     check('the headline reads from DeepSeek alone', /^\\$12\\.50 left/.test($('.hd-headline').textContent));
     check('the footer has a time (from the DeepSeek reading)', /Updated/.test($('.p-foot').innerText));
     await click('[data-act="menu"]');
@@ -431,7 +432,7 @@ try {
     $('#mgmt').value = 'sk-or-v1-good'; await click('[data-act="save-keys"]'); await wait(1600);
     check('connecting it there shows its data in place', !$('#mgmt') && /Balance and spend/.test(txt()) && /API keys/.test(txt()));
     await tab('overview');
-    check('and Overview now has both cards and the total across them', $$('.acard').length === 2 && /All accounts/.test(txt()));
+    check('and Overview now has both cards and the total across them', $$('.acard:not(.ag)').length === 2 && /All accounts/.test(txt()));
   `))
   report(drive('dark', `
     let offered = null;
@@ -465,7 +466,7 @@ try {
     check('it keeps the honest note that DeepSeek only reports its balance', /only reports your balance/.test(txt()));
     check('it is a full view, not a collapsible card', !$('[data-act="toggle"][data-val="ds"]') && $$('.tabpanel > .ucard').length >= 4);
     await tab('overview');
-    check('Overview now has a card for each account', $$('.acard').length === 2 && /left across 2 accounts/.test($('.hd-headline').innerText));
+    check('Overview now has a card for each account', $$('.acard:not(.ag)').length === 2 && /left across 2 accounts/.test($('.hd-headline').innerText));
     await click('[data-act="menu"]'); await click('[data-act="settings"]');
     check('Settings lists both accounts the same way', $$('.acct-sec').length === 2 && $$('.acct-sec .badge.ok').length === 2 && $$('.acct-sec [data-act$="test"]').length === 2);
     await click('[data-act="ds-test"]'); await wait(800);
@@ -510,11 +511,7 @@ try {
     await click('[data-act="agents-on"]'); await wait(1400);
     check('turning Claude Code on shows it, and only it', !!$('#h-ag-claude') && !$('#h-ag-codex') && !$('[data-act="agents-on"]'));
     const claude = $('#h-ag-claude').closest('section').innerText;
-    check("Claude's window is marked as worked out, with no reported percent, and the real limits are offered", /worked out/.test(claude) && !/% used/.test(claude) && !!$('[data-act="claude-limits-on"]'));
-    await click('[data-act="claude-limits-on"]'); await wait(1400);
-    check('asking for the real limits shows percent used and drops the offer', /% used/.test($('#h-ag-claude').closest('section').innerText) && !$('[data-act="claude-limits-on"]') && !!$('[data-act="claude-limits-off"]'));
-    await click('[data-act="claude-limits-off"]'); await wait(1400);
-    check('stopping goes back to the worked-out window', !!$('[data-act="claude-limits-on"]') && !/% used/.test($('#h-ag-claude').closest('section').innerText));
+    check("Claude's limits are Anthropic's own report: percent used, no offer and no extra switch", /41% used/.test(claude) && /72% used/.test(claude) && /reported by Claude/.test(claude) && !/real limits/i.test(claude));
     check('its costs are marked as estimates and its models listed', /≈\\$/.test(claude) && /estimate/i.test(claude) && $$('.ag-models').length === 1 && /claude-opus-5-5/.test(claude));
     await click('[data-act="tab"][data-val="codex"]');
     check('Codex is still off, on its own tab', !!$('[data-act="agents-on"][data-val="codex"]') && !$('#h-ag-codex'));
@@ -522,13 +519,14 @@ try {
     const codex = $('#h-ag-codex').closest('section').innerText;
     check("Codex's limits are reported by Codex, with a percent", /34% used/.test(codex) && /59% used/.test(codex) && /reported by Codex/.test(codex) && /gpt-6.1-sol/.test(codex) && /≈\\$/.test(codex));
     await click('[data-act="tab"][data-val="overview"]');
-    const glance = $('#h-ag-glance') && $('#h-ag-glance').closest('section');
-    check('the Overview has a short line for each agent that is on', !!glance && /Claude Code/.test(glance.innerText) && /Codex/.test(glance.innerText) && /resets in/.test(glance.innerText));
-    check('agent estimates are never added to the account totals', !/Claude|Codex/.test($('#h-all') ? $('#h-all').closest('section').innerText : '') && !/Claude|Codex/.test($('.hd-headline').innerText));
-    const row = $('.ag-row[data-val="claude"]'); row.click(); await wait(300);
-    check('a line on the Overview opens that agent tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'claude');
+    const everything = $('#h-all') && $('#h-all').closest('section');
+    check('the Overview has a card for each agent that is on, with its limits', !!$('#ac-claude') && !!$('#ac-codex') && /41%/.test($('#ac-claude').closest('section').innerText) && /34%/.test($('#ac-codex').closest('section').innerText));
+    check('the total is of everything: each source on its own line, agents included', !!everything && /Everything/.test(everything.innerText) && $$('.srcs li').length === 4 && /Claude Code/.test(everything.innerText) && /Codex/.test(everything.innerText) && /not your subscription/.test(everything.innerText));
+    check('the banner still says money left on the accounts, with nothing of the agents', !/Claude|Codex/.test($('.hd-headline').innerText));
+    $('.acard.ag [data-act="tab"][data-val="claude"]').click(); await wait(300);
+    check('a card on the Overview opens that agent tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'claude');
     await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
-    check('Settings has a switch for each, both on, and one for the real limits, off', !!$('[data-set="claudeUsage"]') && $('[data-set="claudeUsage"]').checked && !!$('[data-set="codexUsage"]') && $('[data-set="codexUsage"]').checked && !!$('[data-set="claudeLimits"]') && !$('[data-set="claudeLimits"]').checked);
+    check('Settings has a switch for each, both on, and none for the limits', !!$('[data-set="claudeUsage"]') && $('[data-set="claudeUsage"]').checked && !!$('[data-set="codexUsage"]') && $('[data-set="codexUsage"]').checked && !$('[data-set="claudeLimits"]'));
     $('[data-set="claudeUsage"]').click(); await wait(1400);
     await click('[data-act="back"]');
     check('turning Claude Code off in Settings puts its tab back to its offer, and leaves Codex', !!$('[data-act="agents-on"][data-val="claude"]') && !$('#h-ag-claude'));

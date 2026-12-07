@@ -2,11 +2,10 @@
 
 ## 1.1.0
 
-- **Claude Code and Codex, estimated.** Two new tabs, **Claude** and **Codex**, each with its own switch (off until you turn it on). Each reads only the session files of its own agent on your machine and shows: what the tokens would cost at API list prices today, over 7 days and this month, spend per day, and the models behind it. Costs are estimates, marked ≈, not your subscription bill.
-- **Limit resets.** Codex reports its 5-hour and weekly limits in its session files, so those show exactly: percent used and when they reset. Claude doesn't share its limits with your machine, so its 5-hour window is worked out from when you sent messages (marked ≈); its weekly limit isn't shown.
-- **Claude's real limits (optional, separate switch).** On the Claude tab, **Show my real limits** asks Anthropic for your actual 5-hour and weekly limits (percent used and reset time, plus what you spent in the 5-hour window), the way Orca's own usage bar does. It uses the sign-in Claude Code keeps on your machine, which macOS asks you to allow, for one read-only request to `api.anthropic.com`. The sign-in is never saved, logged, shown or renewed, and if it fails the worked-out window stays.
-- The Overview gets one short line for each agent that is on (click it to open its tab), kept apart from the money totals so estimates are never added to real balances.
-- Only token counts, models and times are read, never message text, and nothing leaves your machine. Turning an agent off, in Settings or on its tab, forgets what was read for it.
+- **Claude Code and Codex.** Two new tabs, **Claude** and **Codex**, and a card for each on the Overview. Each shows what its tokens would cost at API list prices (today, 7 days, this month, spend per day, models) and where its limits stand. Costs are estimates, marked ≈, not your subscription bill. Both are on by default, each with a switch in Settings.
+- **Your real limits.** Codex reports its 5-hour and weekly limits in its session files, so those show exactly. For Claude the plugin asks Anthropic, the way Orca's own usage bar does, using the sign-in Claude Code keeps on your machine (macOS may ask before the Keychain is read) for one read-only request to `api.anthropic.com`. The sign-in is never saved, logged, shown or renewed. If Anthropic can't be asked, the panel says why and shows a 5-hour window worked out from your messages.
+- **One total of everything.** The Overview shows OpenRouter, DeepSeek, Claude Code and Codex side by side and an "Everything" total with each source on its own line. The banner's "left" figure and budget alerts stay about your two accounts.
+- Only token counts, models and times are read, never message text. Turning an agent off forgets what was read for it.
 - The first read of a long history takes about a minute in the background; after that only new lines are read.
 - The preview data no longer depends on the day of the week, so the panel checks give the same answer every day.
 - No new permissions.

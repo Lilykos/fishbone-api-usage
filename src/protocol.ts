@@ -220,12 +220,10 @@ export interface Settings {
   bannerColor: BannerColor
   /** A bold, saturated banner instead of the quiet gradient. */
   bannerVivid: boolean
-  /** Read the Claude Code session files on this machine to estimate what it costs. Off until asked for. */
+  /** Read the Claude Code session files on this machine to estimate what it costs, and ask Anthropic for its limits. */
   claudeUsage: boolean
-  /** Read the Codex session files on this machine to estimate what it costs and show its limits. Off until asked for. */
+  /** Read the Codex session files on this machine to estimate what it costs and show its limits. */
   codexUsage: boolean
-  /** Ask Anthropic for Claude's real 5-hour and weekly limits, with Claude Code's sign-in on this machine. Off until asked for; needs claudeUsage. */
-  claudeLimits: boolean
 }
 
 /** Claude Code and Codex usage read from this machine's session files. Each is read only when its own setting is on. */
@@ -238,8 +236,8 @@ export interface AgentsView {
   error: string | null
   /** One view for each agent that is on. */
   agents: AgentView[]
-  /** Whether Claude's own limits are being asked for, and why they could not be read, if so. */
-  claudeLimits: { on: boolean; error: string | null }
+  /** Why Claude's own limits could not be read just now; null when they were, or are still being asked for. */
+  limitsError: string | null
 }
 
 declare module 'orca' {

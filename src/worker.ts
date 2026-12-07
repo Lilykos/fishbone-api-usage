@@ -54,9 +54,8 @@ const DEFAULT_SETTINGS: Settings = {
   bannerStyle: 'quiet',
   bannerColor: 'purple',
   bannerVivid: false,
-  claudeUsage: false,
-  codexUsage: false,
-  claudeLimits: false,
+  claudeUsage: true,
+  codexUsage: true,
 }
 
 const BANNER_COLORS: readonly BannerColor[] = ['purple', 'gold', 'teal', 'rose', 'graphite']
@@ -139,7 +138,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       bannerVivid: bool('bannerVivid'),
       claudeUsage: bool('claudeUsage'),
       codexUsage: bool('codexUsage'),
-      claudeLimits: bool('claudeLimits'),
     }
   }
 
@@ -590,7 +588,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   let claudeLimitsError: string | null = null
   let claudeLimitsTried = 0
   let claudeLimitsBusy: Promise<void> | null = null
-  const limitsOn = (s: Settings): boolean => s.claudeUsage && s.claudeLimits
+  const limitsOn = (s: Settings): boolean => s.claudeUsage
 
   function refreshClaudeLimits(force: boolean): Promise<void> {
     if (claudeLimitsBusy) return claudeLimitsBusy
@@ -652,11 +650,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     const on = agentsOn(await readSettings())
     const enabled = { claude: on.includes('claude'), codex: on.includes('codex') }
     const settings = await readSettings()
-    const claudeLimits = { on: limitsOn(settings), error: limitsOn(settings) ? claudeLimitsError : null }
-    if (!on.length) return { enabled, scanning: null, scannedAt: null, error: null, agents: [], claudeLimits }
+    const limitsError = limitsOn(settings) ? claudeLimitsError : null
+    if (!on.length) return { enabled, scanning: null, scannedAt: null, error: null, agents: [], limitsError }
     const st = await loadAgentState()
     const now = Date.now()
-    return { enabled, scanning: agentScan ? agentProgress ?? { done: 0, total: 0 } : null, scannedAt: st.scannedAt, error: agentError, agents: on.map((k) => agentView(st, k, now, k === 'claude' && claudeLimits.on ? claudeReal : null)), claudeLimits }
+    return { enabled, scanning: agentScan ? agentProgress ?? { done: 0, total: 0 } : null, scannedAt: st.scannedAt, error: agentError, agents: on.map((k) => agentView(st, k, now, k === 'claude' ? claudeReal : null)), limitsError }
   })
 
   orca.panels.handle('agents.scan', async () => {
@@ -837,7 +835,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (typeof patch.bannerVivid === 'boolean') next.bannerVivid = patch.bannerVivid
     if (typeof patch.claudeUsage === 'boolean') next.claudeUsage = patch.claudeUsage
     if (typeof patch.codexUsage === 'boolean') next.codexUsage = patch.codexUsage
-    if (typeof patch.claudeLimits === 'boolean') next.claudeLimits = patch.claudeLimits
     const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => next[k] !== current[k])
     for (const k of changed) await orca.settings.set(k, next[k])
     // Alerts re-arm only when a threshold they depend on changed.
@@ -848,7 +845,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (changed.includes('monthlyBudgetUsd')) alerts.monthlyFiredMonth = null
       await orca.storage.set('alerts', alerts as never)
     }
-    if (changed.includes('claudeUsage') || changed.includes('codexUsage') || changed.includes('claudeLimits')) await applyAgentSettings()
+    if (changed.includes('claudeUsage') || changed.includes('codexUsage')) await applyAgentSettings()
     if (changed.length > 0) {
       await updateStatusBar()
       if (changed.includes('refreshMinutes')) await reschedule()
@@ -896,7 +893,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.settings.onDidChange(({ key }) => {
     if (key === 'refreshMinutes') detach(reschedule())
-    else if (key === 'claudeUsage' || key === 'codexUsage' || key === 'claudeLimits') detach(applyAgentSettings())
+    else if (key === 'claudeUsage' || key === 'codexUsage') detach(applyAgentSettings())
     else detach(updateStatusBar())
   })
 
@@ -904,7 +901,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   detach(reschedule())
   // Read the session files on start, if they are being read at all.
   // With both off, nothing from an earlier read is kept.
-  detach(readSettings().then((s) => (agentsOn(s).length ? runAgentScan() : clearAgentStore())))
+  detach(readSettings().then((s) => {
+    if (!agentsOn(s).length) return clearAgentStore()
+    // Claude's limits are asked for right away: the first read of a long history can take a minute.
+    detach(refreshClaudeLimits(false))
+    return runAgentScan()
+  }))
   // Refresh on start so the status bar is current, but only when the cache is older than a minute.
   detach(load<Meta>('meta', EMPTY_META).then(async (meta) => {
     if (!(await anyAccount())) return

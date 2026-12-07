@@ -624,16 +624,19 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
 .ag-row .an { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-row .av { font-variant-numeric: tabular-nums; }
 .ag-row .al { grid-column: 2 / -1; font-size: 12px; color: var(--fb-fg-muted); }
-.ag-ask { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--fb-border); border-radius: 8px; }
-.ag-ask b { font-size: 12.5px; }
-.ag-ask .fine { margin: 4px 0 8px; }
+.srcs { list-style: none; margin: 0 0 10px; padding: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.srcs li { display: grid; grid-template-columns: 15px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; font-size: 12.5px; }
+.srcs .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srcs .d, .srcs .m { font-variant-numeric: tabular-nums; text-align: right; }
+.srcs .m { min-width: 86px; }
+.srcs small { color: var(--fb-fg-muted); font-size: 11px; }
 .ag-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
 /* ---------- the services' logos, in their identity colours ---------- */
 .lg { display: block; flex: none; }
 .prov-av .lg { width: 60%; height: 60%; }
 .tab-ic, .ag-ic { display: inline-flex; align-items: center; flex: none; color: color-mix(in srgb, var(--id-openrouter) 80%, var(--fb-fg)); }
-.tab-ic.ds { color: color-mix(in srgb, var(--id-deepseek) 80%, var(--fb-fg)); }
+.tab-ic.ds, .ag-ic.ds { color: color-mix(in srgb, var(--id-deepseek) 80%, var(--fb-fg)); }
 .tab-ic.cl, .ag-ic.cl { color: color-mix(in srgb, var(--id-claude) 85%, var(--fb-fg)); }
 .tab-ic.cx, .ag-ic.cx { color: color-mix(in srgb, var(--id-codex) 85%, var(--fb-fg)); }
 .prov-av.off .lg { opacity: .8; }
@@ -1223,16 +1226,61 @@ function waitingHtml() {
   return `<div class="empty">${ICON.wallet}<h3>Waiting for the first balance reading</h3><p>DeepSeek's balance is read every ${mins} minute${mins === 1 ? '' : 's'}; spend and days left are worked out from how it moves.</p><button type="button" class="btn" data-act="ds-retry" data-fk="ds-retry:waiting">Read it now</button></div>`;
 }
 
+// Claude Code and Codex on the Overview: the same shape as an account card. What they cost (an estimate) and where their limits stand.
+function agentCardOv(kind) {
+  const m = AGENTS[kind];
+  const v = state.agents;
+  const wrap = (badge, body, foot) => `<section class="acard ag ${m.cls}" aria-labelledby="ac-${kind}">
+    <div class="ac-h"><span class="prov-av ${m.cls}" aria-hidden="true">${logo(kind)}</span><h2 id="ac-${kind}">${m.name}</h2>${badge || ''}<button type="button" class="link ac-more" data-act="tab" data-val="${kind}" data-fk="more:${kind}" aria-label="${m.name} details">Details ${ICON.chev}</button></div>
+    ${body}${foot ? `<p class="ac-foot">${foot}</p>` : ''}
+  </section>`;
+  if (!v) return wrap('', skelTiles(`Loading ${m.name}`));
+  if (!v.enabled[kind]) return wrap('', `<p class="fine">Switched off. Turn it on from its tab or in Settings.</p>`);
+  const a = v.agents.find((x) => x.kind === kind);
+  if (v.scanning && !(a && a.hasData)) return wrap('', skelTiles(`Reading ${m.name}`));
+  if (!a || !a.hasData) return wrap('', `<p class="fine">No ${esc(m.name)} usage found on this machine yet.</p>`);
+  const lim = a.windows.filter((w) => w.label);
+  const limTile = (w) => {
+    if (!w.active) return tile(esc(w.label), '—', 'window ended');
+    const sub = `resets ${untilShort(w.resetsAt)}`;
+    if (w.inferred || w.usedPercent == null) return tile(esc(w.label), '≈ ' + untilShort(w.resetsAt), 'Worked out');
+    const pc = Math.round(w.usedPercent);
+    return tile(esc(w.label), (pc >= 90 ? ICON.warn : '') + pc + '%', esc(sub), pc >= 90 ? 'warn' : '');
+  };
+  const extra = [lim[0] && limTile(lim[0]), lim[1] && limTile(lim[1])].filter(Boolean);
+  while (extra.length < 2) extra.push(extra.length ? tile('Tokens today', compact(a.today.tokens), 'Counted') : tile('Tokens, 7 days', compact(a.last7d.tokens), 'Counted'));
+  // A tile is narrow: from $1,000 the cents are left off.
+  const big = (sp) => (sp.tokens > 0 && sp.cost >= 1000 ? '≈' + money(Math.round(sp.cost)).replace(/\.\d+$/, '') + (sp.unpriced > 0 ? '+' : '') : estSpend(sp));
+  const tiles = `<div class="tiles">${tile('Today', big(a.today), 'Estimated')}${tile('This month', big(a.month), 'Estimated')}${extra.join('')}</div>`;
+  const read = v.scannedAt ? `<span data-rel="${v.scannedAt}" data-prefix="read ">read ${relTime(v.scannedAt)}</span>` : '';
+  const err = kind === 'claude' && v.limitsError ? `<span class="ink-warning">${ICON.warn} limits not read</span>` : '';
+  return wrap('', tiles, ['at API list prices', err, read].filter(Boolean).join(' · '));
+}
+
+// Every source's spend in dollars, accounts and agents together. The agents are estimates at API prices.
+const srcName = (k) => (PROVIDERS[k] ? PROVIDERS[k].name : AGENTS[k].name);
+function everything() {
+  const t = usdTotals();
+  const rows = t ? t.rows.map((r) => ({ p: r.p, today: r.today, month: r.month, est: r.est, sp: null })) : [];
+  const v = state.agents;
+  if (v) for (const a of v.agents) if (a.hasData) rows.push({ p: a.kind, today: a.today.cost, month: a.month.cost, est: true, sp: { today: a.today, month: a.month } });
+  if (!rows.length) return null;
+  const add = (k) => (rows.some((r) => r[k] != null) ? rows.reduce((x, r) => x + (r[k] || 0), 0) : null);
+  const plus = rows.some((r) => r.sp && (r.sp.today.unpriced > 0 || r.sp.month.unpriced > 0));
+  return { rows, today: add('today'), month: add('month'), est: rows.some((r) => r.est), plus, agents: rows.some((r) => r.sp), accounts: t };
+}
+
 // Today and this month across accounts, in dollars, with the monthly budget on the combined month.
 // With one account, its card already says all this: only the budget meter (when set) is left to show.
 function combinedHtml() {
-  const t = usdTotals();
+  const all = everything();
+  const t = all && all.accounts;
   const budget = budgetOf();
-  const many = connected().length > 1;
-  if (!t || (!many && !(budget > 0))) return '';
+  const many = !!all && (all.rows.length > 1 || connected().length > 1);
+  if (!all || (!many && !(budget > 0))) return '';
   const month = MONTHS_LONG[+utcToday().slice(5, 7) - 1];
   let meter = '';
-  if (budget > 0 && t.month != null) {
+  if (budget > 0 && t && t.month != null) {
     const proj = t.pace;
     const over = t.month > budget || (proj != null && proj > budget);
     const w = (v) => Math.min(100, Math.max(0, (v / budget) * 100)).toFixed(1);
@@ -1243,16 +1291,24 @@ function combinedHtml() {
     </div>`;
   }
   if (!many) return meter ? `<section class="ucard" aria-labelledby="h-budget"><div class="sec-h"><h2 id="h-budget">Monthly budget <span class="scope">· ${esc(month)}</span></h2><span class="side">${t.est ? '≈' : ''}${esc(money(t.month))} so far</span></div>${meter}</section>` : '';
-  const v = (k) => (t[k] == null ? '—' : (t.est ? '≈' : '') + esc(money(t[k])));
+  const v = (k) => (all[k] == null ? '—' : (all.est ? '≈' : '') + esc(money(all[k])) + (all.plus ? '+' : ''));
   const other = (state.ds && accounts().deepseek && !state.ds.authFailed ? state.ds.balances : []).filter((b) => b.currency !== 'USD');
   const otherLine = other.map((b) => `<p class="fine">DeepSeek in ${esc(b.currency)} isn't added to dollars: ${b.spentToday == null ? '—' : '≈' + esc(cur(b.spentToday, b.currency))} today, ${b.stats && b.stats.spentMonth != null ? '≈' + esc(cur(b.stats.spentMonth, b.currency)) : '—'} this month.</p>`).join('');
-  const tip = `Days follow UTC; for you a new day starts at ${utcDayStartLocal()}.${t.est ? " DeepSeek's share is worked out from its balance (≈)." : ''}`;
+  const names = all.rows.map((r) => srcName(r.p));
+  const list = names.length > 2 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names.join(' and ');
+  const tip = `Days follow UTC; for you a new day starts at ${utcDayStartLocal()}.`;
+  // Each source on its own line: what it spent today and this month.
+  const cell = (r, k) => (r.sp ? estSpend(r.sp[k]) : r[k] == null ? '—' : (r.est ? '≈' : '') + money(r[k]));
+  const lines = all.agents ? `<ul class="srcs">${all.rows.map((r) => `<li><span class="ag-ic ${PROVIDERS[r.p] ? (PROVIDERS[r.p].cls || 'or') : AGENTS[r.p].cls}" aria-hidden="true">${logo(r.p, 15)}</span><span class="n">${esc(srcName(r.p))}</span><span class="d">${esc(cell(r, 'today'))}<small> today</small></span><span class="m">${esc(cell(r, 'month'))}<small> ${esc(month.slice(0, 3))}</small></span></li>`).join('')}</ul>` : '';
+  const note = all.agents
+    ? `<p class="fine">Adds up ${esc(list)}. ${all.rows.some((r) => r.p === 'deepseek') ? "DeepSeek's share is worked out from its balance, and " : ''}Claude Code and Codex are their tokens at API list prices (≈): what the same use would cost on the API, not your subscription.${t && budget > 0 ? ' The budget counts your accounts only.' : ''}</p>`
+    : all.est ? `<p class="fine">${all.rows.length > 1 ? 'Adds up ' + esc(list) + "; DeepSeek's share is worked out from its balance (≈)." : "Worked out from DeepSeek's balance (≈)."}</p>` : '';
   return `<section class="ucard" aria-labelledby="h-all">
-    <div class="sec-h"><h2 id="h-all">All accounts <span class="scope">· in dollars</span></h2></div>
+    <div class="sec-h"><h2 id="h-all">${all.agents ? 'Everything' : 'All accounts'} <span class="scope">· in dollars</span></h2></div>
     <div class="pair" title="${esc(tip)}">
       <div><div class="label">Today</div><div class="v">${v('today')}</div><div class="s">so far, UTC day</div></div>
-      <div><div class="label">${esc(month)}</div><div class="v">${v('month')}</div><div class="s">${t.pace != null ? 'on pace for ~' + esc(money(t.pace)) : 'so far, UTC month'}</div></div>
-    </div>${meter}${t.est ? `<p class="fine">${t.rows.length > 1 ? 'Adds up ' + t.rows.map((r) => nameOf(r.p)).join(' and ') + "; DeepSeek's share is worked out from its balance (≈)." : "Worked out from DeepSeek's balance (≈)."}</p>` : ''}${otherLine}
+      <div><div class="label">${esc(month)}</div><div class="v">${v('month')}</div><div class="s">${!all.agents && t && t.pace != null ? 'on pace for ~' + esc(money(t.pace)) : 'so far, UTC month'}</div></div>
+    </div>${lines}${meter}${note}${otherLine}
   </section>`;
 }
 
@@ -1266,8 +1322,8 @@ function staleOverviewHtml() {
 }
 
 function overviewHtml() {
-  const cards = connected().map((p) => (p === 'openrouter' ? orCardHtml() : dsCardHtml())).join('');
-  return `${staleOverviewHtml()}${warningsHtml()}<div class="acards${connected().length > 1 ? ' two' : ''}">${cards}</div>${combinedHtml()}${agentsGlanceHtml()}`;
+  const cards = connected().map((p) => (p === 'openrouter' ? orCardHtml() : dsCardHtml())).concat(['claude', 'codex'].map(agentCardOv)).join('');
+  return `${staleOverviewHtml()}${warningsHtml()}<div class="acards two">${cards}</div>${combinedHtml()}`;
 }
 
 /* ---------- rendering: OpenRouter ---------- */
@@ -1551,6 +1607,14 @@ function untilText(ts) {
   const d = Math.round(h / 24);
   return d + ' day' + (d === 1 ? '' : 's');
 }
+// The same, short enough for a tile: "35m", "2h 12m", "3d".
+function untilShort(ts) {
+  const m = Math.max(1, Math.round((ts - Date.now()) / 60000));
+  if (m < 60) return m + 'm';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : '');
+  return Math.round(h / 24) + 'd';
+}
 const clockText = (ts, long) => new Date(ts).toLocaleString([], long ? { weekday: 'short', hour: 'numeric', minute: '2-digit' } : { hour: 'numeric', minute: '2-digit' });
 // A cost that is only a lower bound when some model has no list price (marked +).
 const estSpend = (sp) => (sp.tokens === 0 ? '$0.00' : '≈' + money(sp.cost) + (sp.unpriced > 0 ? '+' : ''));
@@ -1581,16 +1645,11 @@ function agentCardHtml(a) {
       ${cell('Tokens, month', compact(a.month.tokens), 'Counted')}
     </div>`;
   const inferredAll = a.windows.length > 0 && a.windows.every((w) => w.inferred);
-  const lim = state.agents && state.agents.claudeLimits;
-  // Claude only: asking Anthropic for the real limits is a choice the person makes, and what it does is said here.
-  let ask = '';
-  if (a.kind === 'claude' && lim) {
-    if (!lim.on) ask = `<div class="ag-ask"><b>Want your real limits?</b><p class="fine">This asks Anthropic how much of your 5-hour and weekly limits is used, as Orca's own usage bar does. It uses the sign-in Claude Code keeps on this machine (macOS asks before the Keychain is read), only for that request. It is never saved, logged or shown.</p><button type="button" class="btn" data-act="claude-limits-on" data-fk="claude-limits-on">Show my real limits</button></div>`;
-    else if (lim.error) ask = `<div class="notice warn" role="status"><span>${esc(said(lim.error))} Showing the worked-out window meanwhile.</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:lim">Try again</button></div>`;
-    else if (inferredAll) ask = `<p class="fine"><span class="spinner" aria-hidden="true"></span> Asking Anthropic for your limits. If macOS asks to read Claude Code's sign-in, choose Allow.</p>`;
-  }
-  const wins = a.windows.length || ask ? `<div class="ag-sec"><div class="kvl-h"><span>Limits</span><span class="kvl-tag">${!a.windows.length ? '' : inferredAll ? 'worked out' : 'reported by ' + (a.kind === 'claude' ? 'Claude' : m.name)}</span></div>${a.windows.map(windowHtml).join('')}${ask}
-      ${a.kind === 'claude' && inferredAll && !(lim && lim.on && !lim.error) ? "<p class=\"fine\">Without asking Anthropic, this window is worked out from when you sent messages, and the weekly limit can't be known.</p>" : ''}</div>` : '';
+  // Claude's limits come from Anthropic; when they could not be read, the window is worked out and the panel says why.
+  const lerr = a.kind === 'claude' && state.agents && state.agents.limitsError;
+  const ask = lerr ? `<div class="notice warn" role="status"><span>${esc(said(lerr))} Showing a window worked out from your messages meanwhile.</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:lim">Try again</button></div>` : '';
+  const asking = a.kind === 'claude' && inferredAll && !lerr ? `<p class="fine"><span class="spinner" aria-hidden="true"></span> Asking Anthropic for your limits. If macOS asks to read Claude Code's sign-in, choose Allow.</p>` : '';
+  const wins = a.windows.length || ask ? `<div class="ag-sec"><div class="kvl-h"><span>Limits</span><span class="kvl-tag">${!a.windows.length ? '' : inferredAll ? 'worked out' : 'reported by ' + (a.kind === 'claude' ? 'Claude' : m.name)}</span></div>${a.windows.map(windowHtml).join('')}${ask}${asking}</div>` : '';
   const total = a.daily.reduce((x, d) => x + d.cost, 0);
   const bars = dsBarsHtml(a.daily.map((d) => ({ date: d.date, spent: d.cost })), 'USD');
   const perDay = bars ? `<div class="ag-sec"><div class="kvl-h"><span>Spend per day</span><span class="kvl-tag">≈${esc(money(total))} in 14 days</span></div>${bars}</div>` : '';
@@ -1613,24 +1672,10 @@ function agentTabHtml(kind) {
   if (v.scanning && !(a && a.hasData)) return prog + skelCards(`Reading ${m.name} usage`);
   const read = v.scannedAt ? `<span data-rel="${v.scannedAt}" data-prefix="Read ">Read ${esc(relTime(v.scannedAt))}</span>` : '';
   const about = `<section class="ucard" aria-labelledby="h-ag-about">${sumHead('h-ag-about', 'How this is worked out')}
-    <p class="ds-note">Read from the session files ${m.name} keeps on this machine (${m.where}). Only token counts, models and times${kind === 'codex' ? ', and the limits Codex reports,' : ''} are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.${kind === 'claude' && v.claudeLimits && v.claudeLimits.on ? " Your 5-hour and weekly limits are asked of Anthropic, with Claude Code's sign-in, which is used for that request and never saved." : ''}</p>
-    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button>${kind === 'claude' && v.claudeLimits && v.claudeLimits.on ? '<button type="button" class="btn ghost" data-act="claude-limits-off" data-fk="claude-limits-off">Stop asking Anthropic</button>' : ''}<button type="button" class="btn ghost" data-act="agents-off" data-val="${kind}" data-fk="agents-off:${kind}">Turn off</button></div>
+    <p class="ds-note">Read from the session files ${m.name} keeps on this machine (${m.where}). Only token counts, models and times${kind === 'codex' ? ', and the limits Codex reports,' : ''} are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.${kind === 'claude' ? " Your 5-hour and weekly limits are asked of Anthropic, the way Orca's own usage bar does, with the sign-in Claude Code keeps on this machine: it is used for that request and never saved, logged or shown." : ''}</p>
+    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button><button type="button" class="btn ghost" data-act="agents-off" data-val="${kind}" data-fk="agents-off:${kind}">Turn off</button></div>
     <div class="ds-foot"><span class="fine">${read}</span></div></section>`;
   return `${prog}${err}${a ? agentCardHtml(a) : ''}${about}`;
-}
-
-// A short line for the Overview: each agent that is on, its estimated day, and the limit that resets next. Each opens its tab.
-function agentsGlanceHtml() {
-  const v = state.agents;
-  const list = v ? v.agents.filter((a) => a.hasData) : [];
-  if (!list.length) return '';
-  const rows = list.map((a) => {
-    const m = AGENTS[a.kind];
-    const w = a.windows.filter((x) => x.active && x.resetsAt).sort((x, y) => x.resetsAt - y.resetsAt)[0];
-    const lim = w ? `${esc(w.label)}${w.usedPercent != null ? ' ' + Math.round(w.usedPercent) + '%' : ''} · ${w.inferred ? '≈ ' : ''}resets in ${untilText(w.resetsAt)}` : '';
-    return `<button type="button" class="ag-row" data-act="tab" data-val="${a.kind}" data-fk="more:${a.kind}" aria-label="${m.name}: open its tab"><span class="ag-ic ${m.cls}" aria-hidden="true">${logo(a.kind, 15)}</span><span class="an">${m.name}</span><span class="av">${estSpend(a.today)} today</span>${lim ? `<span class="al">${lim}</span>` : ''}</button>`;
-  }).join('');
-  return `<section class="ucard" aria-labelledby="h-ag-glance"><div class="sec-h"><h2 id="h-ag-glance">Coding agents <span class="scope">· estimates</span></h2></div>${rows}</section>`;
 }
 
 async function loadAgents() {
@@ -1967,9 +2012,8 @@ function settingsHtml() {
     ${row('Monthly budget', "When this month's spend or its pace across both accounts passes", num('monthlyBudgetUsd', 'Monthly budget in dollars', '$', '', 'min="0" step="any"'))}
     ${row('Desktop notifications', 'Also notify outside the panel', sw('notifications', 'Desktop notifications'))}`);
   const agentsGroup = group('agents', 'Claude Code and Codex', 'Estimates what they cost, and shows their limits, from the session files on this machine. Each is read only while its switch is on.', `
-    ${row('Claude Code', 'Token counts, models and times only, never message text, and nothing leaves your machine. Cost is at API list prices, not your subscription.', sw('claudeUsage', 'Read Claude Code session files'))}
-    ${row("Claude's real limits", "Asks Anthropic for your 5-hour and weekly limits with Claude Code's sign-in on this machine (macOS asks before the Keychain is read). Needs Claude Code on. The sign-in is never saved, logged or shown.", sw('claudeLimits', "Show Claude's real limits"))}
-    ${row('Codex', 'Token counts, models, times and the limits it reports, never message text. Cost is at API list prices, not your subscription.', sw('codexUsage', 'Read Codex session files'))}`);
+    ${row('Show Claude Code', "Token counts, models and times only, never message text. Cost is at API list prices, not your subscription. Your 5-hour and weekly limits are asked of Anthropic with the sign-in Claude Code keeps here (macOS may ask before it reads it); it is used for that request and never saved, logged or shown.", sw('claudeUsage', 'Show Claude Code'))}
+    ${row('Show Codex', 'Token counts, models, times and the limits it reports, never message text, and nothing leaves your machine. Cost is at API list prices, not your subscription.', sw('codexUsage', 'Show Codex'))}`);
   const bar = group('sb', 'Status bar', '', `
     ${row('Show today\'s spend', 'Across both accounts; hover it for each one, click it to open this panel', sw('statusBar', 'Show today\'s spend in the status bar'))}`);
   const data = group('data', 'Data', '', `
@@ -2320,7 +2364,7 @@ function saveSetting(field, value) {
       if (m) { m.className = 'side set-saved'; m.textContent = 'Changes save on their own'; }
     }, 1500);
     if (field === 'includeByok' || field === 'monthlyBudgetUsd' || field === 'lowBalanceUsd') loadData(true);
-    if (field === 'claudeUsage' || field === 'codexUsage' || field === 'claudeLimits') loadAgents();
+    if (field === 'claudeUsage' || field === 'codexUsage') loadAgents();
   }).catch((e) => {
     state.notice = "Couldn't save the setting: " + said(errMsg(e)) + ' Try again.';
     render();
@@ -2382,8 +2426,6 @@ app.addEventListener('click', (e) => {
     case 'tab': if (state.tab !== v || state.view !== 'main') { state.view = 'main'; selectTab(v); } break;
     case 'agents-on': saveSetting(v + 'Usage', true); break;
     case 'agents-off': saveSetting(v + 'Usage', false); break;
-    case 'claude-limits-on': saveSetting('claudeLimits', true); break;
-    case 'claude-limits-off': saveSetting('claudeLimits', false); break;
     case 'agents-scan': req('agents.scan').then(loadAgents, loadAgents); break;
     case 'range':
       if (state.range !== v) { state.range = v; state.pin = null; state.hover = null; state.model = null; savePrefs(); loadData(); }
@@ -2658,10 +2700,8 @@ function makeMock() {
   let orOn = !has('setup') && !has('ds-only');
   const settings = { refreshMinutes: 15, lowBalanceUsd: 10, dailyBudgetUsd: 0, monthlyBudgetUsd: has('budget') ? 25 : 0, notifications: true, statusBar: true, includeByok: true, bannerStyle: has('coloured') ? 'coloured' : 'quiet', bannerColor: (location.hash.match(/(?:^#|,)banner=([a-z]+)/) || [])[1] || 'purple', bannerVivid: has('vivid') };
   // Claude Code and Codex: #agents starts with them on; #agents-scanning shows the first read in progress.
-  settings.claudeUsage = flags.some((f) => f === 'claude' || f.startsWith('claude-real') || f.startsWith('agents'));
+  settings.claudeUsage = flags.some((f) => f === 'claude' || f.startsWith('claude-') || f.startsWith('agents'));
   settings.codexUsage = flags.some((f) => f === 'codex' || f.startsWith('agents'));
-  // #claude-real: Claude's own limits are being asked for and came back; #claude-real-error: they could not be read.
-  settings.claudeLimits = flags.some((f) => f.startsWith('claude-real'));
   const agentsMock = () => {
     const days = (vals) => vals.map((c, i) => ({ date: addDays(today, -(vals.length - 1 - i)), cost: c, tokens: Math.round(c * 3.4e6) }));
     const sp = (cost, tok) => ({ cost, tokens: tok, unpriced: 0 });
@@ -2669,7 +2709,10 @@ function makeMock() {
       daily: days([210, 188, 240, 95, 60, 233, 190, 241, 204, 180, 252, 211, 198, 151]),
       models: [{ model: 'claude-opus-5-5', cost: 2153, tokens: 7.1e9, share: 0.76 }, { model: 'claude-sonnet-5-5', cost: 579, tokens: 2.9e9, share: 0.2 }, { model: 'claude-haiku-5-5', cost: 52, tokens: 1.6e9, share: 0.02 }, { model: 'claude-fable-5-2', cost: 14, tokens: 0.05e9, share: 0.005 }],
       unpricedModels: [], trackedSince: addDays(today, -27), plan: null,
-      windows: [{ label: '5-hour', minutes: 300, usedPercent: null, resetsAt: Date.now() + (2 * 60 + 12) * 60e3, active: true, inferred: true, cost: 9.46, asOf: null }] };
+      // Anthropic's own report of the limits, unless #claude-limits-error or #claude-limits-pending (still asking): then the 5-hour window is worked out from messages.
+      windows: has('claude-limits-error') || has('claude-limits-pending') ? [{ label: '5-hour', minutes: 300, usedPercent: null, resetsAt: Date.now() + (2 * 60 + 12) * 60e3, active: true, inferred: true, cost: 9.46, asOf: null }] : [
+        { label: '5-hour', minutes: 300, usedPercent: 41, resetsAt: Date.now() + (2 * 60 + 12) * 60e3, active: true, inferred: false, cost: 9.46, asOf: Date.now() - 2 * 60e3 },
+        { label: 'Weekly', minutes: 10080, usedPercent: 72, resetsAt: Date.now() + 2.6 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 2 * 60e3 }] };
     const codex = { kind: 'codex', name: 'Codex', hasData: true, today: sp(0.5, 2.5e6), last7d: sp(48.87, 283.9e6), month: sp(48.87, 283.9e6),
       daily: days([4.1, 9.8, 2.2, 0, 7.6, 12.4, 3.9, 0, 0, 1.4, 6.2, 9.7, 5.1, 0.5]),
       models: [{ model: 'gpt-6.1-sol', cost: 58, tokens: 98e6, share: 0.31 }, { model: 'gpt-6.1-terra', cost: 50, tokens: 112e6, share: 0.27 }, { model: 'gpt-6.2-sol', cost: 44, tokens: 70e6, share: 0.23 }, { model: 'gpt-6-luna', cost: 25, tokens: 250e6, share: 0.13 }],
@@ -2677,13 +2720,10 @@ function makeMock() {
       windows: [{ label: '5-hour', minutes: 300, usedPercent: 34, resetsAt: Date.now() + (1 * 60 + 40) * 60e3, active: true, inferred: false, cost: null, asOf: Date.now() - 4 * 60e3 }, { label: 'Weekly', minutes: 10080, usedPercent: 59, resetsAt: Date.now() + 3.4 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 4 * 60e3 }] };
     if (has('agents-low')) codex.windows[0].usedPercent = 93;
     if (has('agents-none')) { codex.hasData = false; codex.windows = []; codex.today = sp(0, 0); }
-    if (settings.claudeLimits && !has('claude-real-error')) claude.windows = [
-      { label: '5-hour', minutes: 300, usedPercent: 41, resetsAt: Date.now() + (2 * 60 + 12) * 60e3, active: true, inferred: false, cost: 9.46, asOf: Date.now() - 2 * 60e3 },
-      { label: 'Weekly', minutes: 10080, usedPercent: 72, resetsAt: Date.now() + 2.6 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 2 * 60e3 },
-    ];
+    // #claude-limits-error: Anthropic would not give the limits, so the window is worked out (the default mock Claude window).
     const enabled = { claude: !!settings.claudeUsage, codex: !!settings.codexUsage };
     const any = enabled.claude || enabled.codex;
-    return { enabled, scanning: any && has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: any ? Date.now() - 90e3 : null, error: null, agents: [enabled.claude && claude, enabled.codex && codex].filter(Boolean), claudeLimits: { on: !!settings.claudeLimits, error: settings.claudeLimits && has('claude-real-error') ? "Anthropic didn't accept Claude Code's sign-in. Use Claude Code once so it renews, then try again." : null } };
+    return { enabled, scanning: any && has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: any ? Date.now() - 90e3 : null, error: null, agents: [enabled.claude && claude, enabled.codex && codex].filter(Boolean), limitsError: has('claude-limits-error') ? "Anthropic didn't accept Claude Code's sign-in. Use Claude Code once so it renews, then try again." : null };
   };
   const clampSettings = (p) => {
     const out = {};
@@ -2694,7 +2734,7 @@ function makeMock() {
     if ('bannerStyle' in p && BANNER_STYLES.some(([v]) => v === p.bannerStyle)) out.bannerStyle = p.bannerStyle;
     if ('bannerColor' in p && BANNER_COLORS.some(([v]) => v === p.bannerColor)) out.bannerColor = p.bannerColor;
     if ('bannerVivid' in p) out.bannerVivid = !!p.bannerVivid;
-    ['notifications', 'statusBar', 'includeByok', 'claudeUsage', 'codexUsage', 'claudeLimits'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
+    ['notifications', 'statusBar', 'includeByok', 'claudeUsage', 'codexUsage'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
     return out;
   };
 
