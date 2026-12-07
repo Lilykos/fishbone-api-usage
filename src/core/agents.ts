@@ -1,6 +1,7 @@
 // Claude Code and Codex usage, worked out from the session files they keep on this machine. Pure: no file access
 // here (src/node/agent-scan.ts reads the files and feeds lines in). Money is an estimate: the tokens priced at API
 // list prices (src/core/prices.ts), which is not what a subscription costs.
+import { claudeWindows, type ClaudeLimits } from './claude-limits'
 import { PRICES, type Price } from './prices'
 
 export type AgentKind = 'claude' | 'codex'
@@ -311,7 +312,8 @@ export function codexWindows(limits: CodexLimits | null, now: number): AgentWind
   return [mk(limits.primary, '5-hour', 300), mk(limits.secondary, 'Weekly', 10080)].filter((w): w is AgentWindow => w !== null)
 }
 
-export function agentView(state: AgentState, kind: AgentKind, now: number): AgentView {
+/** `real` is Claude's own report of its limits, when it was asked for; without it the 5-hour window is worked out. */
+export function agentView(state: AgentState, kind: AgentKind, now: number, real?: ClaudeLimits | null): AgentView {
   const days = state.days[kind]
   const date = (offset: number): string => new Date(now - offset * DAY).toISOString().slice(0, 10)
   const today = date(0)
@@ -344,6 +346,6 @@ export function agentView(state: AgentState, kind: AgentKind, now: number): Agen
     unpricedModels: rows.filter((r) => r.cost == null).map((r) => r.model),
     trackedSince: dates[0] ?? null,
     plan: kind === 'codex' ? state.limits?.plan ?? null : null,
-    windows: kind === 'claude' ? (Object.keys(days).length ? [claudeWindow(state.recent, now)] : []) : codexWindows(state.limits, now),
+    windows: kind === 'claude' ? (real ? claudeWindows(real, state.recent, now) : Object.keys(days).length ? [claudeWindow(state.recent, now)] : []) : codexWindows(state.limits, now),
   }
 }

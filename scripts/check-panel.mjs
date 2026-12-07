@@ -120,7 +120,9 @@ const views = [
   ['DeepSeek key rejected', 'light,deepseek,ds-rejected', ['Key rejected', 'Replace key', 'DeepSeek key rejected']],
   ['Claude Code is off by default, and says what turning it on does', 'dark,tab=claude', ['Claude Code, estimated', 'Turn on', 'never message text', 'not your subscription', '5-hour window']],
   ['Codex is off by default, and says what turning it on does', 'dark,tab=codex', ['Codex, estimated', 'Turn on', 'never message text', 'not your subscription', 'weekly limits']],
-  ['Claude Code on: estimates, its worked-out window and models, and nothing of Codex', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Last 7 days', 'This month', 'resets in', 'worked out', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'Turn off']],
+  ['Claude Code on: estimates, its worked-out window, an offer of the real limits, and models', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Last 7 days', 'This month', 'resets in', 'worked out', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'Turn off', 'Want your real limits?', 'Show my real limits', 'never saved, logged or shown']],
+  ['Claude real limits: percent used, reset and spend in the window', 'dark,claude-real,tab=claude', ['41% used', '72% used', 'reported by Claude', 'so far', 'Stop asking Anthropic']],
+  ['Claude real limits that could not be read say why, keep the worked-out window and offer a retry', 'dark,claude-real-error,tab=claude', ["didn't accept Claude Code's sign-in", 'Showing the worked-out window meanwhile', 'Try again', 'worked out']],
   ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Today', 'Last 7 days', 'This month', 'resets in', '34% used', 'Weekly', '59% used', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now', 'Turn off']],
   ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '340 of 1292']],
   ['Overview has a line for each agent that is on, kept apart from the accounts', 'dark,agents', ['Coding agents', 'estimates', 'today', 'Claude Code', 'Codex']],
@@ -504,7 +506,11 @@ try {
     await click('[data-act="agents-on"]'); await wait(1400);
     check('turning Claude Code on shows it, and only it', !!$('#h-ag-claude') && !$('#h-ag-codex') && !$('[data-act="agents-on"]'));
     const claude = $('#h-ag-claude').closest('section').innerText;
-    check("Claude's window is marked as worked out, with no reported percent", /worked out/.test(claude) && !/% used/.test(claude));
+    check("Claude's window is marked as worked out, with no reported percent, and the real limits are offered", /worked out/.test(claude) && !/% used/.test(claude) && !!$('[data-act="claude-limits-on"]'));
+    await click('[data-act="claude-limits-on"]'); await wait(1400);
+    check('asking for the real limits shows percent used and drops the offer', /% used/.test($('#h-ag-claude').closest('section').innerText) && !$('[data-act="claude-limits-on"]') && !!$('[data-act="claude-limits-off"]'));
+    await click('[data-act="claude-limits-off"]'); await wait(1400);
+    check('stopping goes back to the worked-out window', !!$('[data-act="claude-limits-on"]') && !/% used/.test($('#h-ag-claude').closest('section').innerText));
     check('its costs are marked as estimates and its models listed', /≈\\$/.test(claude) && /estimate/i.test(claude) && $$('.ag-models').length === 1 && /claude-opus-5-5/.test(claude));
     await click('[data-act="tab"][data-val="codex"]');
     check('Codex is still off, on its own tab', !!$('[data-act="agents-on"][data-val="codex"]') && !$('#h-ag-codex'));
@@ -518,7 +524,7 @@ try {
     const row = $('.ag-row[data-val="claude"]'); row.click(); await wait(300);
     check('a line on the Overview opens that agent tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'claude');
     await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
-    check('Settings has a switch for each, both on', !!$('[data-set="claudeUsage"]') && $('[data-set="claudeUsage"]').checked && !!$('[data-set="codexUsage"]') && $('[data-set="codexUsage"]').checked);
+    check('Settings has a switch for each, both on, and one for the real limits, off', !!$('[data-set="claudeUsage"]') && $('[data-set="claudeUsage"]').checked && !!$('[data-set="codexUsage"]') && $('[data-set="codexUsage"]').checked && !!$('[data-set="claudeLimits"]') && !$('[data-set="claudeLimits"]').checked);
     $('[data-set="claudeUsage"]').click(); await wait(1400);
     await click('[data-act="back"]');
     check('turning Claude Code off in Settings puts its tab back to its offer, and leaves Codex', !!$('[data-act="agents-on"][data-val="claude"]') && !$('#h-ag-claude'));

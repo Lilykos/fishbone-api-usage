@@ -15,5 +15,5 @@ shot --window-size=1280,640 --screenshot=images/social-preview.png "$R/social.ht
 poster screenshot-overview.png "Both accounts at a glance" "What's left on OpenRouter and DeepSeek, and how long each lasts, side by side." "dark,deepseek,calm" 500
 poster screenshot-openrouter.png "OpenRouter, day by day" "Spend for each day, the models behind it, and how long your credits last." "light,deepseek,tab=openrouter,pin=3,scroll=tab-openrouter,calm"
 poster screenshot-deepseek.png "DeepSeek, from its balance" "DeepSeek reports only a balance. Its spend is worked out from it and marked ≈." "dark,deepseek,tab=deepseek,calm"
-poster screenshot-claude.png "Claude Code, estimated" "What it would cost at API prices, per day and per model, and when its 5-hour window resets, read from your own session files." "light,deepseek,claude,tab=claude,calm" 440
+poster screenshot-claude.png "Claude Code, estimated" "Your real 5-hour and weekly limits, and what the same usage would cost at API prices, per day and per model." "light,deepseek,claude-real,tab=claude,calm" 440
 poster screenshot-codex.png "Codex, estimated" "Cost at API prices, plus the 5-hour and weekly limits Codex reports, read from your own session files." "dark,deepseek,codex,tab=codex,calm" 440

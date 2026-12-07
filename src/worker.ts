@@ -7,6 +7,8 @@ import { buildReport, keyMayHaveRecentActivity, normalizeActivity, normalizeKeys
 import { addSnapshot, mergeDays, pruneRows, type Snapshot } from './core/history'
 import { addSnapshots, addToDays, balanceHistory, burnPerDay, daysFromSnapshots, dsStats, spentSince, describeDeepSeekError, getBalance, maskKey, DeepSeekError, type DeepSeekAccount, type DeepSeekSnapshot, type DsDays } from './core/deepseek'
 import { reportCsv } from './core/csv'
+import { fetchClaudeLimits } from './node/claude-limits'
+import type { ClaudeLimits } from './core/claude-limits'
 import { agentView, emptyState, forgetAgent, packState, unpackState, type AgentKind, type AgentState } from './core/agents'
 import { agentRoots, scanAgents } from './node/agent-scan'
 
@@ -54,6 +56,7 @@ const DEFAULT_SETTINGS: Settings = {
   bannerVivid: false,
   claudeUsage: false,
   codexUsage: false,
+  claudeLimits: false,
 }
 
 const BANNER_COLORS: readonly BannerColor[] = ['purple', 'gold', 'teal', 'rose', 'graphite']
@@ -136,6 +139,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       bannerVivid: bool('bannerVivid'),
       claudeUsage: bool('claudeUsage'),
       codexUsage: bool('codexUsage'),
+      claudeLimits: bool('claudeLimits'),
     }
   }
 
@@ -570,6 +574,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.panels.post('agents.changed', { at: Date.now() })
     })().finally(() => {
       agentScan = null
+      // Claude's limits are asked for apart from the files, so a question waiting on the Keychain never holds up the read.
+      detach(refreshClaudeLimits(false))
       if (agentAgain) {
         agentAgain = false
         detach(runAgentScan())
@@ -577,6 +583,36 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
     agentScan = run
     return run
+  }
+
+  // Claude's own limits, asked of Anthropic only while the person has said so. Held in memory: nothing about them is saved.
+  let claudeReal: ClaudeLimits | null = null
+  let claudeLimitsError: string | null = null
+  let claudeLimitsTried = 0
+  let claudeLimitsBusy: Promise<void> | null = null
+  const limitsOn = (s: Settings): boolean => s.claudeUsage && s.claudeLimits
+
+  function refreshClaudeLimits(force: boolean): Promise<void> {
+    if (claudeLimitsBusy) return claudeLimitsBusy
+    const run = (async () => {
+      if (!limitsOn(await readSettings())) return
+      // Ask at most every few minutes, unless the person asked now.
+      if (!force && Date.now() - claudeLimitsTried < 4 * 60_000) return
+      claudeLimitsTried = Date.now()
+      const r = await fetchClaudeLimits({ now: Date.now() })
+      // The answer may have come after the switch was turned off.
+      if (!limitsOn(await readSettings())) return
+      if (r.ok) { claudeReal = r.limits; claudeLimitsError = null } else claudeLimitsError = r.error
+      orca.panels.post('agents.changed', { at: Date.now() })
+    })().catch(() => { claudeLimitsError = "Couldn't read Claude's limits." }).finally(() => { claudeLimitsBusy = null })
+    claudeLimitsBusy = run
+    return run
+  }
+
+  function forgetClaudeLimits(): void {
+    claudeReal = null
+    claudeLimitsError = null
+    claudeLimitsTried = 0
   }
 
   async function rescheduleAgents(minutes: number): Promise<void> {
@@ -599,8 +635,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       agentAgain = false
       if (agentTimer) clearInterval(agentTimer)
       agentTimer = null
+      forgetClaudeLimits()
       await clearAgentStore()
     } else {
+      if (!limitsOn(settings)) forgetClaudeLimits()
+      else detach(refreshClaudeLimits(false))
       const st = await loadAgentState()
       if (await dropOffAgents(st)) await writeAgentStore(st)
       detach(runAgentScan(true))
@@ -612,14 +651,18 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('agents.get', async (): Promise<AgentsView> => {
     const on = agentsOn(await readSettings())
     const enabled = { claude: on.includes('claude'), codex: on.includes('codex') }
-    if (!on.length) return { enabled, scanning: null, scannedAt: null, error: null, agents: [] }
+    const settings = await readSettings()
+    const claudeLimits = { on: limitsOn(settings), error: limitsOn(settings) ? claudeLimitsError : null }
+    if (!on.length) return { enabled, scanning: null, scannedAt: null, error: null, agents: [], claudeLimits }
     const st = await loadAgentState()
     const now = Date.now()
-    return { enabled, scanning: agentScan ? agentProgress ?? { done: 0, total: 0 } : null, scannedAt: st.scannedAt, error: agentError, agents: on.map((k) => agentView(st, k, now)) }
+    return { enabled, scanning: agentScan ? agentProgress ?? { done: 0, total: 0 } : null, scannedAt: st.scannedAt, error: agentError, agents: on.map((k) => agentView(st, k, now, k === 'claude' && claudeLimits.on ? claudeReal : null)), claudeLimits }
   })
 
   orca.panels.handle('agents.scan', async () => {
-    if (agentsOn(await readSettings()).length) detach(runAgentScan())
+    const settings = await readSettings()
+    if (agentsOn(settings).length) detach(runAgentScan())
+    if (limitsOn(settings)) detach(refreshClaudeLimits(true))
     return { ok: true as const }
   })
 
@@ -794,6 +837,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (typeof patch.bannerVivid === 'boolean') next.bannerVivid = patch.bannerVivid
     if (typeof patch.claudeUsage === 'boolean') next.claudeUsage = patch.claudeUsage
     if (typeof patch.codexUsage === 'boolean') next.codexUsage = patch.codexUsage
+    if (typeof patch.claudeLimits === 'boolean') next.claudeLimits = patch.claudeLimits
     const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => next[k] !== current[k])
     for (const k of changed) await orca.settings.set(k, next[k])
     // Alerts re-arm only when a threshold they depend on changed.
@@ -804,7 +848,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (changed.includes('monthlyBudgetUsd')) alerts.monthlyFiredMonth = null
       await orca.storage.set('alerts', alerts as never)
     }
-    if (changed.includes('claudeUsage') || changed.includes('codexUsage')) await applyAgentSettings()
+    if (changed.includes('claudeUsage') || changed.includes('codexUsage') || changed.includes('claudeLimits')) await applyAgentSettings()
     if (changed.length > 0) {
       await updateStatusBar()
       if (changed.includes('refreshMinutes')) await reschedule()
@@ -852,7 +896,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.settings.onDidChange(({ key }) => {
     if (key === 'refreshMinutes') detach(reschedule())
-    else if (key === 'claudeUsage' || key === 'codexUsage') detach(applyAgentSettings())
+    else if (key === 'claudeUsage' || key === 'codexUsage' || key === 'claudeLimits') detach(applyAgentSettings())
     else detach(updateStatusBar())
   })
 

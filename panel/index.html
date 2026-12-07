@@ -624,6 +624,9 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
 .ag-row .an { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-row .av { font-variant-numeric: tabular-nums; }
 .ag-row .al { grid-column: 2 / -1; font-size: 12px; color: var(--fb-fg-muted); }
+.ag-ask { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--fb-border); border-radius: 8px; }
+.ag-ask b { font-size: 12.5px; }
+.ag-ask .fine { margin: 4px 0 8px; }
 .ag-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
 /* ---------- the services' logos, in their identity colours ---------- */
@@ -1562,7 +1565,7 @@ function windowHtml(w) {
   const p = Math.min(100, Math.max(0, Math.round(w.usedPercent)));
   return `<div class="win">${head(`<span class="win-pct">${p}% used</span>`)}
     <div class="meter" role="meter" aria-label="${esc(w.label)} limit used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}" aria-valuetext="${p}% used"><i class="now${p >= 90 ? ' warn' : ''}" style="width:${p}%"></i></div>
-    <div class="win-m">${reset}${w.asOf ? ' · reported ' + esc(relTime(w.asOf)) : ''}</div></div>`;
+    <div class="win-m">${reset}${w.cost != null ? ' · ≈' + esc(money(w.cost)) + ' so far' : ''}${w.asOf ? ' · reported ' + esc(relTime(w.asOf)) : ''}</div></div>`;
 }
 
 function agentCardHtml(a) {
@@ -1577,8 +1580,17 @@ function agentCardHtml(a) {
       ${cell('Tokens, 7 days', compact(a.last7d.tokens), 'Counted')}
       ${cell('Tokens, month', compact(a.month.tokens), 'Counted')}
     </div>`;
-  const wins = a.windows.length ? `<div class="ag-sec"><div class="kvl-h"><span>Limits</span><span class="kvl-tag">${a.kind === 'claude' ? 'worked out' : 'reported by Codex'}</span></div>${a.windows.map(windowHtml).join('')}
-      ${a.kind === 'claude' ? "<p class=\"fine\">Claude's own limits aren't shared with this machine, so this window is worked out from when you sent messages. Its weekly limit can't be known here.</p>" : ''}</div>` : '';
+  const inferredAll = a.windows.length > 0 && a.windows.every((w) => w.inferred);
+  const lim = state.agents && state.agents.claudeLimits;
+  // Claude only: asking Anthropic for the real limits is a choice the person makes, and what it does is said here.
+  let ask = '';
+  if (a.kind === 'claude' && lim) {
+    if (!lim.on) ask = `<div class="ag-ask"><b>Want your real limits?</b><p class="fine">This asks Anthropic how much of your 5-hour and weekly limits is used, as Orca's own usage bar does. It uses the sign-in Claude Code keeps on this machine (macOS asks before the Keychain is read), only for that request. It is never saved, logged or shown.</p><button type="button" class="btn" data-act="claude-limits-on" data-fk="claude-limits-on">Show my real limits</button></div>`;
+    else if (lim.error) ask = `<div class="notice warn" role="status"><span>${esc(said(lim.error))} Showing the worked-out window meanwhile.</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:lim">Try again</button></div>`;
+    else if (inferredAll) ask = `<p class="fine"><span class="spinner" aria-hidden="true"></span> Asking Anthropic for your limits. If macOS asks to read Claude Code's sign-in, choose Allow.</p>`;
+  }
+  const wins = a.windows.length || ask ? `<div class="ag-sec"><div class="kvl-h"><span>Limits</span><span class="kvl-tag">${!a.windows.length ? '' : inferredAll ? 'worked out' : 'reported by ' + (a.kind === 'claude' ? 'Claude' : m.name)}</span></div>${a.windows.map(windowHtml).join('')}${ask}
+      ${a.kind === 'claude' && inferredAll && !(lim && lim.on && !lim.error) ? "<p class=\"fine\">Without asking Anthropic, this window is worked out from when you sent messages, and the weekly limit can't be known.</p>" : ''}</div>` : '';
   const total = a.daily.reduce((x, d) => x + d.cost, 0);
   const bars = dsBarsHtml(a.daily.map((d) => ({ date: d.date, spent: d.cost })), 'USD');
   const perDay = bars ? `<div class="ag-sec"><div class="kvl-h"><span>Spend per day</span><span class="kvl-tag">≈${esc(money(total))} in 14 days</span></div>${bars}</div>` : '';
@@ -1601,8 +1613,8 @@ function agentTabHtml(kind) {
   if (v.scanning && !(a && a.hasData)) return prog + skelCards(`Reading ${m.name} usage`);
   const read = v.scannedAt ? `<span data-rel="${v.scannedAt}" data-prefix="Read ">Read ${esc(relTime(v.scannedAt))}</span>` : '';
   const about = `<section class="ucard" aria-labelledby="h-ag-about">${sumHead('h-ag-about', 'How this is worked out')}
-    <p class="ds-note">Read from the session files ${m.name} keeps on this machine (${m.where}). Only token counts, models and times${kind === 'codex' ? ', and the limits Codex reports,' : ''} are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.</p>
-    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button><button type="button" class="btn ghost" data-act="agents-off" data-val="${kind}" data-fk="agents-off:${kind}">Turn off</button></div>
+    <p class="ds-note">Read from the session files ${m.name} keeps on this machine (${m.where}). Only token counts, models and times${kind === 'codex' ? ', and the limits Codex reports,' : ''} are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.${kind === 'claude' && v.claudeLimits && v.claudeLimits.on ? " Your 5-hour and weekly limits are asked of Anthropic, with Claude Code's sign-in, which is used for that request and never saved." : ''}</p>
+    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button>${kind === 'claude' && v.claudeLimits && v.claudeLimits.on ? '<button type="button" class="btn ghost" data-act="claude-limits-off" data-fk="claude-limits-off">Stop asking Anthropic</button>' : ''}<button type="button" class="btn ghost" data-act="agents-off" data-val="${kind}" data-fk="agents-off:${kind}">Turn off</button></div>
     <div class="ds-foot"><span class="fine">${read}</span></div></section>`;
   return `${prog}${err}${a ? agentCardHtml(a) : ''}${about}`;
 }
@@ -1956,6 +1968,7 @@ function settingsHtml() {
     ${row('Desktop notifications', 'Also notify outside the panel', sw('notifications', 'Desktop notifications'))}`);
   const agentsGroup = group('agents', 'Claude Code and Codex', 'Estimates what they cost, and shows their limits, from the session files on this machine. Each is read only while its switch is on.', `
     ${row('Claude Code', 'Token counts, models and times only, never message text, and nothing leaves your machine. Cost is at API list prices, not your subscription.', sw('claudeUsage', 'Read Claude Code session files'))}
+    ${row("Claude's real limits", "Asks Anthropic for your 5-hour and weekly limits with Claude Code's sign-in on this machine (macOS asks before the Keychain is read). Needs Claude Code on. The sign-in is never saved, logged or shown.", sw('claudeLimits', "Show Claude's real limits"))}
     ${row('Codex', 'Token counts, models, times and the limits it reports, never message text. Cost is at API list prices, not your subscription.', sw('codexUsage', 'Read Codex session files'))}`);
   const bar = group('sb', 'Status bar', '', `
     ${row('Show today\'s spend', 'Across both accounts; hover it for each one, click it to open this panel', sw('statusBar', 'Show today\'s spend in the status bar'))}`);
@@ -2307,7 +2320,7 @@ function saveSetting(field, value) {
       if (m) { m.className = 'side set-saved'; m.textContent = 'Changes save on their own'; }
     }, 1500);
     if (field === 'includeByok' || field === 'monthlyBudgetUsd' || field === 'lowBalanceUsd') loadData(true);
-    if (field === 'claudeUsage' || field === 'codexUsage') loadAgents();
+    if (field === 'claudeUsage' || field === 'codexUsage' || field === 'claudeLimits') loadAgents();
   }).catch((e) => {
     state.notice = "Couldn't save the setting: " + said(errMsg(e)) + ' Try again.';
     render();
@@ -2369,6 +2382,8 @@ app.addEventListener('click', (e) => {
     case 'tab': if (state.tab !== v || state.view !== 'main') { state.view = 'main'; selectTab(v); } break;
     case 'agents-on': saveSetting(v + 'Usage', true); break;
     case 'agents-off': saveSetting(v + 'Usage', false); break;
+    case 'claude-limits-on': saveSetting('claudeLimits', true); break;
+    case 'claude-limits-off': saveSetting('claudeLimits', false); break;
     case 'agents-scan': req('agents.scan').then(loadAgents, loadAgents); break;
     case 'range':
       if (state.range !== v) { state.range = v; state.pin = null; state.hover = null; state.model = null; savePrefs(); loadData(); }
@@ -2643,8 +2658,10 @@ function makeMock() {
   let orOn = !has('setup') && !has('ds-only');
   const settings = { refreshMinutes: 15, lowBalanceUsd: 10, dailyBudgetUsd: 0, monthlyBudgetUsd: has('budget') ? 25 : 0, notifications: true, statusBar: true, includeByok: true, bannerStyle: has('coloured') ? 'coloured' : 'quiet', bannerColor: (location.hash.match(/(?:^#|,)banner=([a-z]+)/) || [])[1] || 'purple', bannerVivid: has('vivid') };
   // Claude Code and Codex: #agents starts with them on; #agents-scanning shows the first read in progress.
-  settings.claudeUsage = flags.some((f) => f === 'claude' || f.startsWith('agents'));
+  settings.claudeUsage = flags.some((f) => f === 'claude' || f.startsWith('claude-real') || f.startsWith('agents'));
   settings.codexUsage = flags.some((f) => f === 'codex' || f.startsWith('agents'));
+  // #claude-real: Claude's own limits are being asked for and came back; #claude-real-error: they could not be read.
+  settings.claudeLimits = flags.some((f) => f.startsWith('claude-real'));
   const agentsMock = () => {
     const days = (vals) => vals.map((c, i) => ({ date: addDays(today, -(vals.length - 1 - i)), cost: c, tokens: Math.round(c * 3.4e6) }));
     const sp = (cost, tok) => ({ cost, tokens: tok, unpriced: 0 });
@@ -2660,9 +2677,13 @@ function makeMock() {
       windows: [{ label: '5-hour', minutes: 300, usedPercent: 34, resetsAt: Date.now() + (1 * 60 + 40) * 60e3, active: true, inferred: false, cost: null, asOf: Date.now() - 4 * 60e3 }, { label: 'Weekly', minutes: 10080, usedPercent: 59, resetsAt: Date.now() + 3.4 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 4 * 60e3 }] };
     if (has('agents-low')) codex.windows[0].usedPercent = 93;
     if (has('agents-none')) { codex.hasData = false; codex.windows = []; codex.today = sp(0, 0); }
+    if (settings.claudeLimits && !has('claude-real-error')) claude.windows = [
+      { label: '5-hour', minutes: 300, usedPercent: 41, resetsAt: Date.now() + (2 * 60 + 12) * 60e3, active: true, inferred: false, cost: 9.46, asOf: Date.now() - 2 * 60e3 },
+      { label: 'Weekly', minutes: 10080, usedPercent: 72, resetsAt: Date.now() + 2.6 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 2 * 60e3 },
+    ];
     const enabled = { claude: !!settings.claudeUsage, codex: !!settings.codexUsage };
     const any = enabled.claude || enabled.codex;
-    return { enabled, scanning: any && has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: any ? Date.now() - 90e3 : null, error: null, agents: [enabled.claude && claude, enabled.codex && codex].filter(Boolean) };
+    return { enabled, scanning: any && has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: any ? Date.now() - 90e3 : null, error: null, agents: [enabled.claude && claude, enabled.codex && codex].filter(Boolean), claudeLimits: { on: !!settings.claudeLimits, error: settings.claudeLimits && has('claude-real-error') ? "Anthropic didn't accept Claude Code's sign-in. Use Claude Code once so it renews, then try again." : null } };
   };
   const clampSettings = (p) => {
     const out = {};
@@ -2673,7 +2694,7 @@ function makeMock() {
     if ('bannerStyle' in p && BANNER_STYLES.some(([v]) => v === p.bannerStyle)) out.bannerStyle = p.bannerStyle;
     if ('bannerColor' in p && BANNER_COLORS.some(([v]) => v === p.bannerColor)) out.bannerColor = p.bannerColor;
     if ('bannerVivid' in p) out.bannerVivid = !!p.bannerVivid;
-    ['notifications', 'statusBar', 'includeByok', 'claudeUsage', 'codexUsage'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
+    ['notifications', 'statusBar', 'includeByok', 'claudeUsage', 'codexUsage', 'claudeLimits'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
     return out;
   };
 

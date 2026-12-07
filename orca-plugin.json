@@ -37,8 +37,8 @@
     },
     {
       "path": "images/screenshot-claude.png",
-      "alt": "The Claude Code tab, light: estimated cost today, 7 days and this month, the 5-hour window and when it resets, spend per day and models",
-      "caption": "Claude Code, estimated",
+      "alt": "The Claude Code tab, light: real 5-hour and weekly limits with percent used and reset times, estimated cost today, 7 days and this month, spend per day",
+      "caption": "Claude Code, with your real limits",
       "theme": "light"
     },
     {
@@ -170,6 +170,13 @@
         "key": "claudeUsage",
         "title": "Read Claude Code usage",
         "description": "Reads the session files Claude Code keeps on this machine (token counts, models and times, never message text) to estimate what it costs at API prices and when its 5-hour window resets. Nothing leaves your machine.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "claudeLimits",
+        "title": "Show Claude's real limits",
+        "description": "Asks Anthropic how much of your Claude 5-hour and weekly limits is used, the way Orca's own usage bar does. It uses the sign-in Claude Code keeps on this machine (macOS asks before the Keychain is read), only for that request: it is never saved, logged or shown. Needs Read Claude Code usage.",
         "type": "boolean",
         "default": false
       },

@@ -799,3 +799,78 @@ test('with a setting already on, its files are read when the worker starts', asy
     assert.equal(costOfAgent(view, 'codex'), 1)
   })
 })
+
+// ---- Claude's real limits, asked of Anthropic only when switched on ----
+
+async function untilLimits(worker: { request: (n: string, i?: unknown) => Promise<unknown> }, done: (v: AgentsReply & { claudeLimits: { on: boolean; error: string | null } }) => boolean) {
+  for (let i = 0; i < 200; i++) {
+    const v = (await worker.request('agents.get')) as AgentsReply & { claudeLimits: { on: boolean; error: string | null } }
+    if (done(v)) return v
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  throw new Error('the limits never came')
+}
+type Win = { inferred: boolean; usedPercent: number | null }
+const claudeWins = (v: AgentsReply) => ((v.agents.find((a) => a.kind === 'claude') as unknown as { windows: Win[] }).windows)
+
+test("Claude's real limits are not asked for until switched on, and are worked out in the meantime", async () => {
+  await withAgentFiles(async () => {
+    const urls: string[] = []
+    const f = (async (u: string) => { urls.push(String(u)); return new Response('{}') }) as unknown as typeof fetch
+    await withFetch(f, async () => {
+      const { worker } = await connected()
+      await worker.request('settings.set', { claudeUsage: true })
+      const v = await untilScanned(worker, 1)
+      assert.deepEqual((v as unknown as { claudeLimits: unknown }).claudeLimits, { on: false, error: null })
+      assert.equal(claudeWins(v)[0].inferred, true)
+      assert.equal(urls.filter((u) => u.includes('anthropic')).length, 0)
+    })
+  })
+})
+
+test("with it switched on, Claude's limits come from Anthropic, using the sign-in from Claude Code, and go when it is off", async () => {
+  await withAgentFiles(async () => {
+    const dir = join(process.env.HOME as string, '.claude')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() + 3_600_000 } }))
+    const calls: { url: string; auth: string | null }[] = []
+    let status = 200
+    const f = (async (u: string, init?: RequestInit) => {
+      if (!String(u).includes('anthropic')) return new Response('{}')
+      calls.push({ url: String(u), auth: new Headers(init?.headers).get('authorization') })
+      return new Response(JSON.stringify({ five_hour: { utilization: 25, resets_at: new Date(Date.now() + 3_600_000).toISOString() }, seven_day: { utilization: 50, resets_at: new Date(Date.now() + 86_400_000).toISOString() } }), { status })
+    }) as unknown as typeof fetch
+    await withFetch(f, async () => {
+      const { host, worker } = await connected()
+      await worker.request('settings.set', { claudeUsage: true, claudeLimits: true })
+      let v = await untilLimits(worker, (x) => x.agents.length === 1 && claudeWins(x)[0]?.inferred === false)
+      assert.equal(claudeWins(v)[0].usedPercent, 25)
+      assert.equal(v.claudeLimits.error, null)
+      assert.deepEqual(calls.map((c) => c.url), ['https://api.anthropic.com/api/oauth/usage'])
+      assert.equal(calls[0].auth, 'Bearer tok')
+      // The sign-in is never saved.
+      assert.ok(!JSON.stringify(host.data()).includes('tok"') && !JSON.stringify(host.data().storage).includes('Bearer'))
+      // Switching it off goes back to the worked-out window.
+      await worker.request('settings.set', { claudeLimits: false })
+      v = (await worker.request('agents.get')) as typeof v
+      assert.equal(v.claudeLimits.on, false)
+      assert.equal(claudeWins(v)[0].inferred, true)
+    })
+  })
+})
+
+test("when Anthropic turns the sign-in down, the panel is told why and keeps the worked-out window", async () => {
+  await withAgentFiles(async () => {
+    const dir = join(process.env.HOME as string, '.claude')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() + 3_600_000 } }))
+    const f = (async (u: string) => (String(u).includes('anthropic') ? new Response('{}', { status: 401 }) : new Response('{}'))) as unknown as typeof fetch
+    await withFetch(f, async () => {
+      const { worker } = await connected()
+      await worker.request('settings.set', { claudeUsage: true, claudeLimits: true })
+      const v = await untilLimits(worker, (x) => x.claudeLimits.error !== null)
+      assert.match(v.claudeLimits.error as string, /Claude Code/)
+      assert.equal(claudeWins(v)[0].inferred, true)
+    })
+  })
+})

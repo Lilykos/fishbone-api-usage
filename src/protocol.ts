@@ -224,6 +224,8 @@ export interface Settings {
   claudeUsage: boolean
   /** Read the Codex session files on this machine to estimate what it costs and show its limits. Off until asked for. */
   codexUsage: boolean
+  /** Ask Anthropic for Claude's real 5-hour and weekly limits, with Claude Code's sign-in on this machine. Off until asked for; needs claudeUsage. */
+  claudeLimits: boolean
 }
 
 /** Claude Code and Codex usage read from this machine's session files. Each is read only when its own setting is on. */
@@ -236,6 +238,8 @@ export interface AgentsView {
   error: string | null
   /** One view for each agent that is on. */
   agents: AgentView[]
+  /** Whether Claude's own limits are being asked for, and why they could not be read, if so. */
+  claudeLimits: { on: boolean; error: string | null }
 }
 
 declare module 'orca' {
