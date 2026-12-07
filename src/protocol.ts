@@ -230,7 +230,7 @@ export interface Settings {
 export interface AgentsView {
   /** Which agents are being read. */
   enabled: { claude: boolean; codex: boolean }
-  /** Set while the session files are being read; the first read of a long history takes a minute or so. */
+  /** Set while the session files are being read, in bytes read and bytes to read; the first read of a long history takes a minute or so. */
   scanning: { done: number; total: number } | null
   scannedAt: number | null
   error: string | null

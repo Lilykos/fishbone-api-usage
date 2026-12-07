@@ -1667,7 +1667,7 @@ function agentTabHtml(kind) {
       <button type="button" class="btn primary" data-act="agents-on" data-val="${kind}" data-fk="agents-on:${kind}">Turn on</button>
       <p class="fine">Only token counts, models and times are read, never message text, and nothing leaves your machine. The cost is an estimate at list prices, not your subscription bill. You can turn it off any time and what was read is forgotten.</p></div></section>`;
   const a = v.agents.find((x) => x.kind === kind);
-  const prog = v.scanning ? `<div class="notice" role="status"><span><span class="spinner" aria-hidden="true"></span> Reading your session files${v.scanning.total ? ` (${v.scanning.done} of ${v.scanning.total})` : ''}. The first read of a long history takes a minute or so; the numbers fill in as it goes.</span></div>` : '';
+  const prog = v.scanning ? `<div class="notice" role="status"><span><span class="spinner" aria-hidden="true"></span> Reading your session files${v.scanning.total ? ` (${Math.min(99, Math.floor((v.scanning.done / v.scanning.total) * 100))}%)` : ''}. The first read of a long history takes a minute or so; the numbers fill in as it goes.</span></div>` : '';
   const err = v.error ? `<div class="notice warn" role="status"><span>${esc(said(v.error))}</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:err">Try again</button></div>` : '';
   if (v.scanning && !(a && a.hasData)) return prog + skelCards(`Reading ${m.name} usage`);
   const read = v.scannedAt ? `<span data-rel="${v.scannedAt}" data-prefix="Read ">Read ${esc(relTime(v.scannedAt))}</span>` : '';
@@ -1679,7 +1679,11 @@ function agentTabHtml(kind) {
 }
 
 async function loadAgents() {
-  try { state.agents = await req('agents.get'); state.agentsErr = null; } catch (e) { state.agentsErr = errMsg(e); }
+  try { state.agents = await req('agents.get'); state.agentsErr = null; } catch (e) {
+    state.agentsErr = errMsg(e);
+    // A failed read must not leave an old "Reading…" notice on screen.
+    if (state.agents && state.agents.scanning) state.agents = { ...state.agents, scanning: null };
+  }
   render();
 }
 
@@ -2926,6 +2930,8 @@ else if (TABS.some(([id]) => id === hashTab)) state.tab = hashTab;
 host().on('report.changed', () => { if (state.status && state.status.configured) loadData(true); });
 // The worker reads the session files in the background; a long first read sends many of these, so they are batched.
 let agentsTimer = 0;
+// While the files are being read, ask again every few seconds as well: one missed update must not leave the notice stuck.
+setInterval(() => { if (state.agents && state.agents.scanning) loadAgents(); }, 3000);
 host().on('agents.changed', () => { if (agentsTimer) return; agentsTimer = setTimeout(() => { agentsTimer = 0; loadAgents(); }, 1200); });
 // Reset times count down: keep the Agents tab fresh while it is open (not while a field has focus).
 setInterval(() => { const a = document.activeElement; if (state.agents && (state.tab === 'claude' || state.tab === 'codex') && state.agents.enabled[state.tab] && state.view === 'main' && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render(); }, 60000);

@@ -154,3 +154,22 @@ test('the bookmark of a file that is gone is dropped, and the others are kept', 
     f.done()
   }
 })
+
+test('progress counts bytes, reaches the total, and the work is read in small pieces', async () => {
+  const f = fixture()
+  try {
+    // About 3 MB of one session: more than one read piece.
+    let body = ''
+    for (let i = 0; i < 6000; i++) body += assistant(`msg-${i}`, '2026-12-05T08:00:00Z', 1000, 10)
+    writeFileSync(join(f.claude, 'big.jsonl'), body)
+    const seen: [number, number][] = []
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: f.roots, onProgress: (done, total) => { seen.push([done, total]) } })
+    assert.ok(seen.length >= 1)
+    assert.ok(seen.every(([d, t]) => d <= t && t === body.length), 'never more than the total, which is the bytes to read')
+    assert.deepEqual(seen.at(-1), [body.length, body.length])
+    assert.equal(agentView(st, 'claude', NOW).today.cost, 6000 * (1000 * 2 + 10 * 10) / 1e6)
+  } finally {
+    f.done()
+  }
+})

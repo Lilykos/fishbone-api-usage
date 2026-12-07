@@ -44,7 +44,8 @@ async function listJsonl(dir: string, out: Found[], minMtime: number): Promise<v
   }
 }
 
-const CHUNK = 16 * 1024 * 1024
+// Small enough that the worker answers the panel between chunks: a big chunk of dense lines can keep it busy for seconds.
+const CHUNK = 1024 * 1024
 const LF = 0x0a
 const USAGE = Buffer.from('"usage":{')
 const TOKEN_COUNT = Buffer.from('"token_count"')
@@ -58,7 +59,7 @@ export interface ScanOptions {
   kinds?: AgentKind[]
   /** Files not seen before are read only when touched within this many days. */
   maxAgeDays?: number
-  /** Called now and then with the state so far, so the panel can show numbers while a long first scan runs. */
+  /** Called every half second or so with the bytes read so far and the bytes to read in all, so the panel can show progress while a long first scan runs. */
   onProgress?: (done: number, total: number) => void | Promise<void>
 }
 
@@ -81,6 +82,15 @@ export async function scanAgents(state: AgentState, opts: ScanOptions): Promise<
   }
   const seen = new Seen(state.seen)
   let touched = 0
+  // Progress counts bytes, not files: a handful of huge session files are most of a first read.
+  const total = found.reduce((sum, { f }) => { const o = state.files[pathKey(f.path)]?.o ?? 0; return sum + (f.size > o ? f.size - o : f.size) }, 0)
+  let done = 0
+  let reported = 0
+  const report = async (force: boolean): Promise<void> => {
+    if (!opts.onProgress || (!force && Date.now() - reported < 500)) return
+    reported = Date.now()
+    await opts.onProgress(Math.min(done, total), total)
+  }
   for (let i = 0; i < found.length; i++) {
     const { f, kind } = found[i]
     const key = pathKey(f.path)
@@ -89,20 +99,21 @@ export async function scanAgents(state: AgentState, opts: ScanOptions): Promise<
     state.files[key] = st
     if (f.size > st.o) {
       try {
-        await readNew(f.path, f.size, st, state, seen)
+        await readNew(f.path, f.size, st, state, seen, async (n) => { done += n; await report(false) })
         touched++
       } catch { /* unreadable for now: try again next time */ }
     }
-    if (opts.onProgress && (i % 20 === 19 || i === found.length - 1)) await opts.onProgress(i + 1, found.length)
+    await report(false)
     await yieldNow()
   }
+  await report(true)
   state.seen = seen.flat(now)
   state.scannedAt = now
   prune(state, now)
   return touched
 }
 
-async function readNew(path: string, size: number, st: FileState, state: AgentState, seen: InstanceType<typeof Seen>): Promise<void> {
+async function readNew(path: string, size: number, st: FileState, state: AgentState, seen: InstanceType<typeof Seen>, onBytes: (n: number) => Promise<void>): Promise<void> {
   const fh = await open(path, 'r')
   try {
     let pos = st.o
@@ -113,6 +124,7 @@ async function readNew(path: string, size: number, st: FileState, state: AgentSt
       const { bytesRead } = await fh.read(chunk, 0, want, pos)
       if (bytesRead === 0) break
       pos += bytesRead
+      await onBytes(bytesRead)
       const buf = carry.length ? Buffer.concat([carry, chunk.subarray(0, bytesRead)]) : chunk.subarray(0, bytesRead)
       const end = buf.lastIndexOf(LF) + 1
       // buf starts at st.o (any carried-over bytes are the unfinished line that began there).

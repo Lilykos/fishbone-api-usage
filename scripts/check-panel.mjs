@@ -124,7 +124,7 @@ const views = [
   ['Claude limits still being asked for say so, and what to do if macOS asks', 'dark,claude-limits-pending,tab=claude', ['Asking Anthropic for your limits', 'choose Allow', 'worked out']],
   ['Claude limits that could not be read say why, keep a worked-out window and offer a retry', 'dark,claude-limits-error,tab=claude', ["didn't accept Claude Code's sign-in", 'worked out from your messages', 'Try again', 'worked out']],
   ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Today', 'Last 7 days', 'This month', 'resets in', '34% used', 'Weekly', '59% used', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now', 'Turn off']],
-  ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '340 of 1292']],
+  ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '(26%)']],
   ['Overview shows all four sources and one total of everything', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', 'Claude Code', 'Codex', '41%', '5-hour', 'Weekly', 'Everything', 'Adds up OpenRouter, DeepSeek, Claude Code and Codex', 'at API list prices', 'not your subscription']],
   ['Overview with an agent switched off still has its card', 'dark,deepseek', ['Claude Code', 'Codex', 'Switched off']],
   ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],

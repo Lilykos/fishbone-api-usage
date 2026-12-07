@@ -548,6 +548,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const run = (async () => {
       const st = await loadAgentState()
+      const began = Date.now()
       try {
         agentError = null
         await scanAgents(st, {
@@ -567,6 +568,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         orca.log(`agent scan failed: ${e instanceof Error ? e.message : 'error'}`)
       }
       agentProgress = null
+      // A long first read is worth a line in the log, so a slow one can be told from a stuck one.
+      if (Date.now() - began > 5000) orca.log(`read the session files in ${Math.round((Date.now() - began) / 1000)}s`)
       await dropOffAgents(st)
       await save(st, true)
       orca.panels.post('agents.changed', { at: Date.now() })
