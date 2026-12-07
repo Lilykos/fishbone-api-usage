@@ -7,7 +7,7 @@ import { buildReport, keyMayHaveRecentActivity, normalizeActivity, normalizeKeys
 import { addSnapshot, mergeDays, pruneRows, type Snapshot } from './core/history'
 import { addSnapshots, addToDays, balanceHistory, burnPerDay, daysFromSnapshots, dsStats, spentSince, describeDeepSeekError, getBalance, maskKey, DeepSeekError, type DeepSeekAccount, type DeepSeekSnapshot, type DsDays } from './core/deepseek'
 import { reportCsv } from './core/csv'
-import { agentView, emptyState, forgetAgent, type AgentKind, type AgentState } from './core/agents'
+import { agentView, emptyState, forgetAgent, packState, unpackState, type AgentKind, type AgentState } from './core/agents'
 import { agentRoots, scanAgents } from './node/agent-scan'
 
 const MGMT_KEY = 'mgmtKey'
@@ -489,8 +489,36 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** Bumped when both are turned off, so a scan still running then cannot save what it read. */
   let agentEpoch = 0
 
+  // Orca keeps a value up to 256 KB, so the state is saved in pieces: agentState says how many, agentState.0, .1, ... hold them.
+  async function readAgentStore(): Promise<AgentState | null> {
+    const head = (await orca.storage.get(AGENT_STORE)) as { parts?: unknown } | null
+    if (!head || typeof head.parts !== 'number') return null
+    const parts: string[] = []
+    for (let i = 0; i < head.parts; i++) {
+      const part = await orca.storage.get(`${AGENT_STORE}.${i}`)
+      if (typeof part !== 'string') return null
+      parts.push(part)
+    }
+    return unpackState(parts)
+  }
+
+  async function writeAgentStore(st: AgentState): Promise<void> {
+    const before = (await orca.storage.get(AGENT_STORE)) as { parts?: unknown } | null
+    const parts = packState(st)
+    for (let i = 0; i < parts.length; i++) await orca.storage.set(`${AGENT_STORE}.${i}`, parts[i] as never)
+    await orca.storage.set(AGENT_STORE, { parts: parts.length } as never)
+    // A state that shrank leaves pieces behind.
+    for (let i = parts.length; i < (typeof before?.parts === 'number' ? before.parts : 0); i++) await orca.storage.delete(`${AGENT_STORE}.${i}`)
+  }
+
+  async function clearAgentStore(): Promise<void> {
+    const head = (await orca.storage.get(AGENT_STORE)) as { parts?: unknown } | null
+    for (let i = 0; i < (typeof head?.parts === 'number' ? head.parts : 0); i++) await orca.storage.delete(`${AGENT_STORE}.${i}`)
+    await orca.storage.delete(AGENT_STORE)
+  }
+
   function loadAgentState(): Promise<AgentState> {
-    agentLoad ??= load<AgentState | null>(AGENT_STORE, null).then((stored) => (stored && stored.v === 1 ? stored : emptyState()))
+    agentLoad ??= readAgentStore().then((stored) => stored ?? emptyState())
     return agentLoad
   }
 
@@ -514,7 +542,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       // A long first read saves now and then, not after every batch of files.
       if (!force && Date.now() - savedAt < 10_000) return
       savedAt = Date.now()
-      await orca.storage.set(AGENT_STORE, st as never)
+      await writeAgentStore(st)
     }
     const run = (async () => {
       const st = await loadAgentState()
@@ -571,10 +599,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       agentAgain = false
       if (agentTimer) clearInterval(agentTimer)
       agentTimer = null
-      await orca.storage.delete(AGENT_STORE)
+      await clearAgentStore()
     } else {
       const st = await loadAgentState()
-      if (await dropOffAgents(st)) await orca.storage.set(AGENT_STORE, st as never)
+      if (await dropOffAgents(st)) await writeAgentStore(st)
       detach(runAgentScan(true))
       await rescheduleAgents(settings.refreshMinutes)
     }
@@ -832,7 +860,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   detach(reschedule())
   // Read the session files on start, if they are being read at all.
   // With both off, nothing from an earlier read is kept.
-  detach(readSettings().then((s) => (agentsOn(s).length ? runAgentScan() : orca.storage.delete(AGENT_STORE))))
+  detach(readSettings().then((s) => (agentsOn(s).length ? runAgentScan() : clearAgentStore())))
   // Refresh on start so the status bar is current, but only when the cache is older than a minute.
   detach(load<Meta>('meta', EMPTY_META).then(async (meta) => {
     if (!(await anyAccount())) return

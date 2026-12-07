@@ -7,7 +7,7 @@ import { open, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 // @ts-ignore node typings are not shipped with Orca's types
 import { join } from 'node:path'
-import { Seen, addEvent, codexStep, parseClaude, prune, type AgentKind, type AgentState, type FileState } from '../core/agents'
+import { Seen, addEvent, codexStep, parseClaude, pathKey, prune, type AgentKind, type AgentState, type FileState } from '../core/agents'
 
 declare const process: { env: Record<string, string | undefined> }
 declare const Buffer: any
@@ -70,18 +70,23 @@ export async function scanAgents(state: AgentState, opts: ScanOptions): Promise<
   for (const kind of opts.kinds ?? (['claude', 'codex'] as const)) {
     const list: Found[] = []
     for (const root of opts.roots[kind]) await listJsonl(root, list, 0)
+    const listed = new Set<string>()
     for (const f of list) {
-      const known = state.files[f.path]
+      listed.add(pathKey(f.path))
+      const known = state.files[pathKey(f.path)]
       if (known ? f.size !== known.o : f.mtimeMs >= minMtime) found.push({ f, kind })
     }
+    // Files that are gone (Claude Code clears old transcripts) need no bookmark. Nothing is dropped when no file was listed at all.
+    if (list.length) for (const [k, v] of Object.entries(state.files)) if (v.k === kind && !listed.has(k)) delete state.files[k]
   }
   const seen = new Seen(state.seen)
   let touched = 0
   for (let i = 0; i < found.length; i++) {
     const { f, kind } = found[i]
-    const st: FileState = state.files[f.path] ?? { k: kind, o: 0 }
+    const key = pathKey(f.path)
+    const st: FileState = state.files[key] ?? { k: kind, o: 0 }
     if (f.size < st.o) { st.o = 0; delete st.p; delete st.m }
-    state.files[f.path] = st
+    state.files[key] = st
     if (f.size > st.o) {
       try {
         await readNew(f.path, f.size, st, state, seen)

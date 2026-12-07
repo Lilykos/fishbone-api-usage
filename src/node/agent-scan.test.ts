@@ -135,3 +135,22 @@ test('only the agents asked for are read', async () => {
     f.done()
   }
 })
+
+test('the bookmark of a file that is gone is dropped, and the others are kept', async () => {
+  const f = fixture()
+  try {
+    const a = join(f.claude, 'a.jsonl'), b = join(f.claude, 'b.jsonl')
+    writeFileSync(a, assistant('msg-1', '2026-12-05T08:00:00Z', 1_000_000, 0))
+    writeFileSync(b, assistant('msg-2', '2026-12-05T09:00:00Z', 1_000_000, 0))
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: f.roots })
+    assert.equal(Object.keys(st.files).length, 2)
+    rmSync(a)
+    await scanAgents(st, { now: NOW, roots: f.roots })
+    assert.equal(Object.keys(st.files).length, 1)
+    // The money already counted stays.
+    assert.equal(agentView(st, 'claude', NOW).today.cost, 4)
+  } finally {
+    f.done()
+  }
+})

@@ -763,7 +763,7 @@ test('Claude Code and Codex usage is off until asked for: nothing is read', asyn
 test('each agent is read only when its own setting is on, and forgotten when it goes off', async () => {
   await withAgentFiles(async () => {
     const { host, worker } = await connected()
-    const stored = () => JSON.stringify((host.data().storage as Record<string, unknown>).agentState)
+    const stored = () => JSON.stringify(Object.entries(host.data().storage as Record<string, unknown>).filter(([k]) => k.startsWith('agentState')))
     await worker.request('settings.set', { claudeUsage: true })
     let view = await untilScanned(worker, 1)
     assert.deepEqual(view.enabled, { claude: true, codex: false })
@@ -786,7 +786,7 @@ test('each agent is read only when its own setting is on, and forgotten when it 
     // Both off: nothing is kept at all.
     await worker.request('settings.set', { codexUsage: false })
     assert.deepEqual(((await worker.request('agents.get')) as AgentsReply).enabled, { claude: false, codex: false })
-    assert.equal((host.data().storage as Record<string, unknown>).agentState, undefined)
+    assert.deepEqual(Object.keys(host.data().storage as Record<string, unknown>).filter((k) => k.startsWith('agentState')), [])
   })
 })
 

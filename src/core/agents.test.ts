@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { Seen, addEvent, agentView, claudeWindow, codexStep, codexWindows, costOf, emptyState, forgetAgent, hash32, normalizeModel, parseClaude, priceOf, prune, type FileState } from './agents'
+import { Seen, addEvent, agentView, claudeWindow, codexStep, codexWindows, costOf, emptyState, forgetAgent, hash32, packState, pathKey, unpackState, normalizeModel, parseClaude, priceOf, prune, type FileState } from './agents'
 
 const NOW = Date.parse('2026-12-05T12:00:00Z')
 const H = 3_600_000
@@ -163,4 +163,23 @@ test('forgetting one agent leaves the other as it was', () => {
   assert.equal(st.limits, null)
   assert.deepEqual(st.files, {})
   assert.equal(forgetAgent(st, 'codex'), false)
+})
+
+test('a big state is saved in pieces that each fit in what Orca keeps, and comes back whole', () => {
+  const st = emptyState()
+  // Far more session files than anyone has: with full paths this was over 600 KB.
+  for (let i = 0; i < 6000; i++) st.files[pathKey(`/Users/someone/.claude/projects/-Users-someone-code-project-${i % 40}/${i}-aaaa-bbbb-cccc-dddddddddddd.jsonl`)] = { k: i % 3 ? 'claude' : 'codex', o: 1_000_000 + i, p: [i, i, i] }
+  const parts = packState(st)
+  assert.ok(parts.length > 1)
+  // Quotes are escaped when a piece is saved, so measure what is saved.
+  for (const p of parts) assert.ok(JSON.stringify(p).length < 262_144 / 1.2)
+  assert.deepEqual(unpackState(parts), st)
+  assert.equal(unpackState(parts.slice(1)), null)
+  assert.equal(unpackState([]), null)
+})
+
+test('file keys differ for different paths and stay short', () => {
+  assert.notEqual(pathKey('/a/b/1.jsonl'), pathKey('/a/b/2.jsonl'))
+  assert.equal(pathKey('/a/b/1.jsonl'), pathKey('/a/b/1.jsonl'))
+  assert.ok(pathKey('/Users/someone/.claude/projects/p/abc.jsonl').length <= 16)
 })

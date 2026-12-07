@@ -91,6 +91,27 @@ export function hash32(s: string): number {
   return h >>> 0
 }
 
+/** A short key for a session file's path: the state is kept in small pieces, and full paths made it too big. */
+export const pathKey = (path: string): string => hash32(path).toString(36) + '.' + hash32(`${path.length}:${path.split('').reverse().join('')}`).toString(36)
+
+/** Orca keeps a value up to 256 KB, so the state is saved in pieces well under that. */
+const PART_CHARS = 90_000
+export function packState(state: AgentState): string[] {
+  const s = JSON.stringify(state)
+  const parts: string[] = []
+  for (let i = 0; i < s.length; i += PART_CHARS) parts.push(s.slice(i, i + PART_CHARS))
+  return parts
+}
+/** The state from its pieces, or null when they do not make a whole one. */
+export function unpackState(parts: string[]): AgentState | null {
+  try {
+    const o = JSON.parse(parts.join('')) as AgentState
+    return o && o.v === 1 && o.days && o.files ? o : null
+  } catch {
+    return null
+  }
+}
+
 const int = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 
@@ -149,7 +170,7 @@ export function codexStep(st: FileState, line: unknown): CodexStep {
   if (d.some((x) => x < 0) || d[0] + d[2] === 0) return { event: null, limits }
   const cached = Math.min(d[1], d[0])
   const tokens: Tokens = { input: d[0] - cached, cacheRead: cached, cacheWrite5m: 0, cacheWrite1h: 0, output: d[2] }
-  return { event: { t, date: new Date(t).toISOString().slice(0, 10), model: st.m || 'unknown', tokens, key: hash32(`${o.timestamp}|${cur[0]}|${cur[1]}|${cur[2]}`) }, limits }
+  return { event: { t, date: new Date(t).toISOString().slice(0, 10), model: st.m || 'unknown', tokens, key: null }, limits }
 }
 
 // ---- folding events into the state ----
