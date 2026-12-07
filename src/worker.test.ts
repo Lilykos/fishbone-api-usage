@@ -832,8 +832,17 @@ test('OMP is read from its session files, and the spend that went through OpenRo
   })
 })
 
-test('an OpenCode Go key is checked, kept as a secret, never given back, and the meters show on OpenCode', async () => {
+test("OpenCode Go limits are asked with the sign-in OpenCode keeps, which is never stored or given to the panel", async () => {
+  // @ts-ignore node:sqlite has no typings here
+  const sqlite: any = await import('node:sqlite').catch(() => null)
+  if (!sqlite) return
   await withAgentFiles(async () => {
+    const data = join(process.env.HOME as string, '.local', 'share', 'opencode')
+    mkdirSync(data, { recursive: true })
+    const db = new sqlite.DatabaseSync(join(data, 'opencode.db'))
+    db.exec('CREATE TABLE credential (id text primary key, integration_id text, label text, value text, active integer, time_created integer, time_updated integer)')
+    db.prepare('INSERT INTO credential VALUES (?, ?, ?, ?, ?, ?, ?)').run('c', 'opencode', 'Personal', JSON.stringify({ type: 'oauth', access: 'GO-SECRET', refresh: 'RT-SECRET', expires: Date.now() + 3_600_000 }), 1, 1, 1)
+    db.close()
     const calls: { url: string; auth: string | null }[] = []
     let status = 200
     const f = (async (u: string, init?: RequestInit) => {
@@ -843,27 +852,27 @@ test('an OpenCode Go key is checked, kept as a secret, never given back, and the
     }) as unknown as typeof fetch
     await withFetch(f, async () => {
       const { host, worker } = await connected()
+      type V = { go: { error: string | null; none: boolean }; present: Record<string, boolean>; agents: { kind: string; windows: { label: string; usedPercent: number }[] }[] }
+      // No Go subscription on this account: nothing to show, and no error either.
+      status = 403
       await worker.request('settings.set', { opencodeUsage: true })
-      // A rejected key is not kept.
-      status = 401
-      const bad = (await worker.request('opencode.connect', { apiKey: 'GO-SECRET' })) as { ok: boolean; error?: string }
-      assert.equal(bad.ok, false)
-      assert.ok(!(bad.error ?? '').includes('GO-SECRET'))
-      assert.equal(((await worker.request('agents.get')) as { go: { connected: boolean } }).go.connected, false)
+      await worker.request('agents.scan')
+      await new Promise((r) => setTimeout(r, 150))
+      const none = (await worker.request('agents.get')) as unknown as V
+      assert.equal(none.go.none, true)
+      assert.equal(none.go.error, null)
       status = 200
-      assert.deepEqual(await worker.request('opencode.connect', { apiKey: 'GO-SECRET' }), { ok: true })
+      await worker.request('agents.scan')
+      await new Promise((r) => setTimeout(r, 150))
       assert.equal(calls.at(-1)?.url, 'https://opencode.ai/inference/go/v1/usage')
       assert.equal(calls.at(-1)?.auth, 'Bearer GO-SECRET')
-      const v = (await worker.request('agents.get')) as unknown as { go: { connected: boolean; error: string | null }; present: Record<string, boolean>; agents: { kind: string; windows: { label: string; usedPercent: number }[] }[] }
-      assert.equal(v.go.connected, true)
-      assert.equal(v.present.opencode, true, 'a connected key gives OpenCode its tab even without a database')
+      const v = (await worker.request('agents.get')) as unknown as V
+      assert.equal(v.go.none, false)
       assert.deepEqual(v.agents.find((a) => a.kind === 'opencode')?.windows.map((w) => [w.label, w.usedPercent]), [['5-hour', 30], ['Weekly', 10], ['Monthly', 5]])
-      // The key is in the secret store only, and not in anything the panel can read.
-      assert.ok(!JSON.stringify(v).includes('GO-SECRET'))
-      assert.ok(!JSON.stringify(host.data().storage).includes('GO-SECRET'))
-      await worker.request('opencode.disconnect')
-      const after = (await worker.request('agents.get')) as { go: { connected: boolean } }
-      assert.equal(after.go.connected, false)
+      // The token is not in anything the panel can read, nor in what the plugin stores.
+      assert.ok(!JSON.stringify(v).includes('SECRET'))
+      assert.ok(!JSON.stringify(worker.posts).includes('SECRET'))
+      assert.ok(!JSON.stringify(host.data()).includes('SECRET'))
     })
   })
 })

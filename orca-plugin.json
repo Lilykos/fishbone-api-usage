@@ -175,7 +175,7 @@
       {
         "key": "opencodeUsage",
         "title": "Show OpenCode",
-        "description": "Estimates what OpenCode costs from the database it keeps on this machine (token counts, models, times and the cost it wrote down, never message text). With an OpenCode Go key connected in the panel, also shows your Go 5-hour, weekly and monthly limits, asked of OpenCode.",
+        "description": "Estimates what OpenCode costs from the database it keeps on this machine (token counts, models, times and the cost it wrote down, never message text). With a Go subscription, also shows your Go 5-hour, weekly and monthly limits, asked of OpenCode with the sign-in it keeps on this machine (used for that one request, never saved or shown).",
         "type": "boolean",
         "default": true
       },

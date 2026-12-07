@@ -8,6 +8,7 @@ import { addSnapshot, mergeDays, pruneRows, type Snapshot } from './core/history
 import { addSnapshots, addToDays, balanceHistory, burnPerDay, daysFromSnapshots, dsStats, spentSince, describeDeepSeekError, getBalance, maskKey, DeepSeekError, type DeepSeekAccount, type DeepSeekSnapshot, type DsDays } from './core/deepseek'
 import { reportCsv } from './core/csv'
 import { fetchClaudeLimits } from './node/claude-limits'
+import { readOpenCodeLogin } from './node/opencode-login'
 import { fetchGoUsage, goWindows, type GoUsage } from './core/opencode-go'
 import type { ClaudeLimits } from './core/claude-limits'
 import { AGENT_KINDS, agentView, emptyState, forgetAgent, packState, unpackState, type AgentKind, type AgentState } from './core/agents'
@@ -16,7 +17,6 @@ import { agentRoots, presentKinds, scanAgents } from './node/agent-scan'
 const MGMT_KEY = 'mgmtKey'
 const KEY_LABEL = 'keyLabel'
 const DS_KEY = 'deepseekKey'
-const GO_KEY = 'opencodeGoKey'
 /** Storage for the optional DeepSeek account; all of it goes when its key is removed. */
 const DS_STORE = ['dsLabel', 'dsCache', 'dsSnapshots', 'dsMeta', 'dsDays']
 
@@ -549,22 +549,30 @@ export default function activate(orca: OrcaWorkerApi): void {
     return run
   }
 
-  // OpenCode Go's limits, asked of OpenCode with the Go key the person pasted into the panel. Held in memory like Claude's.
+  // OpenCode Go's limits, asked of OpenCode with the sign-in OpenCode keeps on this machine, the way Claude's are. Held in memory only.
   let goUsage: GoUsage | null = null
   let goError: string | null = null
+  let goNone = false
   let goTried = 0
   let goBusy: Promise<void> | null = null
 
   function refreshGo(force: boolean): Promise<void> {
     if (goBusy) return goBusy
     const run = (async () => {
-      const key = await orca.secrets.get(GO_KEY)
-      if (!key || !(await readSettings()).opencodeUsage) return
+      if (!(await readSettings()).opencodeUsage) return
       if (!force && Date.now() - goTried < 4 * 60_000) return
       goTried = Date.now()
-      const r = await fetchGoUsage(key, Date.now())
-      if (!(await orca.secrets.get(GO_KEY))) return
-      if (r.ok) { goUsage = r.usage; goError = null } else goError = r.error
+      const login = await readOpenCodeLogin(agentRoots().opencode, Date.now())
+      let error: string | null = null
+      let none = false
+      if (!login.ok) { error = login.error; none = login.none } else {
+        const r = await fetchGoUsage(login.login.token, Date.now())
+        if (r.ok) { goUsage = r.usage } else { error = r.error; none = r.error.includes('no Go subscription') }
+      }
+      if (!(await readSettings()).opencodeUsage) return
+      if (error) goUsage = null
+      goError = none ? null : error
+      goNone = none
       orca.panels.post('agents.changed', { at: Date.now() })
     })().catch(() => { goError = "Couldn't read your OpenCode Go limits." }).finally(() => { goBusy = null })
     goBusy = run
@@ -574,6 +582,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   function forgetGo(): void {
     goUsage = null
     goError = null
+    goNone = false
     goTried = 0
   }
 
@@ -624,11 +633,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const on = agentsOn(settings)
     const enabled = Object.fromEntries(AGENT_KINDS.map((k) => [k, on.includes(k)])) as Record<AgentKind, boolean>
     const present = await presentKinds(agentRoots())
-    const hasGoKey = (await orca.secrets.get(GO_KEY)) !== null
-    // OpenCode has a tab when its database is here, or when a Go key is connected.
-    present.opencode = present.opencode || hasGoKey
     const limitsError = limitsOn(settings) ? claudeLimitsError : null
-    const go = { connected: hasGoKey, error: hasGoKey && settings.opencodeUsage ? goError : null }
+    const go = { error: settings.opencodeUsage ? goError : null, none: settings.opencodeUsage && goNone }
     const notes = { ...agentNotes }
     if (!on.length) return { enabled, present, scanning: null, scannedAt: null, error: null, agents: [], limitsError, go, notes }
     const st = await loadAgentState()
@@ -642,27 +648,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (agentsOn(settings).length) detach(runAgentScan())
     if (limitsOn(settings)) detach(refreshClaudeLimits(true))
     if (settings.opencodeUsage) detach(refreshGo(true))
-    return { ok: true as const }
-  })
-
-  // The OpenCode Go key is checked against OpenCode first, then kept in the encrypted secret store like the other keys. It never goes back to the panel.
-  orca.panels.handle('opencode.connect', async ({ apiKey }) => {
-    const key = String(apiKey ?? '').trim()
-    if (!key || /\s/.test(key)) return { ok: false as const, error: 'Enter your OpenCode Go API key.' }
-    const r = await fetchGoUsage(key, Date.now())
-    if (!r.ok) return { ok: false as const, error: r.error }
-    await orca.secrets.set(GO_KEY, key)
-    goUsage = r.usage
-    goError = null
-    goTried = Date.now()
-    orca.panels.post('agents.changed', { at: Date.now() })
-    return { ok: true as const }
-  })
-
-  orca.panels.handle('opencode.disconnect', async () => {
-    await orca.secrets.delete(GO_KEY)
-    forgetGo()
-    orca.panels.post('agents.changed', { at: Date.now() })
     return { ok: true as const }
   })
 

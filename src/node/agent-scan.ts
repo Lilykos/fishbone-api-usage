@@ -208,7 +208,7 @@ function parse(buf: any, s: number, e: number): unknown {
 const DB_NAME = /^opencode.*\.db$/i
 
 /** The OpenCode database files: the ones in its data folder, or the one named outright. */
-async function opencodeDbs(roots: string[]): Promise<string[]> {
+export async function opencodeDbs(roots: string[]): Promise<string[]> {
   const out: string[] = []
   for (const root of roots) {
     if (root.endsWith('.db')) {

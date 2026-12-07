@@ -127,9 +127,9 @@ const views = [
   ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '(26%)']],
   ['Overview shows every source and one total of everything', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', 'Claude Code', 'Codex', 'OpenCode', 'OMP', '41%', '18%', '5-hour', 'Weekly', 'Everything', 'Adds up OpenRouter, DeepSeek, Claude Code, Codex, OpenCode and OMP', 'at API list prices', 'not your subscription']],
   ['Overview with an agent switched off still has its card', 'dark,deepseek', ['Claude Code', 'Codex', 'Switched off']],
-  ['OpenCode with a Go key: recorded cost, Go meters with percent and reset, and its models', 'dark,opencode,tab=opencode', ['recorded', 'Today', 'This month', '18% used', '46% used', '31% used', 'Monthly', 'reported by OpenCode Go', 'glm-5.2', 'Disconnect Go key', 'never shown again', 'went through your OpenRouter and DeepSeek keys']],
-  ['OpenCode without a Go key asks for it, and says where the key goes', 'dark,opencode-nogo,tab=opencode', ['OpenCode Go limits', 'encrypted secret store', 'never comes back']],
-  ['OpenCode Go limits that could not be read say why and offer a retry', 'dark,opencode,opencode-limits-error,tab=opencode', ['OpenCode rejected this key', 'Try again']],
+  ['OpenCode with Go: recorded cost, Go meters with percent and reset, and its models', 'dark,opencode,tab=opencode', ['recorded', 'Today', 'This month', '18% used', '46% used', '31% used', 'Monthly', 'reported by OpenCode Go', 'glm-5.2', 'never saved, logged or shown', 'went through your OpenRouter and DeepSeek keys']],
+  ['OpenCode without a Go subscription shows its cost and no limits section', 'dark,opencode-nogo,tab=opencode', ['recorded', 'This month']],
+  ['OpenCode Go limits that could not be read say why and offer a retry', 'dark,opencode,opencode-limits-error,tab=opencode', ["didn't accept your sign-in", 'Try again']],
   ['OMP: recorded cost, the part through OpenRouter and DeepSeek, and models', 'dark,omp,tab=omp', ['recorded', 'Today', 'deepseek/deepseek-v4.1-flash', 'went through your OpenRouter and DeepSeek keys', 'already in their spend']],
   ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],
   ['An agent with no usage yet', 'dark,codex,agents-none,tab=codex', ['No Codex usage found']],
@@ -541,7 +541,7 @@ try {
     await click('[data-act="agents-off"]'); await wait(1400);
     check('Turn off on the tab turns it off', !!$('[data-act="agents-on"][data-val="codex"]') && !$('#h-ag-codex'));
   `))
-  // OpenCode and OMP: tabs only where they are on the machine, a Go key kept out of the panel, and the totals counting once.
+  // OpenCode and OMP: tabs only where they are on the machine, Go limits with nothing to paste, and the totals counting once.
   report(drive('dark,agents,deepseek', `
     const tabIds = $$('[role="tab"]').map((t) => t.dataset.val).join();
     check('with all four agents here, the tabs are Overview, OpenRouter, DeepSeek, Claude, Codex, OpenCode, OMP', tabIds === 'overview,openrouter,deepseek,claude,codex,opencode,omp');
@@ -551,13 +551,7 @@ try {
     const omp = [...$$('.srcs li')].find((li) => /OMP/.test(li.innerText)).innerText;
     check('OMP counts only what it spent outside the two accounts', /\\$0\\.14/.test(omp));
     await tab('opencode');
-    check('the OpenCode tab shows its Go meters', /18% used/.test(txt()) && /Disconnect Go key/.test(txt()));
-    await click('[data-act="ocgo-disconnect"]'); await wait(900);
-    check('disconnecting asks for a key again, and the key box is a password field', !!$('#ocgo-key') && $('#ocgo-key').type === 'password' && !/18% used/.test(txt()));
-    $('#ocgo-key').value = 'bad'; await click('#ocgo-connect'); await wait(900);
-    check('a rejected key says so and stays out of the page', /rejected this key/.test($('#ocgo-msg').textContent) && ![...document.querySelectorAll('input')].some((i) => i.getAttribute('value')));
-    $('#ocgo-key').value = 'good-key'; await click('#ocgo-connect'); await wait(1200);
-    check('a good key connects and shows the meters, and the field is gone', /18% used/.test(txt()) && !$('#ocgo-key') && !document.querySelector('.ucard').innerHTML.includes('good-key'));
+    check('the OpenCode tab shows its Go meters, with nothing to paste or disconnect', /18% used/.test(txt()) && !$('input[type="password"]') && !/Disconnect|API key/.test(txt()));
     await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
     check('Settings has a switch for OpenCode and for OMP', !!$('[data-set="opencodeUsage"]') && !!$('[data-set="ompUsage"]'));
   `))

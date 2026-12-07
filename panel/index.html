@@ -1619,7 +1619,7 @@ function deepseekHtml() {
 const AGENTS = {
   claude: { name: 'Claude Code', cls: 'cl', where: '~/.claude', pitch: 'See what it would cost at API prices, per day and per model, and when its 5-hour window resets. It is read from the session files Claude Code keeps on this machine, so nothing is asked of Anthropic.' },
   codex: { name: 'Codex', cls: 'cx', where: '~/.codex', pitch: 'See what it would cost at API prices, per day and per model, and the 5-hour and weekly limits Codex reports, with when they reset. It is read from the session files Codex keeps on this machine, so nothing is asked of OpenAI.' },
-  opencode: { name: 'OpenCode', cls: 'oc', where: '~/.local/share/opencode', recorded: true, pitch: 'See what it has cost, per day and per model, as OpenCode itself records it, and with an OpenCode Go key your Go 5-hour, weekly and monthly limits. It is read from the database OpenCode keeps on this machine.' },
+  opencode: { name: 'OpenCode', cls: 'oc', where: '~/.local/share/opencode', recorded: true, pitch: 'See what it has cost, per day and per model, as OpenCode itself records it, and, with a Go subscription, your Go 5-hour, weekly and monthly limits. It is read from the database OpenCode keeps on this machine.' },
   omp: { name: 'OMP', cls: 'om', where: '~/.omp', recorded: true, pitch: 'See what it has cost, per day and per model, as OMP itself records it, and how much of that went through your OpenRouter and DeepSeek keys. It is read from the session files OMP keeps on this machine.' },
 };
 const ESTIMATE_TIP = 'The tokens priced at API list prices: what the same usage would cost on the API, not what a subscription costs.';
@@ -1660,34 +1660,14 @@ function windowHtml(w) {
 
 const RECORDED_TIP = (name) => `The cost ${name} wrote down for each message. On a subscription this is what the same use would cost at pay-as-you-go prices, not what the subscription costs.`;
 
-// OpenCode Go: the limits of a subscription, asked of OpenCode with the Go key the person pastes here.
+// OpenCode Go: the limits of a subscription, asked of OpenCode with the sign-in it keeps on this machine.
 function goLimitsHtml(a) {
   const g = state.agents && state.agents.go;
   if (!g) return '';
-  if (!g.connected) return `<div class="ag-sec"><div class="kvl-h"><span>OpenCode Go limits</span></div>
-    <p class="fine">Have an OpenCode Go subscription? Paste its API key to see your 5-hour, weekly and monthly limits, asked of OpenCode. The key is checked, then kept in Orca's encrypted secret store; it never comes back to this panel.</p>
-    <div class="keyform"><label class="sr-only" for="ocgo-key">OpenCode Go API key</label><input id="ocgo-key" type="password" placeholder="Paste an OpenCode Go API key" autocomplete="off" autocapitalize="off" spellcheck="false" data-fk="ocgo-key">
-    <div class="acts"><button type="button" class="btn primary" id="ocgo-connect" data-act="ocgo-connect" data-fk="ocgo-connect">Verify &amp; save</button></div>
-    <p id="ocgo-msg" class="msg${state.goMsg ? ' err-t' : ''}" role="${state.goMsg ? 'alert' : 'status'}">${state.goMsg ? esc(state.goMsg) : ''}</p></div></div>`;
+  if (g.none && !a.windows.length) return '';
   const err = g.error ? `<div class="notice warn" role="status"><span>${esc(said(g.error))}</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:go">Try again</button></div>` : '';
   const loading = !a.windows.length && !g.error ? `<p class="fine"><span class="spinner" aria-hidden="true"></span> Asking OpenCode for your Go limits.</p>` : '';
   return `<div class="ag-sec"><div class="kvl-h"><span>Limits</span><span class="kvl-tag">${a.windows.length ? 'reported by OpenCode Go' : ''}</span></div>${a.windows.map(windowHtml).join('')}${err}${loading}</div>`;
-}
-
-async function connectGo() {
-  const el = $('#ocgo-key'), btn = $('#ocgo-connect');
-  if (!el || !btn || btn.disabled) return;
-  const key = el.value.trim();
-  const say = (text) => { state.goMsg = text; const m = $('#ocgo-msg'); if (m) { m.className = 'msg err-t'; m.textContent = text; m.setAttribute('role', 'alert'); } };
-  if (!key) { say('Enter your OpenCode Go API key first.'); el.focus(); return; }
-  btn.disabled = true;
-  btn.textContent = 'Verifying…';
-  let res;
-  try { res = await req('opencode.connect', { apiKey: key }); } catch (e) { res = { ok: false, error: errMsg(e) }; }
-  if (res && res.ok) { el.value = ''; state.goMsg = null; await loadAgents(); return; }
-  btn.disabled = false;
-  btn.textContent = 'Verify & save';
-  say((res && res.error) || "Couldn't verify the key. Check it and try again.");
 }
 
 function agentCardHtml(a) {
@@ -1736,12 +1716,11 @@ function agentTabHtml(kind) {
   const read = v.scannedAt ? `<span data-rel="${v.scannedAt}" data-prefix="Read ">Read ${esc(relTime(v.scannedAt))}</span>` : '';
   const rec = !!m.recorded;
   const note = rec
-    ? `Read from ${kind === 'opencode' ? 'the database' : 'the session files'} ${m.name} keeps on this machine (${m.where}). Only token counts, models, times and the cost ${m.name} wrote down for each message are used, never message text, and nothing leaves your machine. On a subscription that cost is what the same use would cost at pay-as-you-go prices, not your bill. Days follow UTC.${kind === 'opencode' ? " Your Go limits are asked of OpenCode with the Go key you pasted: the key is kept in Orca's encrypted secret store and never shown again." : ''}`
+    ? `Read from ${kind === 'opencode' ? 'the database' : 'the session files'} ${m.name} keeps on this machine (${m.where}). Only token counts, models, times and the cost ${m.name} wrote down for each message are used, never message text, and nothing leaves your machine. On a subscription that cost is what the same use would cost at pay-as-you-go prices, not your bill. Days follow UTC.${kind === 'opencode' ? " Your Go limits are asked of OpenCode, the way its own app does, with the sign-in OpenCode keeps on this machine: it is used for that request and never saved, logged or shown." : ''}`
     : `Read from the session files ${m.name} keeps on this machine (${m.where}). Only token counts, models and times${kind === 'codex' ? ', and the limits Codex reports,' : ''} are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.${kind === 'claude' ? " Your 5-hour and weekly limits are asked of Anthropic, the way Orca's own usage bar does, with the sign-in Claude Code keeps on this machine: it is used for that request and never saved, logged or shown." : ''}`;
-  const goOff = kind === 'opencode' && v.go && v.go.connected ? '<button type="button" class="btn ghost" data-act="ocgo-disconnect" data-fk="ocgo-disconnect">Disconnect Go key</button>' : '';
   const about = `<section class="ucard" aria-labelledby="h-ag-about">${sumHead('h-ag-about', 'How this is worked out')}
     <p class="ds-note">${note}</p>
-    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button>${goOff}<button type="button" class="btn ghost" data-act="agents-off" data-val="${kind}" data-fk="agents-off:${kind}">Turn off</button></div>
+    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button><button type="button" class="btn ghost" data-act="agents-off" data-val="${kind}" data-fk="agents-off:${kind}">Turn off</button></div>
     <div class="ds-foot"><span class="fine">${read}</span></div></section>`;
   const nerr = v.notes && v.notes[kind] ? `<div class="notice warn" role="status"><span>${esc(said(v.notes[kind]))}</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:note">Try again</button></div>` : '';
   return `${prog}${err}${nerr}${a ? agentCardHtml(a) : ''}${about}`;
@@ -2086,7 +2065,7 @@ function settingsHtml() {
     ${row('Desktop notifications', 'Also notify outside the panel', sw('notifications', 'Desktop notifications'))}`);
   const agentsGroup = group('agents', 'Coding agents', 'Estimates what each costs, and shows their limits, from the files they keep on this machine. Each is read only while its switch is on.', `
     ${row('Show Claude Code', "Token counts, models and times only, never message text. Cost is at API list prices, not your subscription. Your 5-hour and weekly limits are asked of Anthropic with the sign-in Claude Code keeps here (macOS may ask before it reads it); it is used for that request and never saved, logged or shown.", sw('claudeUsage', 'Show Claude Code'))}
-    ${row('Show OpenCode', "Token counts, models, times and the cost OpenCode wrote down, never message text, and nothing leaves your machine. With an OpenCode Go key pasted on its tab, your Go limits are asked of OpenCode too.", sw('opencodeUsage', 'Show OpenCode'))}
+    ${row('Show OpenCode', "Token counts, models, times and the cost OpenCode wrote down, never message text, and nothing leaves your machine. With a Go subscription, your Go limits are asked of OpenCode too, using the sign-in it keeps here.", sw('opencodeUsage', 'Show OpenCode'))}
     ${row('Show OMP', 'Token counts, models, times and the cost OMP wrote down, never message text, and nothing leaves your machine.', sw('ompUsage', 'Show OMP'))}
     ${row('Show Codex', 'Token counts, models, times and the limits it reports, never message text, and nothing leaves your machine. Cost is at API list prices, not your subscription.', sw('codexUsage', 'Show Codex'))}`);
   const data = group('data', 'Data', '', `
@@ -2500,8 +2479,6 @@ app.addEventListener('click', (e) => {
     case 'agents-on': saveSetting(v + 'Usage', true); break;
     case 'agents-off': saveSetting(v + 'Usage', false); break;
     case 'agents-scan': req('agents.scan').then(loadAgents, loadAgents); break;
-    case 'ocgo-connect': connectGo(); break;
-    case 'ocgo-disconnect': req('opencode.disconnect').then(loadAgents, loadAgents); break;
     case 'range':
       if (state.range !== v) { state.range = v; state.pin = null; state.hover = null; state.model = null; savePrefs(); loadData(); }
       break;
@@ -2777,11 +2754,11 @@ function makeMock() {
   // Claude Code and Codex: #agents starts with them on; #agents-scanning shows the first read in progress.
   settings.claudeUsage = flags.some((f) => f === 'claude' || f.startsWith('claude-') || f.startsWith('agents'));
   settings.codexUsage = flags.some((f) => f === 'codex' || f.startsWith('agents'));
-  // #opencode and #omp put those agents on this machine; #agents has all four. #opencode-nogo: no Go key pasted yet.
+  // #opencode and #omp put those agents on this machine; #agents has all four. #opencode-nogo: no Go subscription.
   settings.opencodeUsage = flags.some((f) => f.startsWith('opencode') || f.startsWith('agents'));
   settings.ompUsage = flags.some((f) => f === 'omp' || f.startsWith('agents'));
   const presentMock = { claude: true, codex: true, opencode: settings.opencodeUsage, omp: settings.ompUsage };
-  let goConnected = settings.opencodeUsage && !has('opencode-nogo');
+  const goConnected = settings.opencodeUsage && !has('opencode-nogo');
   const agentsMock = () => {
     const days = (vals) => vals.map((c, i) => ({ date: addDays(today, -(vals.length - 1 - i)), cost: c, tokens: Math.round(c * 3.4e6) }));
     const sp = (cost, tok) => ({ cost, tokens: tok, unpriced: 0, via: 0 });
@@ -2816,7 +2793,7 @@ function makeMock() {
       unpricedModels: [], trackedSince: addDays(today, -24), plan: null, windows: [] };
     const enabled = { claude: !!settings.claudeUsage, codex: !!settings.codexUsage, opencode: !!settings.opencodeUsage, omp: !!settings.ompUsage };
     const any = Object.values(enabled).some(Boolean);
-    return { enabled, present: presentMock, scanning: any && has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: any ? Date.now() - 90e3 : null, error: null, agents: [enabled.claude && claude, enabled.codex && codex, enabled.opencode && opencode, enabled.omp && omp].filter(Boolean), limitsError: has('claude-limits-error') ? "Anthropic didn't accept Claude Code's sign-in. Use Claude Code once so it renews, then try again." : null, go: { connected: goConnected, error: goConnected && has('opencode-limits-error') ? 'OpenCode rejected this key. It may be mistyped or revoked.' : null }, notes: {} };
+    return { enabled, present: presentMock, scanning: any && has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: any ? Date.now() - 90e3 : null, error: null, agents: [enabled.claude && claude, enabled.codex && codex, enabled.opencode && opencode, enabled.omp && omp].filter(Boolean), limitsError: has('claude-limits-error') ? "Anthropic didn't accept Claude Code's sign-in. Use Claude Code once so it renews, then try again." : null, go: { error: goConnected && has('opencode-limits-error') ? "OpenCode didn't accept your sign-in. Use OpenCode once so it renews, then try again." : null, none: settings.opencodeUsage && !goConnected }, notes: {} };
   };
   const clampSettings = (p) => {
     const out = {};
@@ -2957,8 +2934,6 @@ function makeMock() {
       return { suggestedName: `openrouter-${inp.kind}-${inp.range}-${today}.csv`, mimeType: 'text/csv;charset=utf-8', data: [['name_or_date', 'spend_usd'], ...out].map((r) => r.map(quote).join(',')).join('\r\n') };
     },
     'agents.get': async () => agentsMock(),
-    'opencode.connect': async ({ apiKey }) => { if (!apiKey || apiKey === 'bad') return { ok: false, error: 'OpenCode rejected this key. It may be mistyped or revoked.' }; goConnected = true; return { ok: true }; },
-    'opencode.disconnect': async () => { goConnected = false; return { ok: true }; },
     'agents.scan': async () => ({ ok: true }),
     'refresh': async () => ({ ok: true })
   };

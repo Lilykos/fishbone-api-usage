@@ -222,7 +222,7 @@ export interface Settings {
   claudeUsage: boolean
   /** Read the Codex session files on this machine to estimate what it costs and show its limits. */
   codexUsage: boolean
-  /** Show OpenCode: what it costs from its database, and (with a Go key connected) your OpenCode Go limits. */
+  /** Show OpenCode: what it costs from its database, and your OpenCode Go limits (asked of OpenCode with its own sign-in). */
   opencodeUsage: boolean
   /** Show OMP: what it costs from its session files. */
   ompUsage: boolean
@@ -242,8 +242,8 @@ export interface AgentsView {
   agents: AgentView[]
   /** Why Claude's own limits could not be read just now; null when they were, or are still being asked for. */
   limitsError: string | null
-  /** OpenCode Go: whether a key is connected, and why its limits could not be read just now. */
-  go: { connected: boolean; error: string | null }
+  /** OpenCode Go: why its limits could not be read just now, and whether there is simply no Go subscription to read. */
+  go: { error: string | null; none: boolean }
   /** Why an agent could not be read at all, by agent. */
   notes: Partial<Record<AgentKind, string>>
 }
@@ -270,9 +270,6 @@ declare module 'orca' {
     'agents.get': { output: AgentsView }
     /** Reads whatever is new in the session files now. */
     'agents.scan': { output: { ok: true } }
-    /** Checks an OpenCode Go key against OpenCode, then keeps it in the encrypted secret store. */
-    'opencode.connect': { input: { apiKey: string }; output: { ok: true } | { ok: false; error: string } }
-    'opencode.disconnect': { output: { ok: true } }
     'refresh': { output: { ok: true } | { ok: false; error: string } }
     /** The DeepSeek account, or null when no DeepSeek key is saved. */
     'deepseek.get': { output: DeepSeekView | null }
