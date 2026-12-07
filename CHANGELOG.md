@@ -10,6 +10,7 @@
 - Only token counts, models and times are read, never message text. Turning an agent off forgets what was read for it.
 - The first read of a long history takes about a minute in the background; after that only new lines are read.
 - The preview data no longer depends on the day of the week, so the panel checks give the same answer every day.
+- **No status bar item.** The "API Usage" item at the bottom of Orca, and its switch in Settings, are gone; the panel and its header say the same. Alerts still arrive as notifications. The sidebar can still be toggled from the command palette.
 - No new permissions.
 
 ## 1.0.1

@@ -74,7 +74,7 @@ Only token counts, models, times and recorded costs are read, never message text
 - A card per account with balance, today, this month and days left, each marked reported or worked out.
 - OpenRouter: spend or tokens by day, the models behind each day, and your keys with their limits.
 - DeepSeek: spend per day, the balance trend, and whether it can make calls.
-- Today's spend in the status bar, and alerts for low balances and budgets.
+- Alerts for low balances and budgets.
 - Claude Code, Codex, OpenCode and OMP: cost, plan and your real limits and resets, from the files they keep and, for Claude and OpenCode Go, from the provider.
 - One "Everything" total across every source, counting spend through your own keys once.
 

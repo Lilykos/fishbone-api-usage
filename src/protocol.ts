@@ -202,7 +202,7 @@ export type BannerStyle = 'quiet' | 'coloured'
 /** Options the person can change in the panel's settings view. Mirrors the manifest's `contributes.settings`. */
 export interface Settings {
   refreshMinutes: number
-  /** Notify and warn in the status bar when credits left drop below this (USD). 0 = off. */
+  /** Notify when credits left drop below this (USD). 0 = off. */
   lowBalanceUsd: number
   /** Notify once per UTC day when today's spend passes this (USD). 0 = off. */
   dailyBudgetUsd: number
@@ -210,8 +210,6 @@ export interface Settings {
   monthlyBudgetUsd: number
   /** Show desktop notifications for balance and budget alerts. */
   notifications: boolean
-  /** Show the credits-left item in Orca's status bar. */
-  statusBar: boolean
   /** Count BYOK (bring your own key) usage in spend figures. */
   includeByok: boolean
   /** Quiet header (default) or the coloured credits banner. */

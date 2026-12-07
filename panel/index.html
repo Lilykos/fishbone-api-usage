@@ -2089,12 +2089,10 @@ function settingsHtml() {
     ${row('Show OpenCode', "Token counts, models, times and the cost OpenCode wrote down, never message text, and nothing leaves your machine. With an OpenCode Go key pasted on its tab, your Go limits are asked of OpenCode too.", sw('opencodeUsage', 'Show OpenCode'))}
     ${row('Show OMP', 'Token counts, models, times and the cost OMP wrote down, never message text, and nothing leaves your machine.', sw('ompUsage', 'Show OMP'))}
     ${row('Show Codex', 'Token counts, models, times and the limits it reports, never message text, and nothing leaves your machine. Cost is at API list prices, not your subscription.', sw('codexUsage', 'Show Codex'))}`);
-  const bar = group('sb', 'Status bar', '', `
-    ${row('Show today\'s spend', 'Across both accounts; hover it for each one, click it to open this panel', sw('statusBar', 'Show today\'s spend in the status bar'))}`);
   const data = group('data', 'Data', '', `
     ${row('Refresh every', 'How often Orca checks your accounts', num('refreshMinutes', 'Refresh interval in minutes', '', 'min', 'min="1" max="120" step="1"'))}
     ${row('Count BYOK usage', 'OpenRouter requests made with your own provider keys', sw('includeByok', 'Count BYOK usage in spend'))}`);
-  return `${top}${account}${look}${alerts}${agentsGroup}${bar}${data}
+  return `${top}${account}${look}${alerts}${agentsGroup}${data}
     <section aria-label="About the numbers">
       <p class="fine">OpenRouter's today comes from key totals, so it is approximate. DeepSeek's spend is worked out from its balance, so it is marked ≈. Ranges longer than 30 days fill in from the day you installed. Days follow UTC; for you a new day starts at ${esc(utcDayStartLocal())}.</p>
       <p class="fine">These settings are also in Orca Settings › Plugins.</p>
@@ -2775,7 +2773,7 @@ function makeMock() {
   const NEW = has('new');
   const DOWN = has('offline') ? "Couldn't reach OpenRouter. Check your internet connection." : has('revoked') ? 'OpenRouter rejected this key. It may be mistyped or revoked.' : null;
   let orOn = !has('setup') && !has('ds-only');
-  const settings = { refreshMinutes: 15, lowBalanceUsd: 10, dailyBudgetUsd: 0, monthlyBudgetUsd: has('budget') ? 25 : 0, notifications: true, statusBar: true, includeByok: true, bannerStyle: has('coloured') ? 'coloured' : 'quiet', bannerColor: (location.hash.match(/(?:^#|,)banner=([a-z]+)/) || [])[1] || 'purple', bannerVivid: has('vivid') };
+  const settings = { refreshMinutes: 15, lowBalanceUsd: 10, dailyBudgetUsd: 0, monthlyBudgetUsd: has('budget') ? 25 : 0, notifications: true, includeByok: true, bannerStyle: has('coloured') ? 'coloured' : 'quiet', bannerColor: (location.hash.match(/(?:^#|,)banner=([a-z]+)/) || [])[1] || 'purple', bannerVivid: has('vivid') };
   // Claude Code and Codex: #agents starts with them on; #agents-scanning shows the first read in progress.
   settings.claudeUsage = flags.some((f) => f === 'claude' || f.startsWith('claude-') || f.startsWith('agents'));
   settings.codexUsage = flags.some((f) => f === 'codex' || f.startsWith('agents'));
@@ -2829,7 +2827,7 @@ function makeMock() {
     if ('bannerStyle' in p && BANNER_STYLES.some(([v]) => v === p.bannerStyle)) out.bannerStyle = p.bannerStyle;
     if ('bannerColor' in p && BANNER_COLORS.some(([v]) => v === p.bannerColor)) out.bannerColor = p.bannerColor;
     if ('bannerVivid' in p) out.bannerVivid = !!p.bannerVivid;
-    ['notifications', 'statusBar', 'includeByok', 'claudeUsage', 'codexUsage', 'opencodeUsage', 'ompUsage'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
+    ['notifications', 'includeByok', 'claudeUsage', 'codexUsage', 'opencodeUsage', 'ompUsage'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
     return out;
   };
 

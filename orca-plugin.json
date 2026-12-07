@@ -87,7 +87,7 @@
       {
         "key": "lowBalanceUsd",
         "title": "Low balance alert (USD)",
-        "description": "Notify and warn in the status bar when OpenRouter credits or a DeepSeek balance in dollars drop below this. 0 turns it off.",
+        "description": "Notify when OpenRouter credits or a DeepSeek balance in dollars drop below this. 0 turns it off.",
         "type": "number",
         "default": 5,
         "minimum": 0
@@ -114,13 +114,6 @@
         "description": "Notify when a balance runs low or a daily or monthly budget is passed.",
         "type": "boolean",
         "default": true
-      },
-      {
-        "key": "statusBar",
-        "title": "Show today's spend in the status bar",
-        "type": "boolean",
-        "default": true,
-        "description": "Today's spend across both accounts; hover it for each account."
       },
       {
         "key": "includeByok",
@@ -199,15 +192,6 @@
         "description": "Estimates what Codex costs at API prices from the session files it keeps on this machine (token counts, models, times and the limits it reports, never message text), and shows when its limits reset. Nothing leaves your machine.",
         "type": "boolean",
         "default": true
-      }
-    ],
-    "statusBarItems": [
-      {
-        "id": "balance",
-        "text": "API Usage",
-        "icon": "gauge",
-        "tooltip": "Today's API spend on OpenRouter and DeepSeek",
-        "command": "togglePanel"
       }
     ],
     "commands": [

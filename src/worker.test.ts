@@ -81,9 +81,6 @@ async function connected(settings: Partial<Settings> = {}) {
   return { host, worker }
 }
 
-const lastBar = (host: ReturnType<typeof mockHost>) =>
-  host.callsOf('statusBar.update').at(-1) as { text?: string; tone?: string; visible?: boolean; tooltip?: string }
-
 test('is unconfigured until a key is saved, and has no report', async () => {
   const worker = await mountWorker(main, { host: mockHost() })
   const status = (await worker.request('status.get')) as Status
@@ -118,11 +115,9 @@ test('saves the key, remembers its masked label, and serves a report without tot
   assert.ok(!('totalCredits' in report.balance) && !('totalUsage' in report.balance))
   assert.ok(report.daily.length > 0)
   assert.ok(report.models[0].series.length > 0)
-  assert.ok(lastBar(host).text?.endsWith(' today'))
-  // The key lives only in secrets, and the total never reaches the status bar.
+  // The key lives only in secrets.
   assert.ok(!JSON.stringify(host.data().storage).includes(MGMT))
   assert.ok(!JSON.stringify(worker.posts).includes(MGMT))
-  assert.ok(!(lastBar(host).tooltip ?? '').includes('100')) // the total credits never appear
 })
 
 test('a refresh fills in the key label when none was stored', async () => {
@@ -198,15 +193,6 @@ test('daily budget alert fires once per day', async () => {
   assert.equal(budgetAlerts(), 1)
 })
 
-test('status bar tone follows the low-balance threshold, and hides when turned off', async () => {
-  assert.equal(lastBar((await connected({ lowBalanceUsd: 5 })).host).tone, 'neutral')
-  assert.equal(lastBar((await connected({ lowBalanceUsd: 40 })).host).tone, 'warning')
-  assert.equal(lastBar((await connected({ lowBalanceUsd: 60 })).host).tone, 'danger')
-  const { host, worker } = await connected()
-  await worker.request('settings.set', { statusBar: false })
-  assert.equal(lastBar(host).visible, false)
-})
-
 test('keys.clear wipes keys, label and cached data', async () => {
   const { host, worker } = await connected()
   assert.deepEqual(await worker.request('keys.clear'), { ok: true })
@@ -237,16 +223,6 @@ test('a failing per-key request does not fail the refresh', async () => {
   assert.ok(report.keys.some((k) => k.spend === null))
 })
 
-test('a rejected key turns the status bar red, and recovers on the next good refresh', async () => {
-  const { host, worker } = await connected()
-  await withFetch(fakeFetch({ fail: true }), () => worker.request('refresh'))
-  assert.equal(lastBar(host).text, 'API Usage · key rejected')
-  assert.equal(lastBar(host).tone, 'danger')
-  assert.ok(lastBar(host).tooltip?.includes('Replace it in the fishbone API Usage panel'), lastBar(host).tooltip) // the brand name stays lowercase
-  await withFetch(fakeFetch(), () => worker.request('refresh'))
-  assert.ok(lastBar(host).text?.endsWith(' today'))
-})
-
 test('banner colour and vivid default to purple and quiet, save valid choices and ignore others', async () => {
   const { worker } = await connected({})
   const get = async () => (await worker.request('settings.get')) as Settings
@@ -259,23 +235,11 @@ test('banner colour and vivid default to purple and quiet, save valid choices an
   assert.equal((await get()).bannerColor, 'gold')
 })
 
-test('the status bar shows what was spent today, with each account in the tooltip', async () => {
-  const { host, worker } = await connected()
-  const report = (await worker.request('report.get', QUERY)) as Report
-  const bar = lastBar(host)
-  assert.equal(bar.text, `API Usage · $${report.tiles.today.toFixed(2)} today`)
-  assert.ok(bar.tooltip?.startsWith('OpenRouter: $'), bar.tooltip)
-  assert.ok(/^OpenRouter: \$[\d.]+ left · \$[\d.]+ today$/.test(bar.tooltip ?? ''), bar.tooltip)
-  assert.ok(!bar.tooltip?.includes('DeepSeek')) // no DeepSeek key, no DeepSeek part
-  assert.ok(!bar.tooltip?.includes('\n')) // one line: Orca's tooltips do not break lines
-})
-
-test('BYOK daily totals reach the report, status bar and daily budget alert', async () => {
+test('BYOK daily totals reach the report and the daily budget alert', async () => {
   const { host, worker } = await connected({ dailyBudgetUsd: 2, includeByok: true })
   await withFetch(fakeFetch({ byokDaily: 3 }), () => worker.request('refresh'))
   const on = (await worker.request('report.get', QUERY)) as Report
   assert.ok(on.tiles.today >= 3)
-  assert.equal(lastBar(host).text, `API Usage · $${on.tiles.today.toFixed(2)} today`)
   assert.equal(host.callsOf('notifications.show').filter((n) => (n as { title: string }).title.toLowerCase().includes('daily api budget')).length, 1)
   await worker.request('settings.set', { includeByok: false })
   const off = (await worker.request('report.get', QUERY)) as Report
@@ -375,13 +339,13 @@ test('two quick settings changes both apply, and a non-threshold change does not
   assert.equal(host.callsOf('notifications.show').length, 1)
   const [a, b] = (await Promise.all([
     worker.request('settings.set', { notifications: false }),
-    worker.request('settings.set', { statusBar: false }),
+    worker.request('settings.set', { includeByok: false }),
   ])) as Settings[]
   assert.equal(a.notifications, false)
-  assert.equal(b.statusBar, false)
+  assert.equal(b.includeByok, false)
   const final = (await worker.request('settings.get')) as Settings
   assert.equal(final.notifications, false) // neither write clobbered the other
-  assert.equal(final.statusBar, false)
+  assert.equal(final.includeByok, false)
   await worker.request('settings.set', { includeByok: false }) // not a threshold
   await worker.request('settings.set', { notifications: true })
   await withFetch(fakeFetch(), () => worker.request('refresh'))
@@ -430,15 +394,6 @@ test('a notification that fails does not turn a good refresh into a failed one',
   assert.equal(status.lastError, null)
   assert.ok(status.lastRefreshAt !== null)
   assert.equal((host.data().storage.alerts as { lowFired: boolean }).lowFired, true) // saved, so no retry spam
-})
-
-test('the status bar says so when the first refresh could not reach OpenRouter', async () => {
-  const host = mockHost({ secrets: { mgmtKey: MGMT } })
-  const worker = await mountWorker(main, { host })
-  await withFetch(fakeFetch({ networkDown: true }), () => worker.request('refresh'))
-  assert.equal(lastBar(host).text, 'API Usage · unavailable')
-  assert.equal(lastBar(host).tone, 'warning')
-  assert.ok(lastBar(host).tooltip?.startsWith('OpenRouter: '), lastBar(host).tooltip)
 })
 
 // ---- the optional DeepSeek account ----
@@ -520,18 +475,6 @@ test('testing the DeepSeek connection re-reads the balance and reports failures'
   const bad = await withFetch(withDeepSeek({ total: '1', status: 401 }), () => worker.request('deepseek.test'))
   assert.deepEqual(bad, { ok: false, error: 'DeepSeek rejected this key. It may be mistyped or revoked.' })
 })
-
-test('a DeepSeek key adds its line to the status bar tooltip and its dollars to today', async () => {
-  const { host, worker } = await connected()
-  await withFetch(withDeepSeek({ total: '12.50' }), () => worker.request('deepseek.save', { apiKey: DS }))
-  await new Promise((r) => setTimeout(r, 20))
-  const bar = lastBar(host)
-  assert.ok(bar.tooltip?.split(' | ').some((l) => l.startsWith('DeepSeek: $12.50 left')), bar.tooltip)
-  await worker.request('deepseek.clear')
-  await new Promise((r) => setTimeout(r, 20))
-  assert.ok(!lastBar(host).tooltip?.includes('DeepSeek'))
-})
-
 
 // ---- DeepSeek balance history and low-balance alert ----
 
@@ -655,7 +598,7 @@ test('a DeepSeek key alone counts as connected, and status says which accounts a
   assert.equal(await worker.request('report.get', QUERY), null) // OpenRouter's report needs OpenRouter
 })
 
-test('with only DeepSeek, a refresh reads its balance and the status bar shows its spend', async () => {
+test('with only DeepSeek, a refresh reads its balance', async () => {
   const host = mockHost()
   const worker = await mountWorker(main, { host })
   const ds = { total: '12.50' }
@@ -664,11 +607,6 @@ test('with only DeepSeek, a refresh reads its balance and the status bar shows i
   const res = await later(1, () => withFetch(withDeepSeek(ds), () => worker.request('refresh')))
   assert.deepEqual(res, { ok: true })
   assert.equal(((await worker.request('deepseek.get')) as DeepSeekView).balances[0].total, 10)
-  const bar = lastBar(host)
-  assert.equal(bar.text, 'API Usage · $2.50 today')
-  assert.equal(bar.visible, true)
-  assert.ok(bar.tooltip?.startsWith('DeepSeek: $10.00 left'), bar.tooltip)
-  assert.ok(!bar.tooltip?.includes('OpenRouter'), bar.tooltip)
 })
 
 test('with only DeepSeek, a failed read makes the refresh fail with its reason', async () => {
@@ -677,13 +615,6 @@ test('with only DeepSeek, a failed read makes the refresh fail with its reason',
   const res = await withFetch(withDeepSeek({ total: '5', status: 503 }), () => worker.request('refresh'))
   assert.equal((res as { ok: boolean }).ok, false)
   assert.ok((res as { error: string }).error.includes('DeepSeek had a problem'))
-})
-
-test('with no account connected the status bar is hidden', async () => {
-  const host = mockHost()
-  await mountWorker(main, { host })
-  await new Promise((r) => setTimeout(r, 20))
-  assert.equal(lastBar(host).visible, false)
 })
 
 test('on start, a DeepSeek-only account is read without waiting for the timer', async () => {

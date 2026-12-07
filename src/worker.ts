@@ -51,7 +51,6 @@ const DEFAULT_SETTINGS: Settings = {
   dailyBudgetUsd: 0,
   monthlyBudgetUsd: 0,
   notifications: true,
-  statusBar: true,
   includeByok: true,
   bannerStyle: 'quiet',
   bannerColor: 'purple',
@@ -135,7 +134,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       dailyBudgetUsd: clampNumber(raw.dailyBudgetUsd, 0, 1_000_000, DEFAULT_SETTINGS.dailyBudgetUsd),
       monthlyBudgetUsd: clampNumber(raw.monthlyBudgetUsd, 0, 1_000_000, DEFAULT_SETTINGS.monthlyBudgetUsd),
       notifications: bool('notifications'),
-      statusBar: bool('statusBar'),
       includeByok: bool('includeByok'),
       bannerStyle: BANNER_STYLES.includes(raw.bannerStyle as BannerStyle) ? (raw.bannerStyle as BannerStyle) : DEFAULT_SETTINGS.bannerStyle,
       bannerColor: BANNER_COLORS.includes(raw.bannerColor as BannerColor) ? (raw.bannerColor as BannerColor) : DEFAULT_SETTINGS.bannerColor,
@@ -145,74 +143,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       opencodeUsage: bool('opencodeUsage'),
       ompUsage: bool('ompUsage'),
     }
-  }
-
-  async function updateStatusBar(): Promise<void> {
-    const settings = await readSettings()
-    if (!settings.statusBar) {
-      await orca.host.call('statusBar.update', { id: 'balance', visible: false })
-      return
-    }
-    // OpenRouter and DeepSeek are equals here: each connected account adds its line to the tooltip
-    // and its dollars to today. With no account there is nothing to say, so the item hides (guide §10).
-    const orKey = (await orca.secrets.get(MGMT_KEY)) !== null
-    const ds = await deepSeekView()
-    if (!orKey && !ds) {
-      await orca.host.call('statusBar.update', { id: 'balance', visible: false })
-      return
-    }
-    const lines: string[] = []
-    let tone: 'neutral' | 'warning' | 'danger' = 'neutral'
-    let spent = 0
-    let known = false
-    let state: 'rejected' | 'unavailable' | 'loading' | null = null
-    if (orKey) {
-      const cache = await load<Cache>('cache', EMPTY_CACHE)
-      const meta = await load<Meta>('meta', EMPTY_META)
-      if (meta.authFailed) {
-        lines.push('OpenRouter: key rejected. Replace it in the fishbone API Usage panel, under Settings.')
-        tone = 'danger'
-        state = 'rejected'
-      } else if (!cache.credits) {
-        lines.push(meta.lastError ? `OpenRouter: ${meta.lastError}` : 'OpenRouter: loading…')
-        if (meta.lastError) tone = 'warning'
-        state = meta.lastError ? 'unavailable' : 'loading'
-      } else {
-        const remaining = cache.credits.totalCredits - cache.credits.totalUsage
-        const today = todaySpend(cache.keys, settings.includeByok)
-        const low = settings.lowBalanceUsd
-        tone = low > 0 && remaining <= low / 2 ? 'danger' : low > 0 && remaining <= low ? 'warning' : 'neutral'
-        lines.push(`OpenRouter: ${usd(remaining)} left · ${usd(today)} today`)
-        spent += today
-        known = true
-      }
-    }
-    if (ds) {
-      if (ds.authFailed) lines.push('DeepSeek: key rejected')
-      for (const b of ds.balances) {
-        const money = b.currency === 'USD' ? usd : (n: number) => `${n.toFixed(2)} ${b.currency}`
-        const parts = [`${money(b.total)} left`]
-        if (b.spentToday != null) parts.push(`about ${money(b.spentToday)} today`)
-        lines.push(`DeepSeek: ${parts.join(' · ')}`)
-        if (b.currency === 'USD' && b.spentToday != null) {
-          spent += b.spentToday
-          known = true
-        }
-        if (ds.available === false || (b.daysLeft != null && b.daysLeft <= 1)) tone = 'danger'
-        else if (b.daysLeft != null && b.daysLeft <= 3 && tone === 'neutral') tone = 'warning'
-      }
-      if (ds.authFailed && tone === 'neutral') tone = 'warning'
-      if (ds.authFailed && !known) state = 'rejected'
-    }
-    const fact = known ? `${usd(spent)} today` : state === 'rejected' ? 'key rejected' : state === 'unavailable' ? 'unavailable' : 'loading…'
-    await orca.host.call('statusBar.update', {
-      id: 'balance',
-      text: `API Usage · ${fact}`,
-      tone,
-      // Orca shows tooltips on one line, so the accounts are separated rather than stacked.
-      tooltip: lines.join(' | '),
-      visible: true,
-    })
   }
 
   // A failed notification is logged and treated as shown: retrying it on every poll would only spam.
@@ -379,7 +309,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!(await orca.secrets.get(DS_KEY))) return { ok: false as const, error: 'No account connected.' }
       try {
         await refreshDeepSeek()
-        await updateStatusBar()
         await checkAlerts()
         await checkDeepSeekAlert()
       } catch (e) {
@@ -435,7 +364,6 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (label) await orca.storage.set(KEY_LABEL, label.label as never)
       }
       await refreshDeepSeek()
-      await updateStatusBar()
       await checkAlerts()
       await checkDeepSeekAlert()
     } catch (e) {
@@ -808,14 +736,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orca.storage.set('dsDays', daysFromSnapshots(account.balances.map((b) => ({ t: now, currency: b.currency, total: b.total }))) as never)
     await orca.storage.set('dsMeta', { error: null, authFailed: false } as never)
     orca.panels.post('report.changed', { at: now })
-    detach(updateStatusBar())
     return { ok: true as const, label }
   })
 
   orca.panels.handle('deepseek.test', async () => {
     if (!(await orca.secrets.get(DS_KEY))) return { ok: false as const, error: 'No DeepSeek key saved.' }
     await refreshDeepSeek()
-    detach(updateStatusBar())
     const meta = await load<DsMeta>('dsMeta', { error: null, authFailed: false })
     return meta.error ? { ok: false as const, error: meta.error } : { ok: true as const }
   })
@@ -825,7 +751,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orca.secrets.delete(DS_KEY)
     for (const k of DS_STORE) await orca.storage.delete(k)
     orca.panels.post('report.changed', { at: Date.now() })
-    detach(updateStatusBar())
     return { ok: true as const }
   })
 
@@ -886,7 +811,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orca.secrets.delete(MGMT_KEY)
     await wipeCaches()
     for (const k of ['alerts', KEY_LABEL]) await orca.storage.delete(k)
-    await updateStatusBar()
     await postStatus()
     orca.panels.post('report.changed', { at: Date.now() })
     return { ok: true as const }
@@ -902,7 +826,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (patch.dailyBudgetUsd !== undefined) next.dailyBudgetUsd = clampNumber(patch.dailyBudgetUsd, 0, 1_000_000, next.dailyBudgetUsd)
     if (patch.monthlyBudgetUsd !== undefined) next.monthlyBudgetUsd = clampNumber(patch.monthlyBudgetUsd, 0, 1_000_000, next.monthlyBudgetUsd)
     if (typeof patch.notifications === 'boolean') next.notifications = patch.notifications
-    if (typeof patch.statusBar === 'boolean') next.statusBar = patch.statusBar
     if (typeof patch.includeByok === 'boolean') next.includeByok = patch.includeByok
     if (patch.bannerStyle !== undefined && BANNER_STYLES.includes(patch.bannerStyle)) next.bannerStyle = patch.bannerStyle
     if (patch.bannerColor !== undefined && BANNER_COLORS.includes(patch.bannerColor)) next.bannerColor = patch.bannerColor
@@ -923,7 +846,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     if (changed.some((k) => k === 'claudeUsage' || k === 'codexUsage' || k === 'opencodeUsage' || k === 'ompUsage')) await applyAgentSettings()
     if (changed.length > 0) {
-      await updateStatusBar()
       if (changed.includes('refreshMinutes')) await reschedule()
       orca.panels.post('report.changed', { at: Date.now() })
     }
@@ -970,10 +892,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.settings.onDidChange(({ key }) => {
     if (key === 'refreshMinutes') detach(reschedule())
     else if (key === 'claudeUsage' || key === 'codexUsage' || key === 'opencodeUsage' || key === 'ompUsage') detach(applyAgentSettings())
-    else detach(updateStatusBar())
   })
-
-  detach(updateStatusBar())
   detach(reschedule())
   // Read the session files on start, if they are being read at all.
   // With both off, nothing from an earlier read is kept.

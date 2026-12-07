@@ -100,7 +100,7 @@ const views = [
   ['DeepSeek tab, light', 'light,ds-only,tab=deepseek', ['Balance and spend', 'Spend per day']],
   ['OpenRouter tab without OpenRouter', 'light,ds-only,tab=openrouter', ['Connect OpenRouter', 'management key', 'encrypted secret store']],
   ['DeepSeek tab without DeepSeek', 'dark,tab=deepseek', ['Connect DeepSeek', 'API key', 'worked out here from how the balance moves']],
-  ['settings', 'dark,deepseek,tab=settings', ['Settings', 'Back', 'Accounts', 'Connect either or both', 'Appearance', 'Banner', 'Quiet', 'Alerts and budgets', 'both accounts', 'Low balance', 'Status bar', "Show today's spend", 'Data', 'Refresh every', 'Count BYOK usage', 'Days follow UTC', 'Orca Settings › Plugins']],
+  ['settings', 'dark,deepseek,tab=settings', ['Settings', 'Back', 'Accounts', 'Connect either or both', 'Appearance', 'Banner', 'Quiet', 'Alerts and budgets', 'both accounts', 'Low balance', 'Data', 'Refresh every', 'Count BYOK usage', 'Days follow UTC', 'Orca Settings › Plugins']],
   ['settings list a missing account the same way', 'dark,tab=settings', ['Not connected', 'Connect DeepSeek', 'Connected']],
   ['coloured banner', 'dark,coloured,banner=gold,vivid', ['Left', 'about 42 days']],
   ['coloured banner, both accounts', 'light,deepseek,coloured,banner=graphite', ['Spent today']],
@@ -320,7 +320,7 @@ try {
     check('Disconnect asks for confirmation first', !!$('[data-act="disconnect-yes"]'));
     await click('[data-act="disconnect-no"]');
     check('cancelling keeps the connection', !$('[data-act="disconnect-yes"]') && /reads credits, activity and keys/.test(txt()));
-    check('the status bar has one switch and no content picker', !!$('[data-set="statusBar"]') && !$('select[data-set="statusBarContent"]'));
+    check('the panel has no status bar switch', !$('[data-set="statusBar"]'));
   `))
   // The chart and heatmap.
   report(drive('dark,tab=openrouter', `
