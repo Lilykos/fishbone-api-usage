@@ -599,7 +599,11 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; }
 .ucard.cl .ds-bars i.now, .ucard.cx .ds-bars i.now { background: var(--ag); }
 .ucard.cl .grid6 > div, .ucard.cx .grid6 > div { background: color-mix(in srgb, var(--ag) 8%, var(--fb-surface-2)); }
 .ag-sec { margin-top: 12px; }
-.ag-meta { display: flex; justify-content: space-between; align-items: center; margin: 0 0 8px; min-height: 20px; }
+.ag-meta { display: flex; justify-content: space-between; align-items: flex-start; margin: 0 0 8px; min-height: 20px; }
+/* The plan, set like a tile's label and value, on the right. */
+.ag-plan { text-align: right; }
+.ag-plan .k { font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; color: var(--fb-fg-muted); }
+.ag-plan .v { font-size: 15px; line-height: 20px; font-weight: 600; white-space: nowrap; }
 .ag-title { display: flex; align-items: center; gap: 8px; }
 .ag-title .prov-av { width: 28px; height: 28px; }
 .prov-av.big { width: 48px; height: 48px; margin: 0 auto 10px; }
@@ -1635,7 +1639,7 @@ function windowHtml(w) {
 function agentCardHtml(a) {
   const m = AGENTS[a.kind];
   // The tab already says which agent this is: the name is only for screen readers, and the plan and the estimate mark are all that show.
-  const head = `<h2 id="h-ag-${a.kind}" class="sr-only">${m.name}</h2><div class="ag-meta"><span class="scope">${a.plan ? esc(a.plan) + ' plan' : ''}</span><span class="badge neutral" title="${esc(ESTIMATE_TIP)}">estimate</span></div>`;
+  const head = `<h2 id="h-ag-${a.kind}" class="sr-only">${m.name}</h2><div class="ag-meta"><span class="badge neutral" title="${esc(ESTIMATE_TIP)}">estimate</span>${a.plan ? `<div class="ag-plan"><div class="k">Plan</div><div class="v">${esc(a.plan)}</div></div>` : ''}</div>`;
   if (!a.hasData) return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}<div class="empty sm"><h3>No ${m.name} usage found</h3><p>Nothing in ${m.where} yet. It shows up here once ${m.name} has been used on this machine.</p></div></section>`;
   const grid = `<div class="grid6">
       ${cell('Today', estSpend(a.today), 'Estimated', '', ESTIMATE_TIP + ' Days follow UTC.')}
@@ -2713,7 +2717,7 @@ function makeMock() {
     const claude = { kind: 'claude', name: 'Claude Code', hasData: true, today: sp(151, 518.4e6), last7d: sp(1521.83, 6294.4e6), month: sp(1423.24, 5466.8e6),
       daily: days([210, 188, 240, 95, 60, 233, 190, 241, 204, 180, 252, 211, 198, 151]),
       models: [{ model: 'claude-opus-5-5', cost: 2153, tokens: 7.1e9, share: 0.76 }, { model: 'claude-sonnet-5-5', cost: 579, tokens: 2.9e9, share: 0.2 }, { model: 'claude-haiku-5-5', cost: 52, tokens: 1.6e9, share: 0.02 }, { model: 'claude-fable-5-2', cost: 14, tokens: 0.05e9, share: 0.005 }],
-      unpricedModels: [], trackedSince: addDays(today, -27), plan: null,
+      unpricedModels: [], trackedSince: addDays(today, -27), plan: 'Max 20x',
       // Anthropic's own report of the limits, unless #claude-limits-error or #claude-limits-pending (still asking): then the 5-hour window is worked out from messages.
       windows: has('claude-limits-error') || has('claude-limits-pending') ? [{ label: '5-hour', minutes: 300, usedPercent: null, resetsAt: Date.now() + (2 * 60 + 12) * 60e3, active: true, inferred: true, cost: 9.46, asOf: null }] : [
         { label: '5-hour', minutes: 300, usedPercent: 41, resetsAt: Date.now() + (2 * 60 + 12) * 60e3, active: true, inferred: false, cost: 9.46, asOf: Date.now() - 2 * 60e3 },
@@ -2721,7 +2725,7 @@ function makeMock() {
     const codex = { kind: 'codex', name: 'Codex', hasData: true, today: sp(0.5, 2.5e6), last7d: sp(48.87, 283.9e6), month: sp(48.87, 283.9e6),
       daily: days([4.1, 9.8, 2.2, 0, 7.6, 12.4, 3.9, 0, 0, 1.4, 6.2, 9.7, 5.1, 0.5]),
       models: [{ model: 'gpt-6.1-sol', cost: 58, tokens: 98e6, share: 0.31 }, { model: 'gpt-6.1-terra', cost: 50, tokens: 112e6, share: 0.27 }, { model: 'gpt-6.2-sol', cost: 44, tokens: 70e6, share: 0.23 }, { model: 'gpt-6-luna', cost: 25, tokens: 250e6, share: 0.13 }],
-      unpricedModels: [], trackedSince: addDays(today, -28), plan: 'plus',
+      unpricedModels: [], trackedSince: addDays(today, -28), plan: 'Plus',
       windows: [{ label: '5-hour', minutes: 300, usedPercent: 34, resetsAt: Date.now() + (1 * 60 + 40) * 60e3, active: true, inferred: false, cost: null, asOf: Date.now() - 4 * 60e3 }, { label: 'Weekly', minutes: 10080, usedPercent: 59, resetsAt: Date.now() + 3.4 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 4 * 60e3 }] };
     if (has('agents-low')) codex.windows[0].usedPercent = 93;
     if (has('agents-none')) { codex.hasData = false; codex.windows = []; codex.today = sp(0, 0); }

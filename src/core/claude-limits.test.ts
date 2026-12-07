@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { claudeWindows, parseCredentials, parseUsage } from './claude-limits'
+import { claudePlan, claudeWindows, parseCredentials, parseUsage } from './claude-limits'
 import { agentView, addEvent, emptyState } from './agents'
 
 const NOW = Date.parse('2026-12-07T12:00:00Z')
@@ -23,8 +23,8 @@ test('a percent is kept between 0 and 100, a reset can be seconds or text, and n
 })
 
 test("only the access token and its end time are taken from Claude Code's stored sign-in", () => {
-  const c = parseCredentials(JSON.stringify({ claudeAiOauth: { accessToken: 'tok-1', refreshToken: 'NEVER', expiresAt: NOW + 1000, scopes: ['user:profile'], subscriptionType: 'max' } }))
-  assert.deepEqual(c, { token: 'tok-1', expiresAt: NOW + 1000 })
+  const c = parseCredentials(JSON.stringify({ claudeAiOauth: { accessToken: 'tok-1', refreshToken: 'NEVER', expiresAt: NOW + 1000, scopes: ['user:profile'], subscriptionType: 'max', rateLimitTier: 'default_claude_max_20x' } }))
+  assert.deepEqual(c, { token: 'tok-1', expiresAt: NOW + 1000, plan: 'Max 20x' })
   assert.ok(!JSON.stringify(c).includes('NEVER'))
   assert.equal(parseCredentials('not json'), null)
   assert.equal(parseCredentials(JSON.stringify({ claudeAiOauth: {} })), null)
@@ -55,4 +55,12 @@ test('the Claude view uses the reported limits when it is given them, and works 
   assert.equal(w[0].usedPercent, 20)
   // Codex ignores it.
   assert.equal(agentView(st, 'codex', NOW, real).windows.length, 0)
+})
+
+test('the plan is named from the sign-in: its type, and the multiplier when the tier has one', () => {
+  assert.equal(claudePlan('max', 'default_claude_max_5x'), 'Max 5x')
+  assert.equal(claudePlan('pro', 'default_claude_ai'), 'Pro')
+  assert.equal(claudePlan('team', undefined), 'Team')
+  assert.equal(claudePlan('', 'default_claude_max_20x'), null)
+  assert.equal(claudePlan(undefined, undefined), null)
 })

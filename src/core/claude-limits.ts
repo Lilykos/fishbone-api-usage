@@ -4,7 +4,7 @@ import type { AgentWindow } from './agents'
 
 /** One limit as Anthropic reports it. */
 export interface ClaudeLimit { label: string; minutes: number; /** Percent used, 0 to 100. */ p: number; /** When it resets, ms; null while nothing is counting. */ r: number | null }
-export interface ClaudeLimits { /** When it was read, ms. */ at: number; limits: ClaudeLimit[] }
+export interface ClaudeLimits { /** When it was read, ms. */ at: number; limits: ClaudeLimit[]; /** The plan on the Claude sign-in, e.g. "Max 20x"; null when it does not say. */ plan: string | null }
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 
@@ -38,18 +38,27 @@ export function parseUsage(body: unknown, at: number): ClaudeLimits | null {
     if (!w || used === null || !Number.isFinite(used)) continue
     limits.push({ label, minutes, p: Math.min(100, Math.max(0, used)), r: resetMs(w.resets_at) })
   }
-  return limits.some((l) => l.minutes === 300 || l.label === 'Weekly') ? { at, limits } : null
+  return limits.some((l) => l.minutes === 300 || l.label === 'Weekly') ? { at, limits, plan: null } : null
 }
 
-/** The access token in what Claude Code stores for its sign-in, and when it stops working. Nothing else is kept. */
-export function parseCredentials(text: string): { token: string; expiresAt: number | null } | null {
+/** "max" and "default_claude_max_20x" give "Max 20x"; "pro" gives "Pro". Null when the sign-in names no plan. */
+export function claudePlan(subscriptionType: unknown, rateLimitTier: unknown): string | null {
+  const type = typeof subscriptionType === 'string' ? subscriptionType.trim() : ''
+  if (!type) return null
+  const name = type.charAt(0).toUpperCase() + type.slice(1).toLowerCase()
+  const mult = typeof rateLimitTier === 'string' ? /(\d+)x\b/i.exec(rateLimitTier)?.[1] : undefined
+  return mult ? `${name} ${mult}x` : name
+}
+
+/** The access token in what Claude Code stores for its sign-in, when it stops working, and the plan it names. Nothing else is kept. */
+export function parseCredentials(text: string): { token: string; expiresAt: number | null; plan: string | null } | null {
   try {
     const o = obj(JSON.parse(text))
     const c = obj(o?.claudeAiOauth)
     const token = typeof c?.accessToken === 'string' ? c.accessToken.trim() : ''
     if (!token) return null
     const exp = typeof c?.expiresAt === 'number' && Number.isFinite(c.expiresAt) ? c.expiresAt : null
-    return { token, expiresAt: exp }
+    return { token, expiresAt: exp, plan: claudePlan(c?.subscriptionType, c?.rateLimitTier) }
   } catch {
     return null
   }

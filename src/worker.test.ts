@@ -14,7 +14,7 @@ const fixture = (name: string): unknown =>
 
 // The agents are on unless switched off, and would read this machine's own session files: every test starts with them off.
 type HostOptions = NonNullable<Parameters<typeof baseMockHost>[0]>
-const mockHost = (opts: HostOptions = {}): ReturnType<typeof baseMockHost> => baseMockHost({ ...opts, settings: { claudeUsage: false, codexUsage: false, ...(opts.settings ?? {}) } })
+const mockHost = (opts: HostOptions = {}): ReturnType<typeof baseMockHost> => baseMockHost({ ...opts, settings: { claudeUsage: false, codexUsage: false, opencodeUsage: false, ompUsage: false, ...(opts.settings ?? {}) } })
 
 const MGMT = 'sk-or-v1-fake-management-key'
 const QUERY = { range: '30d', measure: 'cost' } as const
@@ -747,7 +747,7 @@ async function withAgentFiles<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-type AgentsReply = { enabled: { claude: boolean; codex: boolean }; scanning: unknown; scannedAt: number | null; agents: { kind: string; today: { cost: number } }[] }
+type AgentsReply = { enabled: Record<string, boolean>; scanning: unknown; scannedAt: number | null; agents: { kind: string; today: { cost: number } }[] }
 async function untilScanned(worker: { request: (n: string, i?: unknown) => Promise<unknown> }, kinds: number): Promise<AgentsReply> {
   for (let i = 0; i < 200; i++) {
     const v = (await worker.request('agents.get')) as AgentsReply
@@ -764,8 +764,8 @@ test('Claude Code and Codex are on unless switched off: with no setting stored, 
     const host = baseMockHost({ secrets: { mgmtKey: MGMT } })
     const worker = await mountWorker(main, { host })
     await withFetch(fakeFetch(), async () => {
-      const v = await untilScanned(worker, 2)
-      assert.deepEqual(v.enabled, { claude: true, codex: true })
+      const v = await untilScanned(worker, 4)
+      assert.deepEqual(v.enabled, { claude: true, codex: true, opencode: true, omp: true })
       assert.equal(costOfAgent(v, 'codex'), 1)
     })
   })
@@ -774,7 +774,7 @@ test('Claude Code and Codex are on unless switched off: with no setting stored, 
 test('an agent that is switched off is not read, and nothing is kept when both are off', async () => {
   const { host, worker } = await connected()
   const view = (await worker.request('agents.get')) as AgentsReply
-  assert.deepEqual(view.enabled, { claude: false, codex: false })
+  assert.deepEqual(view.enabled, { claude: false, codex: false, opencode: false, omp: false })
   assert.deepEqual(view.agents, [])
   assert.deepEqual(Object.keys(host.data().storage as Record<string, unknown>).filter((k) => k.startsWith('agentState')), [])
 })
@@ -785,7 +785,7 @@ test('each agent is read while its own setting is on, and forgotten when it goes
     const stored = () => JSON.stringify(Object.entries(host.data().storage as Record<string, unknown>).filter(([k]) => k.startsWith('agentState')))
     await worker.request('settings.set', { codexUsage: true })
     let view = await untilScanned(worker, 1)
-    assert.deepEqual(view.enabled, { claude: false, codex: true })
+    assert.deepEqual(view.enabled, { claude: false, codex: true, opencode: false, omp: false })
     assert.equal(costOfAgent(view, 'codex'), 1)
     assert.ok(!stored().includes('claude-sonnet-5-5'), "Claude's files were not read")
     assert.ok(!stored().includes('PRIVATE'), 'message text is never stored')
@@ -803,7 +803,7 @@ test('each agent is read while its own setting is on, and forgotten when it goes
     assert.ok(stored().includes('gpt-6.1-terra'))
     // Both off: nothing is kept at all.
     await worker.request('settings.set', { codexUsage: false })
-    assert.deepEqual(((await worker.request('agents.get')) as AgentsReply).enabled, { claude: false, codex: false })
+    assert.deepEqual(((await worker.request('agents.get')) as AgentsReply).enabled, { claude: false, codex: false, opencode: false, omp: false })
     assert.deepEqual(Object.keys(host.data().storage as Record<string, unknown>).filter((k) => k.startsWith('agentState')), [])
   })
 })
@@ -874,9 +874,65 @@ test('when Anthropic turns the sign-in down, the panel is told why and keeps the
     await withFetch(f, async () => {
       const { worker } = await connected()
       await worker.request('settings.set', { claudeUsage: true })
-      const v = await untilLimits(worker, (x) => x.limitsError !== null)
+      const v = await untilLimits(worker, (x) => x.limitsError !== null && !x.scanning && x.scannedAt !== null && claudeWins(x).length > 0)
       assert.match(v.limitsError as string, /Claude Code/)
       assert.equal(claudeWins(v)[0].inferred, true)
+    })
+  })
+})
+
+// ---- OMP, OpenCode and OpenCode Go ----
+
+test('OMP is read from its session files, and the spend that went through OpenRouter is told apart', async () => {
+  await withAgentFiles(async () => {
+    const dir = join(process.env.HOME as string, '.omp', 'agent', 'sessions', '--p--')
+    mkdirSync(dir, { recursive: true })
+    const at = new Date().toISOString().slice(0, 11) + '09:00:00.000Z'
+    const line = (id: string, provider: string, cost: number) => JSON.stringify({ type: 'message', id, timestamp: at, message: { role: 'assistant', model: 'm', provider, usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: cost } } } }) + '\n'
+    writeFileSync(join(dir, 's.jsonl'), line('a', 'openai', 0.5) + line('b', 'openrouter', 0.25))
+    const { worker } = await connected()
+    await worker.request('settings.set', { ompUsage: true })
+    const v = await untilScanned(worker, 1) as AgentsReply & { present: Record<string, boolean>; agents: { kind: string; today: { cost: number; via: number } }[] }
+    assert.equal(v.agents[0].kind, 'omp')
+    assert.equal(v.agents[0].today.cost, 0.75)
+    assert.equal(v.agents[0].today.via, 0.25)
+    assert.equal(v.present.omp, true)
+    assert.equal(v.present.opencode, false)
+  })
+})
+
+test('an OpenCode Go key is checked, kept as a secret, never given back, and the meters show on OpenCode', async () => {
+  await withAgentFiles(async () => {
+    const calls: { url: string; auth: string | null }[] = []
+    let status = 200
+    const f = (async (u: string, init?: RequestInit) => {
+      if (!String(u).includes('opencode.ai')) return new Response('{}')
+      calls.push({ url: String(u), auth: new Headers(init?.headers).get('authorization') })
+      return new Response(JSON.stringify({ usage: { rolling: { status: 'ok', percent: 30, resetsAt: new Date(Date.now() + 3_600_000).toISOString() }, weekly: { status: 'ok', percent: 10, resetsAt: new Date(Date.now() + 86_400_000).toISOString() }, monthly: { status: 'ok', percent: 5, resetsAt: new Date(Date.now() + 864_000_000).toISOString() } } }), { status })
+    }) as unknown as typeof fetch
+    await withFetch(f, async () => {
+      const { host, worker } = await connected()
+      await worker.request('settings.set', { opencodeUsage: true })
+      // A rejected key is not kept.
+      status = 401
+      const bad = (await worker.request('opencode.connect', { apiKey: 'GO-SECRET' })) as { ok: boolean; error?: string }
+      assert.equal(bad.ok, false)
+      assert.ok(!(bad.error ?? '').includes('GO-SECRET'))
+      assert.equal(((await worker.request('agents.get')) as { go: { connected: boolean } }).go.connected, false)
+      status = 200
+      assert.deepEqual(await worker.request('opencode.connect', { apiKey: 'GO-SECRET' }), { ok: true })
+      assert.equal(calls.at(-1)?.url, 'https://opencode.ai/inference/go/v1/usage')
+      assert.equal(calls.at(-1)?.auth, 'Bearer GO-SECRET')
+      const v = (await worker.request('agents.get')) as unknown as { go: { connected: boolean; error: string | null }; present: Record<string, boolean>; agents: { kind: string; windows: { label: string; usedPercent: number }[] }[] }
+      assert.equal(v.go.connected, true)
+      assert.equal(v.present.opencode, true, 'a connected key gives OpenCode its tab even without a database')
+      assert.deepEqual(v.agents.find((a) => a.kind === 'opencode')?.windows.map((w) => [w.label, w.usedPercent]), [['5-hour', 30], ['Weekly', 10], ['Monthly', 5]])
+      // The key is in the secret store only, and not in anything the panel can read.
+      assert.ok(!JSON.stringify(v).includes('GO-SECRET'))
+      assert.ok(!JSON.stringify(host.data().storage).includes('GO-SECRET'))
+      await worker.request('opencode.disconnect')
+      const after = (await worker.request('agents.get')) as { go: { connected: boolean } }
+      assert.equal(after.go.connected, false)
     })
   })
 })

@@ -1,6 +1,6 @@
 // The contract between panel/index.html, src/worker.ts and src/core/*. Pure types, no runtime.
 // Money is USD. Dates are 'YYYY-MM-DD' (UTC). Tokens and counts are integers.
-import type { AgentView } from './core/agents'
+import type { AgentKind, AgentView } from './core/agents'
 
 export type Range = '7d' | '30d' | 'all'
 export type Measure = 'cost' | 'tokens'
@@ -224,12 +224,18 @@ export interface Settings {
   claudeUsage: boolean
   /** Read the Codex session files on this machine to estimate what it costs and show its limits. */
   codexUsage: boolean
+  /** Show OpenCode: what it costs from its database, and (with a Go key connected) your OpenCode Go limits. */
+  opencodeUsage: boolean
+  /** Show OMP: what it costs from its session files. */
+  ompUsage: boolean
 }
 
 /** Claude Code and Codex usage read from this machine's session files. Each is read only when its own setting is on. */
 export interface AgentsView {
   /** Which agents are being read. */
-  enabled: { claude: boolean; codex: boolean }
+  enabled: Record<AgentKind, boolean>
+  /** Which agents have anything on this machine; one that does not has no tab. */
+  present: Record<AgentKind, boolean>
   /** Set while the session files are being read, in bytes read and bytes to read; the first read of a long history takes a minute or so. */
   scanning: { done: number; total: number } | null
   scannedAt: number | null
@@ -238,6 +244,10 @@ export interface AgentsView {
   agents: AgentView[]
   /** Why Claude's own limits could not be read just now; null when they were, or are still being asked for. */
   limitsError: string | null
+  /** OpenCode Go: whether a key is connected, and why its limits could not be read just now. */
+  go: { connected: boolean; error: string | null }
+  /** Why an agent could not be read at all, by agent. */
+  notes: Partial<Record<AgentKind, string>>
 }
 
 declare module 'orca' {
@@ -262,6 +272,9 @@ declare module 'orca' {
     'agents.get': { output: AgentsView }
     /** Reads whatever is new in the session files now. */
     'agents.scan': { output: { ok: true } }
+    /** Checks an OpenCode Go key against OpenCode, then keeps it in the encrypted secret store. */
+    'opencode.connect': { input: { apiKey: string }; output: { ok: true } | { ok: false; error: string } }
+    'opencode.disconnect': { output: { ok: true } }
     'refresh': { output: { ok: true } | { ok: false; error: string } }
     /** The DeepSeek account, or null when no DeepSeek key is saved. */
     'deepseek.get': { output: DeepSeekView | null }

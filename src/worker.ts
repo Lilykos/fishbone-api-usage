@@ -8,13 +8,15 @@ import { addSnapshot, mergeDays, pruneRows, type Snapshot } from './core/history
 import { addSnapshots, addToDays, balanceHistory, burnPerDay, daysFromSnapshots, dsStats, spentSince, describeDeepSeekError, getBalance, maskKey, DeepSeekError, type DeepSeekAccount, type DeepSeekSnapshot, type DsDays } from './core/deepseek'
 import { reportCsv } from './core/csv'
 import { fetchClaudeLimits } from './node/claude-limits'
+import { fetchGoUsage, goWindows, type GoUsage } from './core/opencode-go'
 import type { ClaudeLimits } from './core/claude-limits'
-import { agentView, emptyState, forgetAgent, packState, unpackState, type AgentKind, type AgentState } from './core/agents'
-import { agentRoots, scanAgents } from './node/agent-scan'
+import { AGENT_KINDS, agentView, emptyState, forgetAgent, packState, unpackState, type AgentKind, type AgentState } from './core/agents'
+import { agentRoots, presentKinds, scanAgents } from './node/agent-scan'
 
 const MGMT_KEY = 'mgmtKey'
 const KEY_LABEL = 'keyLabel'
 const DS_KEY = 'deepseekKey'
+const GO_KEY = 'opencodeGoKey'
 /** Storage for the optional DeepSeek account; all of it goes when its key is removed. */
 const DS_STORE = ['dsLabel', 'dsCache', 'dsSnapshots', 'dsMeta', 'dsDays']
 
@@ -56,6 +58,8 @@ const DEFAULT_SETTINGS: Settings = {
   bannerVivid: false,
   claudeUsage: true,
   codexUsage: true,
+  opencodeUsage: true,
+  ompUsage: true,
 }
 
 const BANNER_COLORS: readonly BannerColor[] = ['purple', 'gold', 'teal', 'rose', 'graphite']
@@ -138,6 +142,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       bannerVivid: bool('bannerVivid'),
       claudeUsage: bool('claudeUsage'),
       codexUsage: bool('codexUsage'),
+      opencodeUsage: bool('opencodeUsage'),
+      ompUsage: bool('ompUsage'),
     }
   }
 
@@ -479,7 +485,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // ---- optional Claude Code and Codex usage: read from their session files on this machine, each only when asked for ----
   const AGENT_STORE = 'agentState'
-  const agentsOn = (s: Settings): AgentKind[] => [...(s.claudeUsage ? (['claude'] as const) : []), ...(s.codexUsage ? (['codex'] as const) : [])]
+  const agentsOn = (s: Settings): AgentKind[] => AGENT_KINDS.filter((k) => s[`${k}Usage` as keyof Settings] === true)
   // One load, shared by whoever asks first: two loads in flight would each make their own state.
   let agentLoad: Promise<AgentState> | null = null
   let agentScan: Promise<void> | null = null
@@ -488,6 +494,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   let agentTimer: ReturnType<typeof setInterval> | null = null
   /** Set when an agent was turned on during a scan, which did not include it: read again once that one ends. */
   let agentAgain = false
+  /** Why an agent could not be read at all, by agent. */
+  const agentNotes: Partial<Record<AgentKind, string>> = {}
   /** Bumped when both are turned off, so a scan still running then cannot save what it read. */
   let agentEpoch = 0
 
@@ -528,7 +536,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function dropOffAgents(st: AgentState): Promise<boolean> {
     const on = agentsOn(await readSettings())
     let dropped = false
-    for (const kind of ['claude', 'codex'] as const) if (!on.includes(kind) && forgetAgent(st, kind)) dropped = true
+    for (const kind of AGENT_KINDS) if (!on.includes(kind) && forgetAgent(st, kind)) dropped = true
     return dropped
   }
 
@@ -551,10 +559,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       const began = Date.now()
       try {
         agentError = null
+        for (const k of AGENT_KINDS) delete agentNotes[k]
         await scanAgents(st, {
           now: Date.now(),
           roots: agentRoots(),
           kinds: agentsOn(await readSettings()),
+          onError: (kind, message) => { agentNotes[kind] = message },
           onProgress: async (done, total) => {
             agentProgress = { done, total }
             // An agent turned off while this runs must not be saved with what this scan read for it.
@@ -575,8 +585,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.panels.post('agents.changed', { at: Date.now() })
     })().finally(() => {
       agentScan = null
-      // Claude's limits are asked for apart from the files, so a question waiting on the Keychain never holds up the read.
+      // Claude's and OpenCode's limits are asked for apart from the files, so a question waiting on the Keychain never holds up the read.
       detach(refreshClaudeLimits(false))
+      detach(refreshGo(false))
       if (agentAgain) {
         agentAgain = false
         detach(runAgentScan())
@@ -610,6 +621,34 @@ export default function activate(orca: OrcaWorkerApi): void {
     return run
   }
 
+  // OpenCode Go's limits, asked of OpenCode with the Go key the person pasted into the panel. Held in memory like Claude's.
+  let goUsage: GoUsage | null = null
+  let goError: string | null = null
+  let goTried = 0
+  let goBusy: Promise<void> | null = null
+
+  function refreshGo(force: boolean): Promise<void> {
+    if (goBusy) return goBusy
+    const run = (async () => {
+      const key = await orca.secrets.get(GO_KEY)
+      if (!key || !(await readSettings()).opencodeUsage) return
+      if (!force && Date.now() - goTried < 4 * 60_000) return
+      goTried = Date.now()
+      const r = await fetchGoUsage(key, Date.now())
+      if (!(await orca.secrets.get(GO_KEY))) return
+      if (r.ok) { goUsage = r.usage; goError = null } else goError = r.error
+      orca.panels.post('agents.changed', { at: Date.now() })
+    })().catch(() => { goError = "Couldn't read your OpenCode Go limits." }).finally(() => { goBusy = null })
+    goBusy = run
+    return run
+  }
+
+  function forgetGo(): void {
+    goUsage = null
+    goError = null
+    goTried = 0
+  }
+
   function forgetClaudeLimits(): void {
     claudeReal = null
     claudeLimitsError = null
@@ -637,10 +676,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (agentTimer) clearInterval(agentTimer)
       agentTimer = null
       forgetClaudeLimits()
+      forgetGo()
       await clearAgentStore()
     } else {
       if (!limitsOn(settings)) forgetClaudeLimits()
       else detach(refreshClaudeLimits(false))
+      if (!settings.opencodeUsage) forgetGo()
+      else detach(refreshGo(false))
       const st = await loadAgentState()
       if (await dropOffAgents(st)) await writeAgentStore(st)
       detach(runAgentScan(true))
@@ -650,20 +692,49 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('agents.get', async (): Promise<AgentsView> => {
-    const on = agentsOn(await readSettings())
-    const enabled = { claude: on.includes('claude'), codex: on.includes('codex') }
     const settings = await readSettings()
+    const on = agentsOn(settings)
+    const enabled = Object.fromEntries(AGENT_KINDS.map((k) => [k, on.includes(k)])) as Record<AgentKind, boolean>
+    const present = await presentKinds(agentRoots())
+    const hasGoKey = (await orca.secrets.get(GO_KEY)) !== null
+    // OpenCode has a tab when its database is here, or when a Go key is connected.
+    present.opencode = present.opencode || hasGoKey
     const limitsError = limitsOn(settings) ? claudeLimitsError : null
-    if (!on.length) return { enabled, scanning: null, scannedAt: null, error: null, agents: [], limitsError }
+    const go = { connected: hasGoKey, error: hasGoKey && settings.opencodeUsage ? goError : null }
+    const notes = { ...agentNotes }
+    if (!on.length) return { enabled, present, scanning: null, scannedAt: null, error: null, agents: [], limitsError, go, notes }
     const st = await loadAgentState()
     const now = Date.now()
-    return { enabled, scanning: agentScan ? agentProgress ?? { done: 0, total: 0 } : null, scannedAt: st.scannedAt, error: agentError, agents: on.map((k) => agentView(st, k, now, k === 'claude' ? claudeReal : null)), limitsError }
+    const view = (k: AgentKind) => agentView(st, k, now, k === 'claude' ? claudeReal : null, k === 'opencode' && goUsage && settings.opencodeUsage ? goWindows(goUsage, now) : undefined)
+    return { enabled, present, scanning: agentScan ? agentProgress ?? { done: 0, total: 0 } : null, scannedAt: st.scannedAt, error: agentError, agents: on.map(view), limitsError, go, notes }
   })
 
   orca.panels.handle('agents.scan', async () => {
     const settings = await readSettings()
     if (agentsOn(settings).length) detach(runAgentScan())
     if (limitsOn(settings)) detach(refreshClaudeLimits(true))
+    if (settings.opencodeUsage) detach(refreshGo(true))
+    return { ok: true as const }
+  })
+
+  // The OpenCode Go key is checked against OpenCode first, then kept in the encrypted secret store like the other keys. It never goes back to the panel.
+  orca.panels.handle('opencode.connect', async ({ apiKey }) => {
+    const key = String(apiKey ?? '').trim()
+    if (!key || /\s/.test(key)) return { ok: false as const, error: 'Enter your OpenCode Go API key.' }
+    const r = await fetchGoUsage(key, Date.now())
+    if (!r.ok) return { ok: false as const, error: r.error }
+    await orca.secrets.set(GO_KEY, key)
+    goUsage = r.usage
+    goError = null
+    goTried = Date.now()
+    orca.panels.post('agents.changed', { at: Date.now() })
+    return { ok: true as const }
+  })
+
+  orca.panels.handle('opencode.disconnect', async () => {
+    await orca.secrets.delete(GO_KEY)
+    forgetGo()
+    orca.panels.post('agents.changed', { at: Date.now() })
     return { ok: true as const }
   })
 
@@ -838,6 +909,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (typeof patch.bannerVivid === 'boolean') next.bannerVivid = patch.bannerVivid
     if (typeof patch.claudeUsage === 'boolean') next.claudeUsage = patch.claudeUsage
     if (typeof patch.codexUsage === 'boolean') next.codexUsage = patch.codexUsage
+    if (typeof patch.opencodeUsage === 'boolean') next.opencodeUsage = patch.opencodeUsage
+    if (typeof patch.ompUsage === 'boolean') next.ompUsage = patch.ompUsage
     const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => next[k] !== current[k])
     for (const k of changed) await orca.settings.set(k, next[k])
     // Alerts re-arm only when a threshold they depend on changed.
@@ -848,7 +921,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (changed.includes('monthlyBudgetUsd')) alerts.monthlyFiredMonth = null
       await orca.storage.set('alerts', alerts as never)
     }
-    if (changed.includes('claudeUsage') || changed.includes('codexUsage')) await applyAgentSettings()
+    if (changed.some((k) => k === 'claudeUsage' || k === 'codexUsage' || k === 'opencodeUsage' || k === 'ompUsage')) await applyAgentSettings()
     if (changed.length > 0) {
       await updateStatusBar()
       if (changed.includes('refreshMinutes')) await reschedule()
@@ -896,7 +969,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.settings.onDidChange(({ key }) => {
     if (key === 'refreshMinutes') detach(reschedule())
-    else if (key === 'claudeUsage' || key === 'codexUsage') detach(applyAgentSettings())
+    else if (key === 'claudeUsage' || key === 'codexUsage' || key === 'opencodeUsage' || key === 'ompUsage') detach(applyAgentSettings())
     else detach(updateStatusBar())
   })
 
@@ -908,6 +981,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!agentsOn(s).length) return clearAgentStore()
     // Claude's limits are asked for right away: the first read of a long history can take a minute.
     detach(refreshClaudeLimits(false))
+    detach(refreshGo(false))
     return runAgentScan()
   }))
   // Refresh on start so the status bar is current, but only when the cache is older than a minute.

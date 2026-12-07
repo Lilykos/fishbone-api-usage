@@ -57,7 +57,7 @@ export async function fetchClaudeLimits(deps: LimitsDeps): Promise<LimitsResult>
   const platform = deps.platform ?? process.platform
   const read = deps.readFile ?? ((p: string) => readFile(p, 'utf8'))
   const keychain = deps.keychain ?? keychainRead
-  let cred: { token: string; expiresAt: number | null } | null = null
+  let cred: { token: string; expiresAt: number | null; plan: string | null } | null = null
   let sawKeychain = false
   for (const src of sources(env, home)) {
     try {
@@ -72,6 +72,7 @@ export async function fetchClaudeLimits(deps: LimitsDeps): Promise<LimitsResult>
   }
   if (!cred) return fail(sawKeychain ? "Couldn't read Claude Code's sign-in. If macOS asked, choose Allow, then try again. Claude Code needs to be signed in with a Claude subscription." : "Couldn't find Claude Code's sign-in. It needs to be signed in with a Claude subscription.")
   if (cred.expiresAt !== null && cred.expiresAt <= deps.now) return fail('Claude Code\'s sign-in has run out. Use Claude Code once so it renews, then try again.')
+  const plan = cred.plan
   const doFetch = deps.fetch ?? ((i: string, init?: RequestInit) => fetch(i, init))
   let res: Response
   try {
@@ -92,5 +93,6 @@ export async function fetchClaudeLimits(deps: LimitsDeps): Promise<LimitsResult>
     return fail('Anthropic sent something this plugin could not read.')
   }
   const limits = parseUsage(body, deps.now)
+  if (limits) limits.plan = plan
   return limits ? { ok: true, limits } : fail('This Claude account has no 5-hour or weekly limit to show. API-key billing has none.')
 }

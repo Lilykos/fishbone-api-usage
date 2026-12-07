@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import { fetchClaudeLimits } from './claude-limits'
 
 const NOW = Date.parse('2026-12-07T12:00:00Z')
-const cred = (over: Record<string, unknown> = {}) => JSON.stringify({ claudeAiOauth: { accessToken: 'SECRET-TOKEN', refreshToken: 'SECRET-REFRESH', expiresAt: NOW + 3_600_000, ...over } })
+const cred = (over: Record<string, unknown> = {}) => JSON.stringify({ claudeAiOauth: { accessToken: 'SECRET-TOKEN', refreshToken: 'SECRET-REFRESH', expiresAt: NOW + 3_600_000, subscriptionType: 'max', rateLimitTier: 'default_claude_max_20x', ...over } })
 const reply = (status: number, body: unknown): typeof fetch => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch
 const good = { five_hour: { utilization: 25, resets_at: new Date(NOW + 3_600_000).toISOString() }, seven_day: { utilization: 50, resets_at: new Date(NOW + 86_400_000).toISOString() } }
 const noFile = async () => { throw new Error('ENOENT') }
@@ -14,7 +14,7 @@ test('the sign-in is read from the file Claude Code keeps, sent to Anthropic onl
   assert.equal(r.ok, true)
   assert.equal(seen!.url, 'https://api.anthropic.com/api/oauth/usage')
   assert.equal(seen!.auth, 'Bearer SECRET-TOKEN')
-  if (r.ok) assert.deepEqual(r.limits.limits.map((l) => l.label), ['5-hour', 'Weekly'])
+  if (r.ok) { assert.deepEqual(r.limits.limits.map((l) => l.label), ['5-hour', 'Weekly']); assert.equal(r.limits.plan, 'Max 20x') }
   assert.ok(!JSON.stringify(r).includes('SECRET'))
 })
 
