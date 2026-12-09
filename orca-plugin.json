@@ -166,6 +166,20 @@
         "default": false
       },
       {
+        "key": "showOpenrouter",
+        "title": "Show OpenRouter",
+        "description": "Off hides OpenRouter everywhere in the panel and leaves it out of every total, budget and alert. The key stays saved, and its history keeps filling in.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "showDeepseek",
+        "title": "Show DeepSeek",
+        "description": "Off hides DeepSeek everywhere in the panel and leaves it out of every total, budget and alert. The key stays saved, and its readings keep being taken.",
+        "type": "boolean",
+        "default": true
+      },
+      {
         "key": "claudeUsage",
         "title": "Show Claude Code",
         "description": "Estimates what Claude Code costs at API prices from the session files it keeps on this machine (token counts, models and times, never message text), and shows your real 5-hour and weekly limits, asked of Anthropic the way Orca's own usage bar does, with the sign-in Claude Code keeps here. macOS may ask before it reads that from the Keychain. The sign-in is used for that one request and never saved, logged or shown.",

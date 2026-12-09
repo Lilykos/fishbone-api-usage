@@ -177,7 +177,7 @@ export function buildReport(input: ReportInput): Report {
     reasoning += r.reasoning
     cached += r.cached
   }
-  const tiles: Omit<Tiles, 'monthToDate' | 'monthProjected'> = {
+  const tiles: Omit<Tiles, 'monthToDate' | 'monthProjected' | 'periods'> = {
     spend,
     today: todaySpend(keys, inc),
     tokensIn: prompt,
@@ -298,6 +298,19 @@ export function buildReport(input: ReportInput): Report {
   for (const r of history) if (r.date >= monthStart) monthToDate += rowCost(r, inc)
   const dayOfMonth = Number(today.slice(8, 10))
   const daysInMonth = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).getUTCDate()
+  // Spend per period: today from key totals, then completed days. Neither current key totals nor
+  // retained activity alone necessarily covers the lifetime of every key, so All is a lower bound.
+  const sinceDay = (n: number): number => {
+    const from = addDays(today, -n)
+    return history.reduce((a, r) => (r.date >= from ? a + rowCost(r, inc) : a), tiles.today)
+  }
+  const periods: Tiles['periods'] = {
+    today: tiles.today,
+    '7d': sinceDay(6),
+    '30d': sinceDay(29),
+    all: Math.max(keys.reduce((a, k) => a + k.usage + (inc ? k.byokUsage ?? 0 : 0), 0),
+      history.reduce((a, r) => a + rowCost(r, inc), tiles.today)),
+  }
   const monthProjected = recentSpendPerDay === null ? null : monthToDate + recentSpendPerDay * (daysInMonth - dayOfMonth)
 
   return {
@@ -305,7 +318,7 @@ export function buildReport(input: ReportInput): Report {
     range,
     measure,
     balance,
-    tiles: { ...tiles, monthToDate, monthProjected },
+    tiles: { ...tiles, monthToDate, periods, monthProjected },
     monthlyBudgetUsd: input.monthlyBudgetUsd ?? 0,
     comparison,
     daily,

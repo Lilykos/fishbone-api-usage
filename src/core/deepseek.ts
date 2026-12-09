@@ -2,6 +2,8 @@
 // DeepSeek's API exposes only the current balance (GET /user/balance), not usage history.
 // Errors never carry the API key.
 
+import type { DeepSeekStats } from '../protocol'
+
 export const DEEPSEEK_BASE_URL = 'https://api.deepseek.com'
 
 export type DeepSeekErrorCode = 'unauthorized' | 'rate_limited' | 'server' | 'network' | 'bad_response'
@@ -191,25 +193,13 @@ export function daysFromSnapshots(snapshots: DeepSeekSnapshot[]): DsDays {
   return days
 }
 
-export interface DsStats {
-  spent7d: number | null
-  spentMonth: number | null
-  toppedUp30d: number
-  /** Spend in the rest of the UTC month at the recent rate, added to what is spent already; null without a rate. */
-  projectedMonth: number | null
-  /** The last 14 UTC days, oldest first, zero where nothing was seen. */
-  daily: { date: string; spent: number }[]
-  /** The first day any reading was kept for, or null. */
-  trackedSince: string | null
-  /** The UTC date the balance runs out at the recent rate, or null. */
-  runsOutOn: string | null
-}
+export type DsStats = DeepSeekStats
 
 /** Everything that can be worked out from the daily records for one currency. */
 export function dsStats(days: DsDays, currency: string, now: number, total: number, burn: number | null, daysLeft: number | null): DsStats {
   const byDate = days[currency] ?? {}
-  const dates = Object.keys(byDate).sort()
   const today = dayOf(now)
+  const dates = Object.keys(byDate).filter((d) => d <= today).sort()
   const back = (n: number): string => dayOf(now - n * DAY_MS)
   const sumSince = (from: string, f: (d: DsDay) => number): number => r4(dates.filter((d) => d >= from && d <= today).reduce((a, d) => a + f(byDate[d]), 0))
   const month = today.slice(0, 7)
@@ -223,6 +213,8 @@ export function dsStats(days: DsDays, currency: string, now: number, total: numb
   }
   return {
     spent7d: dates.length ? sumSince(back(6), (d) => d.spent) : null,
+    spent30d: dates.length ? sumSince(back(29), (d) => d.spent) : null,
+    spentAll: dates.length ? r4(dates.reduce((a, d) => a + byDate[d].spent, 0)) : null,
     spentMonth: dates.length ? spentMonth : null,
     toppedUp30d: sumSince(back(29), (d) => d.toppedUp),
     projectedMonth: burn != null && dates.length ? r4(spentMonth + burn * (dim - dayOfMonth)) : null,

@@ -59,6 +59,8 @@ const DEFAULT_SETTINGS: Settings = {
   codexUsage: true,
   opencodeUsage: true,
   ompUsage: true,
+  showOpenrouter: true,
+  showDeepseek: true,
 }
 
 const BANNER_COLORS: readonly BannerColor[] = ['purple', 'gold', 'teal', 'rose', 'graphite']
@@ -142,6 +144,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       codexUsage: bool('codexUsage'),
       opencodeUsage: bool('opencodeUsage'),
       ompUsage: bool('ompUsage'),
+      showOpenrouter: bool('showOpenrouter'),
+      showDeepseek: bool('showDeepseek'),
     }
   }
 
@@ -159,8 +163,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     const cache = await load<Cache>('cache', EMPTY_CACHE)
     const alerts = await load<Alerts>('alerts', EMPTY_ALERTS)
     const next = { ...alerts }
-    const remaining = cache.credits ? cache.credits.totalCredits - cache.credits.totalUsage : null
     const settings = await readSettings()
+    // A source switched off in Settings is out of every alert and total, though it keeps being read so its history carries on.
+    const orOn = settings.showOpenrouter, dsOn = settings.showDeepseek
+    const remaining = cache.credits && orOn ? cache.credits.totalCredits - cache.credits.totalUsage : null
     const low = settings.lowBalanceUsd
     if (remaining !== null && low > 0 && remaining < low) {
       if (!alerts.lowFired) {
@@ -176,22 +182,22 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Budgets cover what you spend across accounts: OpenRouter's measured spend plus DeepSeek's
     // estimate from its balance, when that balance is in dollars.
     const budget = settings.dailyBudgetUsd
-    const orToday = cache.credits ? todaySpend(cache.keys, settings.includeByok) : 0
-    const dsToday = (await deepSeekView())?.balances.find((b) => b.currency === 'USD')?.spentToday ?? null
+    const orToday = cache.credits && orOn ? todaySpend(cache.keys, settings.includeByok) : 0
+    const dsToday = dsOn ? (await deepSeekView())?.balances.find((b) => b.currency === 'USD')?.spentToday ?? null : null
     const today = orToday + (dsToday ?? 0)
     const day = utcDay(Date.now())
     if (budget > 0 && today > budget && alerts.budgetFiredDate !== day) {
       next.budgetFiredDate = day
       if (settings.notifications) await notify({
         title: 'Daily API budget passed',
-        body: dsToday != null && cache.credits
+        body: dsToday != null && cache.credits && orOn
           ? `${usd(today)} spent today: OpenRouter ${usd(orToday)}, DeepSeek about ${usd(dsToday)} (budget ${usd(budget)}).`
           : `${usd(today)} spent today${dsToday != null ? ' on DeepSeek (estimate)' : ''} (budget ${usd(budget)}).`,
       })
     }
     // The month the same way: OpenRouter's month-to-date and projection, plus DeepSeek's estimates.
-    const orMonth = settings.monthlyBudgetUsd > 0 ? await currentReport('all', 'cost') : null
-    const dsUsd = settings.monthlyBudgetUsd > 0 ? (await deepSeekView())?.balances.find((b) => b.currency === 'USD') ?? null : null
+    const orMonth = settings.monthlyBudgetUsd > 0 && orOn ? await currentReport('all', 'cost') : null
+    const dsUsd = settings.monthlyBudgetUsd > 0 && dsOn ? (await deepSeekView())?.balances.find((b) => b.currency === 'USD') ?? null : null
     const dsMonth = dsUsd?.stats.spentMonth ?? null
     const monthToDate = (orMonth?.tiles.monthToDate ?? 0) + (dsMonth ?? 0)
     const orProj = orMonth ? orMonth.tiles.monthProjected ?? orMonth.tiles.monthToDate : 0
@@ -216,9 +222,10 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // The same low-balance threshold as OpenRouter, for a DeepSeek balance in dollars, plus "used up".
   async function checkDeepSeekAlert(): Promise<void> {
+    const settings = await readSettings()
+    if (!settings.showDeepseek) return
     const ds = await deepSeekView()
     if (!ds || ds.authFailed) return
-    const settings = await readSettings()
     const usdBal = ds.balances.find((b) => b.currency === 'USD')
     const empty = ds.available === false
     const low = usdBal != null && settings.lowBalanceUsd > 0 && usdBal.total < settings.lowBalanceUsd
@@ -819,6 +826,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (typeof patch.codexUsage === 'boolean') next.codexUsage = patch.codexUsage
     if (typeof patch.opencodeUsage === 'boolean') next.opencodeUsage = patch.opencodeUsage
     if (typeof patch.ompUsage === 'boolean') next.ompUsage = patch.ompUsage
+    if (typeof patch.showOpenrouter === 'boolean') next.showOpenrouter = patch.showOpenrouter
+    if (typeof patch.showDeepseek === 'boolean') next.showDeepseek = patch.showDeepseek
     const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => next[k] !== current[k])
     for (const k of changed) await orca.settings.set(k, next[k])
     // Alerts re-arm only when a threshold they depend on changed.
@@ -875,6 +884,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('refresh', () => refresh())
 
   orca.settings.onDidChange(({ key }) => {
+    // A change made in Orca's own Settings reaches an open panel the same way one made in the panel does.
+    orca.panels.post('settings.changed', { at: Date.now() })
     if (key === 'refreshMinutes') detach(reschedule())
     else if (key === 'claudeUsage' || key === 'codexUsage' || key === 'opencodeUsage' || key === 'ompUsage') detach(applyAgentSettings())
   })

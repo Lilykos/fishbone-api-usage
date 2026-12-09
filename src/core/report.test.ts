@@ -312,6 +312,32 @@ test('this month: completed days of the month plus today, projected at the recen
   assert.ok(Math.abs(tiles.monthProjected! - (3.5 + (2 / 7) * 20)) < 1e-9)
 })
 
+test('spend per period: today from key totals, 7 and 30 days include today, all includes key lifetime usage', () => {
+  const data = [
+    row({ date: '2026-11-09', usage: 1 }), // yesterday
+    row({ date: '2026-11-04', usage: 2 }), // 6 days back: inside 7 days
+    row({ date: '2026-11-03', usage: 4 }), // 7 days back: outside 7 days, inside 30
+    row({ date: '2026-10-12', usage: 8 }), // 29 days back: inside 30 days
+    row({ date: '2026-10-11', usage: 16 }), // 30 days back: outside
+  ]
+  const keys = [kinfo({ usageDaily: 0.5, usage: 100 })]
+  const { tiles } = buildReport(baseInput({ rows: data, keys, range: '7d' }))
+  assert.equal(tiles.periods.today, 0.5)
+  assert.equal(tiles.periods['7d'], 0.5 + 1 + 2)
+  assert.equal(tiles.periods['30d'], 0.5 + 1 + 2 + 4 + 8)
+  assert.equal(tiles.periods.all, 100)
+  // The same whichever range the chart shows.
+  assert.deepEqual(buildReport(baseInput({ rows: data, keys, range: 'all' })).tiles.periods, tiles.periods)
+})
+
+test('all-time spend includes retained activity when current key totals are lower', () => {
+  const keys = [kinfo({ usageDaily: 0.5, usage: 2 })]
+  const rows = [row({ date: '2026-11-09', usage: 5 }), row({ date: '2026-10-01', usage: 3 })]
+  const report = buildReport(baseInput({ rows, keys }))
+  assert.equal(report.tiles.periods.all, 8.5)
+  assert.ok(report.tiles.periods.all >= report.tiles.periods['30d'])
+})
+
 test('this month ignores the selected range', () => {
   const data = [row({ date: '2026-11-01', usage: 4 })]
   const a = buildReport(baseInput({ rows: data, keys: [kinfo({ usageDaily: 0 })], range: '7d' })).tiles.monthToDate

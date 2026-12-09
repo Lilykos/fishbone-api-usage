@@ -115,12 +115,32 @@ test('dsStats sums the week, the month and the top-ups, and projects the month a
   assert.deepEqual(s.daily.at(-1), { date: '2026-11-26', spent: 0.5 })
 })
 
+test('dsStats adds up 30 days and everything on record', () => {
+  const now = Date.parse('2026-11-26T12:00:00Z')
+  const days = { USD: { '2026-09-01': { spent: 10, toppedUp: 0 }, '2026-10-28': { spent: 2, toppedUp: 0 }, '2026-10-27': { spent: 4, toppedUp: 0 }, '2026-11-26': { spent: 0.5, toppedUp: 0 } } }
+  const s = dsStats(days, 'USD', now, 12, 1, 12)
+  assert.equal(s.spent30d, 2.5) // 28 Oct is 29 days back: in; 27 Oct is 30 back: out
+  assert.equal(s.spentAll, 16.5)
+})
+
 test('dsStats says nothing it cannot know', () => {
   const s = dsStats({}, 'USD', Date.parse('2026-11-26T12:00:00Z'), 5, null, null)
   assert.equal(s.spent7d, null)
   assert.equal(s.spentMonth, null)
+  assert.equal(s.spent30d, null)
+  assert.equal(s.spentAll, null)
   assert.equal(s.projectedMonth, null)
   assert.equal(s.runsOutOn, null)
   assert.equal(s.trackedSince, null)
   assert.ok(s.daily.every((d) => d.spent === 0))
+})
+
+test('dsStats ignores future records in every total', () => {
+  const days = { USD: { '2026-11-25': { spent: 2, toppedUp: 1 }, '2026-11-27': { spent: 50, toppedUp: 20 } } }
+  const s = dsStats(days, 'USD', Date.parse('2026-11-26T12:00:00Z'), 10, 1, 10)
+  assert.equal(s.spentAll, 2)
+  assert.equal(s.spentMonth, 2)
+  assert.equal(s.spent30d, 2)
+  assert.equal(s.toppedUp30d, 1)
+  assert.equal(s.trackedSince, '2026-11-25')
 })

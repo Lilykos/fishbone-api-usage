@@ -84,7 +84,7 @@ const views = [
   ['Overview, OpenRouter only', 'dark', ['$33.34', 'Spent', 'OpenRouter', 'Days left', 'active keys']],
   ['Overview, DeepSeek only', 'dark,ds-only', ['$12.50', 'Spent', 'DeepSeek', '≈$18.60', 'Worked out', 'Can make calls']],
   ['Overview, monthly budget on one account', 'dark,budget', ['Monthly budget', 'Budget $25.00', 'over budget']],
-  ['Overview, monthly budget across accounts', 'dark,deepseek,budget', ['All accounts', 'Budget $25.00', 'on pace for ≈']],
+  ['Overview, monthly budget across accounts', 'dark,deepseek,budget', ['All accounts', 'Budget $25.00', 'pace ~']],
   ['key warnings on Overview', 'dark', ['expires', 'has used 94% of its']],
   ['OpenRouter tab', 'dark,tab=openrouter', ['Balance and spend', 'from OpenRouter', 'Last 7 days', 'Credits a day', 'Spend', 'pace ~', 'Models', 'Token mix', 'cache hit', 'Activity', 'API keys']],
   ['OpenRouter tab, light', 'light,tab=openrouter', ['Token mix', 'Activity', 'API keys']],
@@ -118,19 +118,16 @@ const views = [
   ['DeepSeek stale', 'light,deepseek,ds-stale,tab=deepseek', ["Couldn't read DeepSeek since", 'Showing the last reading', 'Try again']],
   ['DeepSeek stale on Overview', 'light,deepseek,ds-stale', ['Offline: DeepSeek since', 'Showing cached data', 'DeepSeek offline']],
   ['DeepSeek key rejected', 'light,deepseek,ds-rejected', ['Key rejected', 'Replace key', 'DeepSeek key rejected']],
-  ['Claude Code is off by default, and says what turning it on does', 'dark,tab=claude', ['Claude Code, estimated', 'Turn on', 'never message text', 'not your subscription', '5-hour window']],
-  ['Codex is off by default, and says what turning it on does', 'dark,tab=codex', ['Codex, estimated', 'Turn on', 'never message text', 'not your subscription', 'weekly limits']],
-  ['Claude Code on: estimates, its real limits from Anthropic, and models', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Last 7 days', 'This month', '41% used', '72% used', 'reported by Claude', 'so far', 'Plan', 'Max 20x', 'resets in', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'Turn off', 'never saved, logged or shown']],
+  ['Claude Code on: estimates, its real limits from Anthropic, and models', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Last 7 days', 'This month', '41% used', '72% used', 'reported by Claude', 'so far', 'Plan', 'Max 20x', 'resets in', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'never saved, logged or shown']],
   ['Claude limits still being asked for say so, and what to do if macOS asks', 'dark,claude-limits-pending,tab=claude', ['Asking Anthropic for your limits', 'choose Allow', 'worked out']],
   ['Claude limits that could not be read say why, keep a worked-out window and offer a retry', 'dark,claude-limits-error,tab=claude', ["didn't accept Claude Code's sign-in", 'worked out from your messages', 'Try again', 'worked out']],
-  ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Plan', 'Plus', 'Today', 'Last 7 days', 'This month', 'resets in', '34% used', 'Weekly', '59% used', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now', 'Turn off']],
+  ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Plan', 'Plus', 'Today', 'Last 7 days', 'This month', 'resets in', '34% used', 'Weekly', '59% used', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now']],
   ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '(26%)']],
   ['Overview shows every source and one total of everything', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', 'Claude Code', 'Codex', 'OpenCode', 'OMP', '41%', '18%', '5-hour', 'Weekly', 'Everything', 'Adds up OpenRouter, DeepSeek, Claude Code, Codex, OpenCode and OMP', 'at API list prices', 'not your subscription']],
-  ['Overview with an agent switched off still has its card', 'dark,deepseek', ['Claude Code', 'Codex', 'Switched off']],
-  ['OpenCode with Go: recorded cost, Go meters with percent and reset, and its models', 'dark,opencode,tab=opencode', ['recorded', 'Today', 'This month', '18% used', '46% used', '31% used', 'Monthly', 'reported by OpenCode Go', 'glm-5.2', 'never saved, logged or shown', 'went through your OpenRouter and DeepSeek keys']],
+  ['OpenCode with Go: recorded cost, Go meters with percent and reset, and its models', 'dark,opencode,tab=opencode', ['recorded', 'Today', 'This month', '18% used', '46% used', '31% used', 'Monthly', 'reported by OpenCode Go', 'glm-5.2', 'never saved, logged or shown', 'went through provider keys']],
   ['OpenCode without a Go subscription shows its cost and no limits section', 'dark,opencode-nogo,tab=opencode', ['recorded', 'This month']],
   ['OpenCode Go limits that could not be read say why and offer a retry', 'dark,opencode,opencode-limits-error,tab=opencode', ["didn't accept your sign-in", 'Try again']],
-  ['OMP: recorded cost, the part through OpenRouter and DeepSeek, and models', 'dark,omp,tab=omp', ['recorded', 'Today', 'deepseek/deepseek-v4.1-flash', 'went through your OpenRouter and DeepSeek keys', 'already in their spend']],
+  ['OMP: recorded cost, the part through OpenRouter and DeepSeek, and models', 'dark,omp,tab=omp', ['recorded', 'Today', 'deepseek/deepseek-v4.1-flash', 'went through provider keys', 'counts it here in full']],
   ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],
   ['An agent with no usage yet', 'dark,codex,agents-none,tab=codex', ['No Codex usage found']],
   ['DeepSeek in yuan is never added to dollars', 'dark,deepseek,cny', ['$33.34', '¥12.50', 'Spent', "isn't added to dollars"]],
@@ -230,7 +227,7 @@ const report = (results) => results.forEach(([name, ok]) => (ok ? pass(name) : f
 
 try {
   // The header, the tabs and the menu: structure and keyboard.
-  report(drive('dark,deepseek', `
+  report(drive('dark,deepseek,claude,codex', `
     localStorage.clear();
     check('the header shows the logo as one image, out of the tab order, then the name', !!$('.fb-head [role="img"][aria-label="fishbone API Usage logo"] svg') && !$('.fb-head [role="img"] [tabindex]') && $('.fb-head h1 > svg[role="img"]').getAttribute('aria-label') === 'fishbone API Usage');
     {
@@ -246,13 +243,13 @@ try {
       const ctl = $('.hd-ctl').getBoundingClientRect(), ctx = $('.hd-ctx').getBoundingClientRect();
       check('refresh and ⋯ sit at the end of the lockup row, the accounts line and the headline under it', ctl.left >= wm.right && ctl.top < logo.bottom && ctx.top >= wm.bottom && $('.hd-headline').getBoundingClientRect().top >= ctx.bottom);
     }
-    check('the context line names the connected accounts', $('.hd-ctx').textContent === 'OpenRouter, DeepSeek');
+    check('the context line names the connected accounts', $('.hd-ctx').textContent === 'OpenRouter, DeepSeek, Claude Code, Codex');
     check('the headline says what everything cost today and this month, in one plain sentence with no pill, and no balance', /^Spent ≈?\\$[\\d,.]+ today · ≈?\\$[\\d,.]+ in [A-Z][a-z]+/.test($('.hd-headline').textContent.replace(/\\s+/g, ' ')) && !$('.hl-pill') && !/left/.test($('.hd-headline').textContent));
     const tabs = $$('[role="tablist"] [role="tab"]');
     check('the tablist has five tabs: Overview, OpenRouter, DeepSeek, Claude, Codex', tabs.length === 5 && tabs.map((t) => t.dataset.val).join() === 'overview,openrouter,deepseek,claude,codex');
     check('only the selected tab is in the tab order, and the panel is labelled by it', tabs.filter((t) => t.tabIndex === 0).length === 1 && $('[role="tabpanel"]').getAttribute('aria-labelledby') === 'tab-overview');
     check('Overview has one card per account, with the same four facts', $$('.acard:not(.ag)').length === 2 && $$('.acard:not(.ag)').every((c) => ['Balance', 'Today', 'This month', 'Days left'].every((k) => c.innerText.toLowerCase().includes(k.toLowerCase()))));
-    check('every fact says whether it was reported or worked out', $$('.acard .tile').every((t) => /Reported|Worked out|in 7 days|after/.test(t.querySelector('.s').innerText)));
+    check('every fact says whether it was reported or worked out', $$('.acard .tile').every((t) => /Reported|Worked out|in 7 days|after|Estimated|Counted|resets|since/.test(t.querySelector('.s').innerText)));
     check("DeepSeek's spend is marked as an estimate (≈), its balance is not", /≈/.test($('#ac-deepseek').closest('.acard').querySelector('.tile:nth-child(2) .v').innerText) && !/≈/.test($('#ac-deepseek').closest('.acard').querySelector('.tile .v').innerText));
     check('no provider gets a coloured card', $$('.acard').every((c) => getComputedStyle(c).backgroundColor === getComputedStyle($$('.acard')[0]).backgroundColor));
     tabs[0].focus(); await key(tabs[0], 'ArrowRight');
@@ -264,7 +261,7 @@ try {
     await key(document.activeElement, 'ArrowLeft');
     await key(document.activeElement, 'Home');
     check('Home jumps to the first tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && document.activeElement.dataset.val === 'overview');
-    for (const [id, marker] of [['openrouter', 'Token mix'], ['deepseek', 'What DeepSeek reports'], ['overview', 'All accounts']]) {
+    for (const [id, marker] of [['openrouter', 'Token mix'], ['deepseek', 'What DeepSeek reports'], ['overview', 'Everything']]) {
       await tab(id);
       check('the ' + id + ' tab shows its content', txt().includes(marker));
     }
@@ -407,6 +404,21 @@ try {
     check('the Models box keeps its scroll position across a refresh', $('#u-models .mbox').scrollTop > 60);
   `))
   // Setup: both accounts as equals; either key alone is enough.
+  report(drive('dark,setup,agents', `
+    check('agent-only users see their agents without connecting an account', !!$('#ac-claude') && !!$('#ac-codex') && !$('.setup'));
+    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
+    check('agent-only users can open source settings', !!$('[data-set="claudeUsage"]'));
+    for (const k of ['claudeUsage', 'codexUsage', 'opencodeUsage', 'ompUsage']) { $('[data-set="' + k + '"]').click(); await wait(900); }
+    await click('[data-act="back"]');
+    check('agent-only users can reopen Settings after switching every agent off', /Every source is switched off/.test(txt()) && !!$('[data-fk="settings:none"]'));
+  `))
+  report(drive('dark,deepseek,agents', `
+    await window.orca.plugin.request('settings.set', { showDeepseek: false, claudeUsage: false });
+    window.orca.emit('settings.changed', { at: Date.now() }); await wait(1200);
+    check('external settings changes hide the account and agent immediately', !$('[role="tab"][data-val="deepseek"]') && !$('[role="tab"][data-val="claude"]') && !/DeepSeek|Claude Code/.test($('.hd-ctx').innerText));
+    await tab('omp');
+    check('hidden account names do not appear in agent overlap notes', !/DeepSeek/.test($('#tabpanel').innerText));
+  `))
   report(drive('dark,setup', `
     check('setup offers OpenRouter and DeepSeek side by side, each with its own form', !!$('#mgmt') && !!$('#ds-key') && $$('.setup .connect').length === 2 && !$('[role="tablist"]'));
     check('each says where the key goes', $$('.setup .connect').every((c) => /encrypted secret store/.test(c.innerText)));
@@ -508,19 +520,26 @@ try {
     await click('[data-act="back"]'); await wait(600);
     check('setting it to zero hides the meter', !$('[aria-label="Monthly budget used"]'));
   `))
-  // Claude Code and Codex: each off until asked for, on from its own tab or from Settings, and never added to the account totals.
+  // Claude Code and Codex: switched on in Settings, and never added to the account totals while off.
   report(drive('dark,tab=claude,deepseek', `
     localStorage.clear();
-    check('Claude Code starts off: one button, no numbers', !!$('[data-act="agents-on"][data-val="claude"]') && !$('#h-ag-claude') && !$('.win'));
-    await click('[data-act="agents-on"]'); await wait(1400);
-    check('turning Claude Code on shows it, and only it', !!$('#h-ag-claude') && !$('#h-ag-codex') && !$('[data-act="agents-on"]'));
+    check('an agent that is switched off has no tab, and a saved tab for it falls back to Overview', !$('[role="tab"][data-val="claude"]') && !$('[role="tab"][data-val="codex"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview');
+    check('and no card, no line in the total, no name in the header', !$('#ac-claude') && !$('#ac-codex') && !/Claude/.test(txt()));
+    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
+    check('Settings has a switch for each agent, both off, and none for the limits', !!$('[data-set="claudeUsage"]') && !$('[data-set="claudeUsage"]').checked && !!$('[data-set="codexUsage"]') && !$('[data-set="codexUsage"]').checked && !$('[data-set="claudeLimits"]'));
+    $('[data-set="claudeUsage"]').click(); await wait(1400);
+    await click('[data-act="back"]');
+    check('turning Claude Code on gives it a tab, and only it', !!$('[role="tab"][data-val="claude"]') && !$('[role="tab"][data-val="codex"]'));
+    await tab('claude');
+    check('the tab has no switch of its own: Settings is the one place', !$('[data-act="agents-on"]'));
     const claude = $('#h-ag-claude').closest('section').innerText;
     check('the agent is named by its tab, not again inside: no title row, only the estimate mark', !$('.ag-title') && getComputedStyle($('#h-ag-claude')).position === 'absolute' && !!$('.ag-meta .badge'));
     check("Claude's limits are Anthropic's own report: percent used, no offer and no extra switch", /41% used/.test(claude) && /72% used/.test(claude) && /reported by Claude/.test(claude) && !/real limits/i.test(claude));
     check('its costs are marked as estimates and its models listed', /≈\\$/.test(claude) && /estimate/i.test(claude) && $$('.ag-models').length === 1 && /claude-opus-5-5/.test(claude));
-    await click('[data-act="tab"][data-val="codex"]');
-    check('Codex is still off, on its own tab', !!$('[data-act="agents-on"][data-val="codex"]') && !$('#h-ag-codex'));
-    await click('[data-act="agents-on"]'); await wait(1400);
+    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
+    $('[data-set="codexUsage"]').click(); await wait(1400);
+    await click('[data-act="back"]');
+    await tab('codex');
     const codex = $('#h-ag-codex').closest('section').innerText;
     check("Codex's limits are reported by Codex, with a percent", /34% used/.test(codex) && /59% used/.test(codex) && /reported by Codex/.test(codex) && /gpt-6.1-sol/.test(codex) && /≈\\$/.test(codex));
     await click('[data-act="tab"][data-val="overview"]');
@@ -528,28 +547,88 @@ try {
     check('the Overview has a card for each agent that is on, with its limits', !!$('#ac-claude') && !!$('#ac-codex') && /41%/.test($('#ac-claude').closest('section').innerText) && /34%/.test($('#ac-codex').closest('section').innerText));
     check('the total is of everything: each source on its own line, agents included', !!everything && /Everything/.test(everything.innerText) && $$('.srcs li').length === 4 && /Claude Code/.test(everything.innerText) && /Codex/.test(everything.innerText) && /not your subscription/.test(everything.innerText));
     check('the header spends the same total as the Everything card, agents included', $('.hd-headline b').innerText === everything.querySelector('.pair .v').innerText.replace(/\\s+/g, ''));
-    check('the Everything card is the first thing on the Overview, above the cards', !!($('#h-all').compareDocumentPosition($('.acards')) & 4));
+    check('the Everything card is the first thing on the Overview after the period, above the cards', !!($('#h-all').compareDocumentPosition($('.acards')) & 4));
     $('.acard.ag [data-act="tab"][data-val="claude"]').click(); await wait(300);
     check('a card on the Overview opens that agent tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'claude');
     await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
-    check('Settings has a switch for each, both on, and none for the limits', !!$('[data-set="claudeUsage"]') && $('[data-set="claudeUsage"]').checked && !!$('[data-set="codexUsage"]') && $('[data-set="codexUsage"]').checked && !$('[data-set="claudeLimits"]'));
+    check('both switches are on now', $('[data-set="claudeUsage"]').checked && $('[data-set="codexUsage"]').checked);
     $('[data-set="claudeUsage"]').click(); await wait(1400);
     await click('[data-act="back"]');
-    check('turning Claude Code off in Settings puts its tab back to its offer, and leaves Codex', !!$('[data-act="agents-on"][data-val="claude"]') && !$('#h-ag-claude'));
-    await click('[data-act="tab"][data-val="codex"]');
-    check('Codex is still on', !!$('#h-ag-codex') && !$('[data-act="agents-on"]'));
-    await click('[data-act="agents-off"]'); await wait(1400);
-    check('Turn off on the tab turns it off', !!$('[data-act="agents-on"][data-val="codex"]') && !$('#h-ag-codex'));
+    check('turning Claude Code off takes its tab away, and leaves Codex, on Overview', !$('[role="tab"][data-val="claude"]') && !!$('[role="tab"][data-val="codex"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && !$('#ac-claude') && !!$('#ac-codex'));
+    check('and out of the total', !/Claude Code/.test($('#h-all').closest('section').innerText));
   `))
-  // OpenCode and OMP: tabs only where they are on the machine, Go limits with nothing to paste, and the totals counting once.
+  // The Show switches: every source can be switched off, and off means gone from the panel and from every total.
+  report(drive('dark,agents,deepseek', `
+    localStorage.clear();
+    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
+    const keys = ['showOpenrouter', 'showDeepseek', 'claudeUsage', 'codexUsage', 'opencodeUsage', 'ompUsage'];
+    check('Settings has one switch for each of the six sources, in a group of their own, all on', keys.every((k) => !!$('[data-set="' + k + '"]') && $('[data-set="' + k + '"]').checked) && /Show in the panel/.test(txt()));
+    check('each switch is a labelled switch, and the source has its logo', keys.every((k) => $('[data-set="' + k + '"]').getAttribute('role') === 'switch' && /^Show /.test($('[data-set="' + k + '"]').getAttribute('aria-label'))) && $$('.src-t .prov-av svg').length === 6);
+    $('[data-set="showDeepseek"]').click(); await wait(1200);
+    check('the switch for DeepSeek stays off and says Saved', !$('[data-set="showDeepseek"]').checked && /Saved/.test($('#set-saved').innerText));
+    check('its key stays: Settings still lists the account as connected', /Test connection/.test(txt()) && /Connected/.test(txt()));
+    await click('[data-act="back"]');
+    check('DeepSeek is gone: no tab, no card, not in the header, not in the total', !$('[role="tab"][data-val="deepseek"]') && !$('#ac-deepseek') && !/DeepSeek/.test($('.hd-ctx').innerText) && !/DeepSeek/.test($('#h-all').closest('section').innerText) && $$('.srcs li').length === 5);
+    check('and nothing else on the panel mentions it', !/DeepSeek/.test($('#tabpanel').innerText));
+    await click('[data-act="menu"]'); check('and the ⋯ menu no longer offers to top it up', !/Top up DeepSeek/.test($('.menu').innerText)); await click('[data-act="settings"]'); await wait(500);
+    $('[data-set="ompUsage"]').click(); await wait(1200);
+    $('[data-set="opencodeUsage"]').click(); await wait(1200);
+    await click('[data-act="back"]');
+    check('agents go the same way: tab, card and line in the total', !$('[role="tab"][data-val="omp"]') && !$('[role="tab"][data-val="opencode"]') && !$('#ac-omp') && !$('#ac-opencode') && $$('.srcs li').length === 3);
+    await tab('openrouter');
+    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
+    $('[data-set="showOpenrouter"]').click(); await wait(1200);
+    await click('[data-act="back"]');
+    check('switching off the tab you are on drops you on Overview', $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && !$('[role="tab"][data-val="openrouter"]'));
+    check('OpenRouter is out of the total too, leaving Claude Code and Codex', $$('.srcs li').length === 2 && !/OpenRouter/.test($('#tabpanel').innerText));
+    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
+    for (const k of ['claudeUsage', 'codexUsage']) { $('[data-set="' + k + '"]').click(); await wait(1200); }
+    await click('[data-act="back"]');
+    check('with everything off the panel says so and offers Settings', /Every source is switched off/.test(txt()) && !!$('[data-act="settings"][data-fk="settings:none"]') && !$('.acard'));
+    await click('[data-act="settings"][data-fk="settings:none"]'); await wait(300);
+    $('[data-set="showOpenrouter"]').click(); await wait(1200);
+    await click('[data-act="back"]');
+    check('switching one back on brings it back', !!$('#ac-openrouter') && !!$('[role="tab"][data-val="openrouter"]'));
+  `))
+  // The period: Today, 7D, 30D and All feed every source's figure and the total, and each details page has them all.
+  report(drive('dark,agents,deepseek', `
+    localStorage.clear();
+    const radios = () => $$('.pbar [role="radio"]');
+    check('the Overview opens with a period control: Today, 7D, 30D, All, Today chosen', radios().map((r) => r.innerText).join() === 'Today,7D,30D,All' && radios()[0].getAttribute('aria-checked') === 'true' && radios().filter((r) => r.tabIndex === 0).length === 1);
+    const num = (t) => +String(t).replace(/[^0-9.]/g, '');
+    const lines = () => $$('.srcs li').map((li) => num(li.querySelector('.d').innerText.replace(/[a-z]+$/i, '')));
+    const total = () => num($('#h-all').closest('section').querySelector('.pair .v').innerText);
+    check('today: the total is the sum of its lines', Math.abs(lines().reduce((a, b) => a + b, 0) - total()) < 0.05 + lines().length * 0.01);
+    const today = total();
+    await click('[data-act="period"][data-val="7d"]');
+    check('7D: the control, the labels and every card follow', radios()[1].getAttribute('aria-checked') === 'true' && /7 days/.test($('.pair').innerText) && $$('.acard .tile .k').some((k) => /7 days/i.test(k.innerText)) && !$$('.acard .tile .k').some((k) => /^today$/i.test(k.innerText.trim())));
+    check('7D: the total grew and is still the sum of its lines', total() > today && Math.abs(lines().reduce((a, b) => a + b, 0) - total()) < 0.05 + lines().length * 0.01);
+    await click('[data-act="period"][data-val="30d"]');
+    check('30D: Claude Code shows its 30-day cost, OpenRouter and DeepSeek theirs', /2,810/.test($('#ac-claude').closest('section').innerText) && /≈\\$21\\.30/.test($('#ac-deepseek').closest('section').innerText) && /30 days/i.test($('#ac-openrouter').closest('section').innerText));
+    check('30D: every source line says 30d', $$('.srcs li .d small').every((x) => /30d/.test(x.innerText)));
+    const d30 = total();
+    await click('[data-act="period"][data-val="all"]');
+    check('All: from the day each agent keeps, and its card says since when', total() >= d30 && /since/.test($('#ac-claude').closest('section').innerText) && /≈\\$24\\.90/.test($('#ac-deepseek').closest('section').innerText));
+    check('All: OpenRouter and the combined total identify incomplete lifetime data', /≥/.test($('#ac-openrouter').closest('section').innerText) && /≥/.test($('#h-all').closest('section').querySelector('.pair .v').innerText) && /records may be incomplete/.test($('#h-all').closest('section').innerText));
+    check('the month stays beside the period, and the budget does not move with it', /so far, UTC month/.test($('.pair').innerText));
+    await tab('claude');
+    check('the Claude tab shows today, 7, 30 days, this month and all time at once', ['Today', 'Last 7 days', 'Last 30 days', 'This month', 'All time', 'Tokens, 30 days', 'Tokens, all time'].every((k) => new RegExp(k, 'i').test($('#h-ag-claude').closest('section').innerText)) && /since/.test($('#h-ag-claude').closest('section').innerText));
+    await tab('openrouter');
+    check('the OpenRouter tab does too', ['Today', 'Last 7 days', 'Last 30 days', 'This month', 'All time'].every((k) => new RegExp(k, 'i').test($('#tabpanel').innerText)));
+    await tab('deepseek');
+    check('and the DeepSeek tab, marked as worked out', ['Today', 'Last 7 days', 'Last 30 days', 'This month', 'All time'].every((k) => new RegExp(k, 'i').test($('#tabpanel').innerText)) && /≈\\$21\\.30/.test($('#tabpanel').innerText));
+    await tab('overview');
+    check('the choice is kept when you come back to Overview', radios()[3].getAttribute('aria-checked') === 'true');
+  `))
+  // OpenCode and OMP: tabs only where they are on the machine, Go limits with nothing to paste, and full agent totals.
   report(drive('dark,agents,deepseek', `
     const tabIds = $$('[role="tab"]').map((t) => t.dataset.val).join();
     check('with all four agents here, the tabs are Overview, OpenRouter, DeepSeek, Claude, Codex, OpenCode, OMP', tabIds === 'overview,openrouter,deepseek,claude,codex,opencode,omp');
     const everything = $('#h-all').closest('section');
     check('the Everything total lists six sources, one line each', $$('.srcs li').length === 6 && /OpenCode/.test(everything.innerText) && /OMP/.test(everything.innerText));
-    check('what went through OpenRouter and DeepSeek is left out of the total, and the note says so', /already in their spend/.test(everything.innerText));
+    check('agents count in full, and the note says what overlaps with the accounts', /count in full/.test(everything.innerText));
     const omp = [...$$('.srcs li')].find((li) => /OMP/.test(li.innerText)).innerText;
-    check('OMP counts only what it spent outside the two accounts', /\\$0\\.14/.test(omp));
+    check('OMP counts everything it spent, including what went through the two accounts', /\\$0\\.62/.test(omp));
     await tab('opencode');
     check('the OpenCode tab shows its Go meters, with nothing to paste or disconnect', /18% used/.test(txt()) && !$('input[type="password"]') && !/Disconnect|API key/.test(txt()));
     await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);

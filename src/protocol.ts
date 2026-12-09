@@ -3,6 +3,8 @@
 import type { AgentKind, AgentView } from './core/agents'
 
 export type Range = '7d' | '30d' | 'all'
+/** The spans every source can be asked about: today, the last 7 or 30 days (today included), or everything on record. */
+export type Period = 'today' | '7d' | '30d' | 'all'
 export type Measure = 'cost' | 'tokens'
 export type ExportKind = 'daily' | 'models' | 'keys'
 export interface CsvExport { suggestedName: string; mimeType: string; data: string }
@@ -80,6 +82,8 @@ export interface Tiles {
   cacheHitRate: number | null
   /** Spend so far this UTC month: completed days from the stored history plus today's key totals. Ignores the range. */
   monthToDate: number
+  /** Spend for each period: today from key totals; 7d and 30d include today; all is a lifetime lower bound from keys and retained activity. */
+  periods: Record<Period, number>
   /** monthToDate plus the recent daily burn for the rest of the month; null when there is no history to project from. */
   monthProjected: number | null
 }
@@ -146,10 +150,15 @@ export interface Report {
 /** What can be worked out about a DeepSeek balance from the readings kept: all estimates. */
 export interface DeepSeekStats {
   spent7d: number | null
+  /** The last 30 UTC days, including today; null before any reading is recorded. */
+  spent30d: number | null
+  /** Spend in the retained daily records, not necessarily the lifetime total. */
+  spentAll: number | null
   spentMonth: number | null
   toppedUp30d: number
   projectedMonth: number | null
   daily: { date: string; spent: number }[]
+  /** The oldest retained day, which may be later than when tracking began. */
   trackedSince: string | null
   runsOutOn: string | null
 }
@@ -226,6 +235,10 @@ export interface Settings {
   opencodeUsage: boolean
   /** Show OMP: what it costs from its session files. */
   ompUsage: boolean
+  /** Show OpenRouter. Off hides it everywhere and leaves it out of every total and alert; the key stays saved. */
+  showOpenrouter: boolean
+  /** Show DeepSeek, the same way. */
+  showDeepseek: boolean
 }
 
 /** Claude Code and Codex usage read from this machine's session files. Each is read only when its own setting is on. */
@@ -283,6 +296,7 @@ declare module 'orca' {
   interface PluginPanelEvents {
     /** The worker finished a refresh; the panel should call report.get again. */
     'report.changed': { at: number }
+    'settings.changed': { at: number }
     'status.changed': Status
     /** The worker read more of the Claude Code and Codex session files; the panel should call agents.get again. */
     'agents.changed': { at: number }

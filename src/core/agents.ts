@@ -340,6 +340,10 @@ export interface AgentView {
   hasData: boolean
   today: Spend
   last7d: Spend
+  /** The last 30 days, today included. */
+  last30d: Spend
+  /** Every day kept (up to 120 days for Claude and Codex), since `trackedSince`. */
+  all: Spend
   month: Spend
   daily: { date: string; cost: number; tokens: number }[]
   models: { model: string; cost: number | null; tokens: number; share: number }[]
@@ -439,6 +443,8 @@ export function agentView(state: AgentState, kind: AgentKind, now: number, real?
     hasData: dates.length > 0,
     today: spendOf(days, today, today, reported),
     last7d: spendOf(days, date(6), today, reported),
+    last30d: spendOf(days, date(29), today, reported),
+    all: spendOf(days, '0000-00-00', today, reported),
     month: spendOf(days, today.slice(0, 7) + '-01', today, reported),
     daily,
     models: rows.slice(0, 6).map((r) => ({ ...r, share: r.cost == null ? 0 : r.cost / total })),

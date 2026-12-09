@@ -16,7 +16,7 @@
 
 </div>
 
-fishbone API Usage shows your spend side by side: the money left on your OpenRouter and DeepSeek accounts and how long it lasts, and what Claude Code, Codex, OpenCode and OMP cost, with where their limits stand. One total adds up everything, counting what the agents spent through your OpenRouter and DeepSeek keys only once.
+fishbone API Usage shows your spend side by side: the money left on your OpenRouter and DeepSeek accounts and how long it lasts, and what Claude Code, Codex, OpenCode and OMP cost, with where their limits stand. The total includes each agent in full, so spend through those accounts may appear twice.
 
 <img src="images/screenshot-overview.png" alt="Overview: the Everything total by source, then a card for OpenRouter, DeepSeek, Claude Code, Codex, OpenCode and OMP">
 
@@ -41,7 +41,9 @@ Coming from OpenRouter Usage? fishbone API Usage is a separate plugin, so it sta
 | API keys and their limits | Reported | No |
 | Days left | Worked out (~) | Worked out (~) |
 
-DeepSeek reports only its balance. Its spend is worked out from how the balance drops between readings, and marked ≈.
+DeepSeek reports only its balance. Its spend is worked out from how the balance drops between readings, and marked ≈. Its all-time figure covers the retained daily records, up to 120 recorded days.
+
+OpenRouter's all-time figure is a lower bound: it uses the larger of retained activity and current key totals, because either can omit older usage.
 
 <table>
   <tr>
@@ -52,12 +54,12 @@ DeepSeek reports only its balance. Its spend is worked out from how the balance 
 
 ## Coding agents
 
-Claude Code, Codex, OpenCode and OMP each get a tab (only if they are on your machine) and a card on the Overview. All are on by default and have a switch in Settings.
+Claude Code, Codex, OpenCode and OMP each get a tab (only if they are on your machine) and a card on the Overview. All are on by default. Settings opens with a switch for each of the six sources: one that is off is gone from the panel and from every total, budget and alert. A period control (Today, 7D, 30D, All) sets the spend every source shows on the Overview.
 
 - **What it cost.** Claude Code and Codex are the tokens priced at API list prices, from the session files they keep (`~/.claude`, `~/.codex`): "what the same usage would cost on the API", not your subscription bill, marked ≈. OpenCode (its database, `~/.local/share/opencode`) and OMP (`~/.omp/agent/sessions`) write the cost of every message themselves, so those figures are as recorded.
 - **Your plan and your real limits.** Codex writes its 5-hour and weekly limits and plan into its session files, so those are exact. For Claude the plugin asks Anthropic, the way Orca's own usage bar does, using the sign-in Claude Code already keeps on your machine (the macOS Keychain item `Claude Code-credentials`, which macOS may ask you to allow, or `~/.claude/.credentials.json`) for one read-only request to `api.anthropic.com/api/oauth/usage`. That sign-in also names your plan. It is used for that request and dropped: never saved, logged, shown or sent anywhere else, and never renewed here. If Anthropic can't be asked, the panel says why and shows a 5-hour window worked out from your messages (≈).
 - **OpenCode Go.** With a Go subscription, the OpenCode tab shows your 5-hour, weekly and monthly limits with percent used and reset times, from OpenCode's documented usage endpoint (`opencode.ai/inference/go/v1/usage`). Nothing to paste: it uses the sign-in OpenCode already keeps on this machine (in its database, or `auth.json`) for that one request, the way Orca's own usage bar does for Claude. The sign-in is never saved, logged, shown or renewed.
-- **Spend split by agent.** OpenCode and OMP record which provider each message went to. What went through your OpenRouter or DeepSeek keys is shown on the agent's tab, but the "Everything" total leaves it out, because it is already in those accounts' spend. So you can see how much of your OpenRouter spend each agent was, and nothing is counted twice.
+- **Spend by agent.** OpenCode and OMP show their combined spend through OpenRouter and DeepSeek. The Everything total counts each agent in full; some of that spend may also appear in account figures.
 - **One total.** The Overview adds every source into a single "Everything" figure at the top, each on its own line, and the header repeats it on every tab. The banner's alerts and your budget stay about your two accounts.
 
 Only token counts, models, times and recorded costs are read, never message text, and only daily totals are kept. Turning an agent off forgets everything read for it. The first read of a long history takes about a minute; after that only new lines are read.
@@ -76,7 +78,7 @@ Only token counts, models, times and recorded costs are read, never message text
 - DeepSeek: spend per day, the balance trend, and whether it can make calls.
 - Alerts for low balances and budgets.
 - Claude Code, Codex, OpenCode and OMP: cost, plan and your real limits and resets, from the files they keep and, for Claude and OpenCode Go, from the provider.
-- One "Everything" total across every source, counting spend through your own keys once.
+- One "Everything" total across every source, with agents counted in full and potential account overlap noted.
 
 ## Privacy
 

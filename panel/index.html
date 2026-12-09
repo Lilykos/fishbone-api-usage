@@ -404,6 +404,10 @@ html:not(.light) .kav { color: hsl(var(--h) 70% 72%); background: hsl(var(--h) 5
 .srow .t { font-size: 13px; }
 .srow .d { font-size: 12px; color: var(--fb-fg-muted); }
 .srow.dis { opacity: .5; }
+.src-t { display: flex; align-items: center; gap: 8px; }
+.src-t .prov-av { width: 22px; height: 22px; }
+.pbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+.pb-l { font-size: 12px; color: var(--fb-fg-muted); }
 .num { display: inline-flex; align-items: center; height: 26px; border: 1px solid var(--fb-divider); border-radius: 6px; background: var(--fb-bg); padding: 0 8px; gap: 3px; color: var(--fb-fg-muted); font-size: 12px; }
 .num:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
 .num input { width: 52px; border: 0; background: transparent; outline: none; text-align: right; font-size: 13px; color: var(--fb-fg); font-variant-numeric: tabular-nums; padding: 0; -moz-appearance: textfield; }
@@ -673,7 +677,11 @@ const TABS = [['overview', 'Overview'], ['openrouter', 'OpenRouter'], ['deepseek
 const AGENT_IDS = ['claude', 'codex', 'opencode', 'omp'];
 // An agent has a tab when it has anything on this machine. Until that is known, Claude Code and Codex have theirs.
 const agentHere = (k) => (state.agents && state.agents.present ? !!state.agents.present[k] : k === 'claude' || k === 'codex');
-const visibleTabs = () => TABS.filter(([id]) => !AGENT_IDS.includes(id) || agentHere(id) || state.tab === id);
+// An agent is on when its switch in Settings is (or, before settings load, what the worker says is being read).
+const agentOn = (k) => (state.settings && typeof state.settings[k + 'Usage'] === 'boolean' ? state.settings[k + 'Usage'] : !(state.agents && state.agents.enabled) || state.agents.enabled[k] !== false);
+const agentShown = (k) => agentHere(k) && agentOn(k);
+const hasAgentSources = () => !!(state.agents && state.agents.present && AGENT_IDS.some((k) => state.agents.present[k]));
+const visibleTabs = () => TABS.filter(([id]) => (AGENT_IDS.includes(id) ? agentShown(id) || (state.tab === id && !state.agents && agentOn(id)) : id === 'overview' || shownSrc(id)));
 const PROVIDERS = { openrouter: { name: 'OpenRouter', cls: '' }, deepseek: { name: 'DeepSeek', cls: 'ds' } };
 // The four services' logos (branding/logos, from LobeHub Icons, MIT; the marks belong to their owners and only identify the service).
 // One path each, drawn in the colour around them. `claude` is Claude Code's own mark.
@@ -687,6 +695,10 @@ const LOGOS = {
 };
 const logo = (k, px) => `<svg class="lg" viewBox="0 0 24 24" width="${px || 16}" height="${px || 16}" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false"><path d="${LOGOS[k]}"/></svg>`;
 const RANGES = [['7d', '7D'], ['30d', '30D'], ['all', 'All']];
+// What every source is asked about at once: the Overview's period. 7D and 30D count today and the days before it.
+const PERIODS = [['today', 'Today'], ['7d', '7D'], ['30d', '30D'], ['all', 'All']];
+const PERIOD_WORDS = { today: 'today', '7d': 'last 7 days', '30d': 'last 30 days', all: 'all time' };
+const PERIOD_NAMES = { today: 'Today', '7d': '7 days', '30d': '30 days', all: 'All time' };
 const MEASURES = [['cost', 'Cost'], ['tokens', 'Tokens']];
 const RANGE_DAYS = { '7d': 7, '30d': 30 };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -720,6 +732,7 @@ const state = {
   tab: 'overview',
   view: 'main',            // 'main' (the tabs) or 'settings', a full view opened from the ⋯ menu
   range: '30d',
+  period: 'today',
   measure: 'cost',
   keysRange: '30d',
   agents: null,            // Claude Code and Codex usage read from this machine's session files, { enabled: { claude, codex }, agents: [view of each one that is on] }
@@ -846,6 +859,7 @@ function loadPrefs() {
     const p = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
     if (RANGES.some(([v]) => v === p.range)) state.range = p.range;
     if (RANGES.some(([v]) => v === p.keysRange)) state.keysRange = p.keysRange;
+    if (PERIODS.some(([v]) => v === p.period)) state.period = p.period;
     if (MEASURES.some(([v]) => v === p.measure)) state.measure = p.measure;
     if (TABS.some(([id]) => id === p.tab)) state.tab = p.tab;
     if (p.open && typeof p.open === 'object') state.open = { mix: p.open.mix === true, heat: p.open.heat === true, inactive: p.open.inactive === true };
@@ -856,7 +870,7 @@ function loadPrefs() {
   } catch (e) { /* storage unavailable: show every warning */ }
 }
 function savePrefs() {
-  try { localStorage.setItem(PREF_KEY, JSON.stringify({ range: state.range, keysRange: state.keysRange, measure: state.measure, tab: state.tab, open: state.open })); } catch (e) { /* ignore */ }
+  try { localStorage.setItem(PREF_KEY, JSON.stringify({ range: state.range, keysRange: state.keysRange, measure: state.measure, period: state.period, tab: state.tab, open: state.open })); } catch (e) { /* ignore */ }
 }
 function saveDismissed() {
   try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...dismissed].slice(-200))); } catch (e) { /* ignore */ }
@@ -887,7 +901,11 @@ const bannerClass = () => {
 };
 
 // Which accounts have a saved key. Either alone is enough; neither needs the other.
-const accounts = () => { const a = state.status && state.status.accounts; return { openrouter: !!(a && a.openrouter), deepseek: !!(a && a.deepseek) }; };
+// Which accounts have a saved key (linked), and which of those are switched on in Settings (shown). A switched-off source is
+// nowhere in the panel and in no total; `accounts()` is what the panel shows.
+const linked = () => { const a = state.status && state.status.accounts; return { openrouter: !!(a && a.openrouter), deepseek: !!(a && a.deepseek) }; };
+const shownSrc = (p) => !(state.settings && state.settings[p === 'openrouter' ? 'showOpenrouter' : 'showDeepseek'] === false);
+const accounts = () => { const a = linked(); return { openrouter: a.openrouter && shownSrc('openrouter'), deepseek: a.deepseek && shownSrc('deepseek') }; };
 const connected = () => Object.keys(PROVIDERS).filter((p) => accounts()[p]);
 const nameOf = (p) => PROVIDERS[p].name;
 const rejected = (t) => /reject|revoked|unauthori[sz]ed|\b401\b/i.test(String(t || ''));
@@ -938,18 +956,25 @@ function balances() {
   return { items, groups, soonest };
 }
 
+// One account's spend for the chosen period. OpenRouter's is reported; DeepSeek's is worked out from its balance.
+const orPeriod = (rep) => (rep.tiles.periods ? rep.tiles.periods[state.period] : null);
+const dsPeriod = (b) => {
+  const st = b.stats || {};
+  return { today: b.spentToday, '7d': st.spent7d, '30d': st.spent30d, all: st.spentAll }[state.period];
+};
+
 // Today and this month across the accounts that count in dollars. DeepSeek's share is an estimate (≈).
 function usdTotals() {
   const rep = state.report;
   const du = accounts().deepseek ? dsUsd() : null;
   const rows = [];
-  if (accounts().openrouter && rep) rows.push({ p: 'openrouter', today: rep.tiles.today, month: rep.tiles.monthToDate, pace: rep.tiles.monthProjected, est: false });
-  if (du) rows.push({ p: 'deepseek', today: du.spentToday, month: du.stats ? du.stats.spentMonth : null, pace: du.stats ? du.stats.projectedMonth : null, est: true });
+  if (accounts().openrouter && rep) rows.push({ p: 'openrouter', today: rep.tiles.today, month: rep.tiles.monthToDate, val: orPeriod(rep), pace: rep.tiles.monthProjected, est: false });
+  if (du) rows.push({ p: 'deepseek', today: du.spentToday, month: du.stats ? du.stats.spentMonth : null, val: dsPeriod(du), pace: du.stats ? du.stats.projectedMonth : null, est: true });
   if (!rows.length) return null;
   const add = (k) => (rows.some((r) => r[k] != null) ? rows.reduce((a, r) => a + (r[k] || 0), 0) : null);
   // The pace adds each account's projection, or its month so far when it has none (as the worker's alert does).
   const pace = rows.some((r) => r.pace != null) ? rows.reduce((a, r) => a + (r.pace != null ? r.pace : r.month || 0), 0) : null;
-  return { rows, today: add('today'), month: add('month'), pace, est: rows.some((r) => r.est && (r.today != null || r.month != null)) };
+  return { rows, today: add('today'), month: add('month'), val: add('val'), pace, est: rows.some((r) => r.est && (r.today != null || r.month != null)) };
 }
 
 const AGENT_NAMES = ['Claude Code', 'Codex', 'Cursor', 'Gemini CLI', 'OpenCode', 'Copilot', 'Droid', 'Kimi', 'Aider', 'n8n', 'CI'];
@@ -967,7 +992,7 @@ const days = (n) => `${n} day${n === 1 ? '' : 's'}`;
 function warnings() {
   const out = [];
   const today = utcToday();
-  const rep = state.report;
+  const rep = accounts().openrouter ? state.report : null;
   if (rep) {
     const b = rep.balance;
     if (orShort(rep)) {
@@ -1117,11 +1142,11 @@ function bannerHtml(preview) {
 // accounts under them, then the headline (unless the coloured banner carries it). Every state of the panel opens with it.
 function headerHtml() {
   const st = state.status;
-  const ready = !!(st && st.configured);
-  const agentNames = AGENT_IDS.filter((k) => state.agents && state.agents.enabled && state.agents.enabled[k] && agentHere(k)).map((k) => AGENTS[k].name);
+  const ready = !!(st && (st.configured || hasAgentSources()));
+  const agentNames = AGENT_IDS.filter(agentShown).map((k) => AGENTS[k].name);
   const ctx = !st ? '' : !ready ? 'Not connected yet' : connected().map(nameOf).concat(agentNames).join(', ');
   return `<header class="fb-head">
-    <div class="hd-id"><div class="hd-row">${LOGO}<h1 class="hd-title">${WORDMARK}</h1>${ready ? controlsHtml() : ''}</div>${ctx ? `<p class="hd-ctx">${esc(ctx)}</p>` : ''}</div>${ready && !coloured() ? headlineHtml() : ''}
+    <div class="hd-id"><div class="hd-row">${LOGO}<h1 class="hd-title">${WORDMARK}</h1>${st ? controlsHtml() : ''}</div>${ctx ? `<p class="hd-ctx">${esc(ctx)}</p>` : ''}</div>${ready && !coloured() ? headlineHtml() : ''}
   </header>`;
 }
 
@@ -1204,7 +1229,7 @@ function orCardHtml() {
   const active = (rep.keys || []).filter((k) => !k.disabled && !(k.health && k.health.expiry === 'expired')).length;
   const tiles = `<div class="tiles">
       ${tile('Balance', esc(money(b.remaining)), REPORTED, orShort(rep) ? 'warn' : '')}
-      ${tile('Today', esc(money(t.today)), REPORTED)}
+      ${tile(PERIOD_NAMES[state.period], (state.period === 'all' ? '≥' : '') + esc(money(orPeriod(rep))), state.period === 'all' ? 'At least' : REPORTED)}
       ${tile('This month', esc(money(t.monthToDate)), REPORTED)}
       ${daysTile(b.daysLeft, b.burnPerDay, 'after more history')}
     </div>`;
@@ -1227,7 +1252,7 @@ function dsCardHtml() {
     const approx = (v) => (v == null ? '—' : '≈' + esc(cur(v, c)));
     return `${ds.balances.length > 1 ? `<p class="fine ac-cur">${esc(c)}</p>` : ''}<div class="tiles">
       ${tile('Balance', esc(cur(b.total, c)), REPORTED, dsShort(b) || ds.available === false ? 'warn' : '')}
-      ${tile('Today', approx(b.spentToday), WORKED)}
+      ${tile(PERIOD_NAMES[state.period], approx(dsPeriod(b)), state.period === 'all' && st.trackedSince ? 'since ' + esc(dShort(st.trackedSince)) : WORKED)}
       ${tile('This month', approx(st.spentMonth), WORKED)}
       ${daysTile(b.daysLeft, b.burnPerDay, 'after 12 h of readings')}
     </div>`;
@@ -1267,10 +1292,13 @@ function agentCardOv(kind) {
     return tile(esc(w.label), (pc >= 90 ? ICON.warn : '') + pc + '%', esc(sub), pc >= 90 ? 'warn' : '');
   };
   const extra = [lim[0] && limTile(lim[0]), lim[1] && limTile(lim[1])].filter(Boolean);
-  while (extra.length < 2) extra.push(extra.length ? tile('Tokens today', compact(a.today.tokens), 'Counted') : tile('Tokens, 7 days', compact(a.last7d.tokens), 'Counted'));
   // A tile is narrow: from $1,000 the cents are left off.
   const big = (sp) => (sp.tokens > 0 && sp.cost >= 1000 ? '≈' + money(Math.round(sp.cost)).replace(/\.\d+$/, '') + (sp.unpriced > 0 ? '+' : '') : estSpend(sp));
-  const tiles = `<div class="tiles">${tile('Today', big(a.today), 'Estimated')}${tile('This month', big(a.month), 'Estimated')}${extra.join('')}</div>`;
+  const pads = [tile('This month', big(a.month), 'Estimated'), tile('Tokens, month', compact(a.month.tokens), 'Counted')];
+  while (extra.length < 2) extra.push(pads[extra.length]);
+  const sp = ({ today: a.today, '7d': a.last7d, '30d': a.last30d, all: a.all })[state.period] || a.today;
+  const how = state.period === 'all' && a.trackedSince ? 'since ' + dShort(a.trackedSince) : 'Estimated';
+  const tiles = `<div class="tiles">${tile(PERIOD_NAMES[state.period], big(sp), how)}${tile('Tokens', compact(sp.tokens), 'Counted')}${extra.join('')}</div>`;
   const read = v.scannedAt ? `<span data-rel="${v.scannedAt}" data-prefix="read ">read ${relTime(v.scannedAt)}</span>` : '';
   const err = kind === 'claude' && v.limitsError ? `<span class="ink-warning">${ICON.warn} limits not read</span>` : '';
   return wrap('', tiles, ['at API list prices', err, read].filter(Boolean).join(' · '));
@@ -1280,15 +1308,27 @@ function agentCardOv(kind) {
 const srcName = (k) => (PROVIDERS[k] ? PROVIDERS[k].name : AGENTS[k].name);
 function everything() {
   const t = usdTotals();
-  const rows = t ? t.rows.map((r) => ({ p: r.p, today: r.today, month: r.month, est: r.est, sp: null })) : [];
+  const P = state.period;
+  const rows = t ? t.rows.map((r) => ({ p: r.p, today: r.today, month: r.month, val: r.val, est: r.est, sp: null })) : [];
   const v = state.agents;
-  // What OpenCode and OMP spent through the OpenRouter and DeepSeek keys is already in those accounts, so it is not added again.
-  const own = (sp) => ({ ...sp, cost: round4(sp.cost - (sp.via || 0)) });
-  if (v) for (const a of v.agents) if (a.hasData && agentHere(a.kind)) rows.push({ p: a.kind, today: own(a.today).cost, month: own(a.month).cost, est: true, sp: { today: own(a.today), month: own(a.month) }, via: (a.month.via || 0) + (a.today.via || 0) });
+  // Agents count in full, by harness. What OpenCode and OMP sent through the OpenRouter and DeepSeek keys is also in those accounts' spend; the note says so.
+  const spOf = (a) => ({ today: a.today, '7d': a.last7d, '30d': a.last30d, all: a.all })[P] || a.today;
+  if (v) for (const a of v.agents) if (a.hasData && agentShown(a.kind)) {
+    const sp = { today: a.today, month: a.month, val: spOf(a) };
+    rows.push({ p: a.kind, today: sp.today.cost, month: sp.month.cost, val: sp.val.cost, est: true, sp, via: (sp.month.via || 0) + (sp.today.via || 0) + (sp.val.via || 0) });
+  }
   if (!rows.length) return null;
   const add = (k) => (rows.some((r) => r[k] != null) ? rows.reduce((x, r) => x + (r[k] || 0), 0) : null);
-  const plus = rows.some((r) => r.sp && (r.sp.today.unpriced > 0 || r.sp.month.unpriced > 0));
-  return { rows, today: add('today'), month: add('month'), est: rows.some((r) => r.est), plus, agents: rows.some((r) => r.sp), via: rows.some((r) => r.via > 0), accounts: t };
+  const plus = rows.some((r) => r.sp && (r.sp.today.unpriced > 0 || r.sp.month.unpriced > 0 || r.sp.val.unpriced > 0));
+  return { rows, today: add('today'), month: add('month'), val: add('val'), est: rows.some((r) => r.est), plus, agents: rows.some((r) => r.sp), via: rows.some((r) => r.via > 0), accounts: t };
+}
+
+const PERIOD_SUB = { today: 'so far, UTC day', '7d': 'today and 6 days before', '30d': 'today and 29 days before', all: 'everything on record' };
+const PERIOD_TINY = { today: 'today', '7d': '7d', '30d': '30d', all: 'all' };
+
+// One control for every source at once: Today, 7 days, 30 days or all time.
+function periodBarHtml() {
+  return `<div class="pbar"><span class="pb-l" id="pb-l">Spend</span><div class="seg sm" role="radiogroup" aria-labelledby="pb-l">${PERIODS.map(([v, l]) => `<button type="button" role="radio" aria-checked="${state.period === v}" tabindex="${state.period === v ? 0 : -1}" data-act="period" data-val="${v}" data-fk="period:${v}">${l}</button>`).join('')}</div></div>`;
 }
 
 // Today and this month across accounts, in dollars, with the monthly budget on the combined month.
@@ -1319,18 +1359,18 @@ function combinedHtml() {
   const list = names.length > 2 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names.join(' and ');
   const tip = `Days follow UTC; for you a new day starts at ${utcDayStartLocal()}.`;
   // Each source on its own line: what it spent today and this month.
-  const cell = (r, k) => (r.sp ? estSpend(r.sp[k]) : r[k] == null ? '—' : (r.est ? '≈' : '') + money(r[k]));
-  const lines = all.agents ? `<ul class="srcs">${all.rows.map((r) => `<li><span class="ag-ic ${PROVIDERS[r.p] ? (PROVIDERS[r.p].cls || 'or') : AGENTS[r.p].cls}" aria-hidden="true">${logo(r.p, 15)}</span><span class="n">${esc(srcName(r.p))}</span><span class="d">${esc(cell(r, 'today'))}<small> today</small></span><span class="m">${esc(cell(r, 'month'))}<small> ${esc(month.slice(0, 3))}</small></span></li>`).join('')}</ul>` : '';
+  const cell = (r, k) => (r.sp ? estSpend(r.sp[k]) : r[k] == null ? '—' : (r.p === 'openrouter' && k === 'val' && state.period === 'all' ? '≥' : '') + (r.est ? '≈' : '') + money(r[k]));
+  const lines = all.agents ? `<ul class="srcs">${all.rows.map((r) => `<li><span class="ag-ic ${PROVIDERS[r.p] ? (PROVIDERS[r.p].cls || 'or') : AGENTS[r.p].cls}" aria-hidden="true">${logo(r.p, 15)}</span><span class="n">${esc(srcName(r.p))}</span><span class="d">${esc(cell(r, 'val'))}<small> ${esc(PERIOD_TINY[state.period])}</small></span><span class="m">${esc(cell(r, 'month'))}<small> ${esc(month.slice(0, 3))}</small></span></li>`).join('')}</ul>` : '';
   const kindsOf = (ks) => all.rows.filter((r) => ks.includes(r.p)).map((r) => srcName(r.p));
   const joinNames = (ns) => (ns.length > 2 ? ns.slice(0, -1).join(', ') + ' and ' + ns[ns.length - 1] : ns.join(' and '));
   const estN = kindsOf(['claude', 'codex']), recN = kindsOf(['opencode', 'omp']);
   const note = all.agents
-    ? `<p class="fine">Adds up ${esc(list)}. ${all.rows.some((r) => r.p === 'deepseek') ? "DeepSeek's share is worked out from its balance. " : ''}${estN.length ? `${esc(joinNames(estN))} ${estN.length > 1 ? 'are' : 'is'} their tokens at API list prices (≈): what the same use would cost on the API, not your subscription. ` : ''}${recN.length ? `${esc(joinNames(recN))} ${recN.length > 1 ? 'are' : 'is'} the cost ${recN.length > 1 ? 'they' : 'it'} recorded. ` : ''}${all.via ? 'What went through your OpenRouter and DeepSeek keys is left out here: it is already in their spend. ' : ''}${t && budget > 0 ? 'The budget counts your accounts only.' : ''}</p>`
+    ? `<p class="fine">Adds up ${esc(list)}. ${all.rows.some((r) => r.p === 'deepseek') ? "DeepSeek's share is worked out from its balance. " : ''}${estN.length ? `${esc(joinNames(estN))} ${estN.length > 1 ? 'are' : 'is'} their tokens at API list prices (≈): what the same use would cost on the API, not your subscription. ` : ''}${recN.length ? `${esc(joinNames(recN))} ${recN.length > 1 ? 'are' : 'is'} the cost ${recN.length > 1 ? 'they' : 'it'} recorded. ` : ''}${all.via && t ? 'Agents count in full, so their spend may overlap with the account figures above. ' : ''}${t && budget > 0 ? 'The budget counts your accounts only.' : ''}</p>`
     : all.est ? `<p class="fine">${all.rows.length > 1 ? 'Adds up ' + esc(list) + "; DeepSeek's share is worked out from its balance (≈)." : "Worked out from DeepSeek's balance (≈)."}</p>` : '';
   return `<section class="ucard" aria-labelledby="h-all">
     <div class="sec-h"><h2 id="h-all">${all.agents ? 'Everything' : 'All accounts'} <span class="scope">· in dollars</span></h2></div>
     <div class="pair" title="${esc(tip)}">
-      <div><div class="label">Today</div><div class="v">${v('today')}</div><div class="s">so far, UTC day</div></div>
+      <div><div class="label">${esc(PERIOD_NAMES[state.period])}</div><div class="v">${state.period === 'all' && all.rows.some((r) => r.p === 'openrouter') ? '≥' : ''}${v('val')}</div><div class="s">${state.period === 'all' && all.rows.some((r) => r.p === 'openrouter') ? 'at least; records may be incomplete' : esc(PERIOD_SUB[state.period])}</div></div>
       <div><div class="label">${esc(month)}</div><div class="v">${v('month')}</div><div class="s">${!all.agents && t && t.pace != null ? 'on pace for ~' + esc(money(t.pace)) : 'so far, UTC month'}</div></div>
     </div>${lines}${meter}${note}${otherLine}
   </section>`;
@@ -1346,8 +1386,9 @@ function staleOverviewHtml() {
 }
 
 function overviewHtml() {
-  const cards = connected().map((p) => (p === 'openrouter' ? orCardHtml() : dsCardHtml())).concat(AGENT_IDS.filter(agentHere).map(agentCardOv)).join('');
-  return `${staleOverviewHtml()}${warningsHtml()}${combinedHtml()}<div class="acards two">${cards}</div>`;
+  const cards = connected().map((p) => (p === 'openrouter' ? orCardHtml() : dsCardHtml())).concat(AGENT_IDS.filter(agentShown).map(agentCardOv)).join('');
+  if (!cards) return `<section class="ucard"><div class="empty">${ICON.gauge.replace('width="14" height="14"', 'width="24" height="24"')}<h3>Every source is switched off</h3><p>Turn on the ones you want to see in Settings.</p><button type="button" class="btn primary" data-act="settings" data-fk="settings:none">Open Settings</button></div></section>`;
+  return `${staleOverviewHtml()}${warningsHtml()}${periodBarHtml()}${combinedHtml()}<div class="acards two">${cards}</div>`;
 }
 
 /* ---------- rendering: OpenRouter ---------- */
@@ -1529,11 +1570,13 @@ function openrouterHtml() {
   const summary = `<section class="ucard" aria-labelledby="h-or-sum">${sumHead('h-or-sum', 'Balance and spend', 'from OpenRouter')}
     <div class="grid6">
       ${cell('Balance', esc(money(b.remaining)), 'Reported', orShort(rep) ? 'warn' : '')}
-      ${cell('Today', esc(money(t.today)), 'Reported', '', `From your key totals. Days follow UTC; for you a new day starts at ${utcDayStartLocal()}.`)}
       ${b.daysLeft == null && b.burnPerDay === 0 && spent7 ? cell('Days left', 'Credits unused', 'in the last 7 days', '', 'Your recent spend used no credits, for example BYOK requests, so the credits are not running down.') : daysCell(b.daysLeft, b.burnPerDay, 'after more history')}
-      ${cell('Last 7 days', spent7 != null ? esc(money(spent7)) : '—', 'Reported', '', 'Spend on the last 7 completed UTC days, from OpenRouter\'s activity')}
-      ${cell('This month', esc(money(t.monthToDate)), t.monthProjected != null ? 'pace ~' + esc(money(t.monthProjected)) : 'Reported')}
       ${cell('Credits a day', b.burnPerDay != null ? esc(money(b.burnPerDay)) : '—', 'Worked out', '', 'The mean daily credit use of the last 7 days; BYOK spend uses no credits')}
+      ${cell('Today', esc(money(t.periods.today)), 'Reported', '', `From your key totals. Days follow UTC; for you a new day starts at ${utcDayStartLocal()}.`)}
+      ${cell('Last 7 days', esc(money(t.periods['7d'])), 'Reported', '', 'Today and the 6 days before it')}
+      ${cell('Last 30 days', esc(money(t.periods['30d'])), 'Reported', '', 'Today and the 29 days before it')}
+      ${cell('This month', esc(money(t.monthToDate)), t.monthProjected != null ? 'pace ~' + esc(money(t.monthProjected)) : 'Reported')}
+      ${cell('All time', '≥' + esc(money(t.periods.all)), 'At least', '', 'The larger of retained activity and current key totals; either can omit older usage')}
     </div></section>`;
   const quiet = !rep.models.length && !rep.daily.some((d) => d.total > 0) && !rep.heatmap.some((h) => h.cost > 0) && !t.today;
   const usage = quiet ? orEmptyHtml() : `
@@ -1559,7 +1602,7 @@ function deepseekHtml() {
   if (s === 'off') return connectHtml('deepseek');
   if (s === 'loading') return skelCards('Loading DeepSeek');
   const mins = (state.settings && state.settings.refreshMinutes) || 5;
-  const note = `DeepSeek only reports your balance, so spend is worked out from how it drops between readings, taken every ${mins} minute${mins === 1 ? '' : 's'}. Top-ups are not counted as spend. Figures marked ≈ are estimates, and start from the day tracking began.`;
+  const note = `DeepSeek only reports your balance, so spend is worked out from how it drops between readings, taken every ${mins} minute${mins === 1 ? '' : 's'}. Top-ups are not counted as spend. Figures marked ≈ are estimates; daily records are kept for up to 120 recorded days.`;
   const ds = state.ds;
   const upd = ds && ds.updatedAt ? `<span data-rel="${ds.updatedAt}" data-prefix="Read ">Read ${relTime(ds.updatedAt)}</span>` : '';
   const about = (inner) => `<section class="ucard" aria-labelledby="h-ds-about">${sumHead('h-ds-about', 'What DeepSeek reports')}${inner || ''}
@@ -1580,11 +1623,13 @@ function deepseekHtml() {
     const sum = `<section class="ucard" aria-labelledby="h-ds-sum-${i}"><div class="sec-h"><h2 id="h-ds-sum-${i}">Balance and spend${many ? ` <span class="scope">· ${esc(c)}</span>` : ''}</h2>${avail}</div>
       <div class="grid6">
         ${cell('Balance', esc(cur(b.total, c)), 'Reported', dsShort(b) || ds.available === false ? 'warn' : '')}
-        ${cell('Today', approx(b.spentToday), 'Worked out', '', `How much the balance dropped since the UTC day began (${utcDayStartLocal()} for you), top-ups ignored`)}
         ${daysCell(b.daysLeft, b.burnPerDay, 'after 12 h of readings')}
-        ${cell('Last 7 days', approx(st.spent7d), 'Worked out')}
-        ${cell('This month', approx(st.spentMonth), st.projectedMonth != null ? 'pace ≈' + esc(cur(st.projectedMonth, c)) : 'Worked out')}
         ${cell('A day', approx(b.burnPerDay), 'Worked out', '', 'The mean daily drop of the balance over the last 7 days')}
+        ${cell('Today', approx(b.spentToday), 'Worked out', '', `How much the balance dropped since the UTC day began (${utcDayStartLocal()} for you), top-ups ignored`)}
+        ${cell('Last 7 days', approx(st.spent7d), 'Worked out', '', 'Today and the 6 days before it')}
+        ${cell('Last 30 days', approx(st.spent30d), 'Worked out', '', 'Today and the 29 days before it')}
+        ${cell('This month', approx(st.spentMonth), st.projectedMonth != null ? 'pace ≈' + esc(cur(st.projectedMonth, c)) : 'Worked out')}
+        ${cell('All time', approx(st.spentAll), st.trackedSince ? 'since ' + esc(dShort(st.trackedSince)) : 'Worked out', '', 'Everything in the retained daily records')}
       </div></section>`;
     const total = (st.daily || []).reduce((a, d) => a + d.spent, 0);
     const bars = dsBarsHtml(st.daily, c);
@@ -1607,7 +1652,7 @@ function deepseekHtml() {
     const worked = kvList('Worked out here', 'estimates', [
       ['Runs out around', st.runsOutOn ? dLong(st.runsOutOn) : null],
       ['Top-ups seen, 30 days', st.toppedUp30d > 0 ? cur(st.toppedUp30d, c) : 'None'],
-      ['Tracking since', st.trackedSince ? dLong(st.trackedSince) : null],
+      ['Records since', st.trackedSince ? dLong(st.trackedSince) : null],
     ]);
     return `<div class="kvl-2">${fromDs}${worked}</div>`;
   }).join('');
@@ -1679,14 +1724,17 @@ function agentCardHtml(a) {
   const how = rec ? 'Recorded' : 'Estimated';
   const grid = `<div class="grid6">
       ${cell('Today', estSpend(a.today), how, '', (rec ? RECORDED_TIP(m.name) : ESTIMATE_TIP) + ' Days follow UTC.')}
-      ${cell('Last 7 days', estSpend(a.last7d), how)}
-      ${cell('This month', estSpend(a.month), how)}
+      ${cell('Last 7 days', estSpend(a.last7d), how, '', 'Today and the 6 days before it')}
+      ${cell('Last 30 days', estSpend(a.last30d), how, '', 'Today and the 29 days before it')}
       ${cell('Tokens today', compact(a.today.tokens), 'Counted')}
       ${cell('Tokens, 7 days', compact(a.last7d.tokens), 'Counted')}
-      ${cell('Tokens, month', compact(a.month.tokens), 'Counted')}
+      ${cell('Tokens, 30 days', compact(a.last30d.tokens), 'Counted')}
+      ${cell('This month', estSpend(a.month), how)}
+      ${cell('All time', estSpend(a.all), a.trackedSince ? 'since ' + esc(dShort(a.trackedSince)) : how, '', 'Everything read from this machine' + (rec ? '' : ', which keeps about 120 days of it'))}
+      ${cell('Tokens, all time', compact(a.all.tokens), 'Counted')}
     </div>`;
-  // What went through the OpenRouter and DeepSeek keys is already in those accounts' spend, so the Overview total leaves it out.
-  const viaLine = (a.month.via || 0) > 0 || (a.today.via || 0) > 0 ? `<p class="fine ag-via">Of ${esc(estSpend(a.month))} this month, ${esc('≈' + money(a.month.via))} went through your OpenRouter and DeepSeek keys. That is already in their spend, so the Overview total counts it once.</p>` : '';
+  // Provider amounts are combined, so the matching account cannot be identified individually.
+  const viaLine = (a.month.via || 0) > 0 || (a.today.via || 0) > 0 ? `<p class="fine ag-via">Of ${esc(estSpend(a.month))} this month, ${esc('≈' + money(a.month.via))} went through provider keys. The Overview counts it here in full; it may also appear in connected account figures.</p>` : '';
   const inferredAll = a.windows.length > 0 && a.windows.every((w) => w.inferred);
   // Claude's limits come from Anthropic; when they could not be read, the window is worked out and the panel says why.
   const lerr = a.kind === 'claude' && state.agents && state.agents.limitsError;
@@ -1720,14 +1768,22 @@ function agentTabHtml(kind) {
     : `Read from the session files ${m.name} keeps on this machine (${m.where}). Only token counts, models and times${kind === 'codex' ? ', and the limits Codex reports,' : ''} are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.${kind === 'claude' ? " Your 5-hour and weekly limits are asked of Anthropic, the way Orca's own usage bar does, with the sign-in Claude Code keeps on this machine: it is used for that request and never saved, logged or shown." : ''}`;
   const about = `<section class="ucard" aria-labelledby="h-ag-about">${sumHead('h-ag-about', 'How this is worked out')}
     <p class="ds-note">${note}</p>
-    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button><button type="button" class="btn ghost" data-act="agents-off" data-val="${kind}" data-fk="agents-off:${kind}">Turn off</button></div>
+    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button></div>
     <div class="ds-foot"><span class="fine">${read}</span></div></section>`;
   const nerr = v.notes && v.notes[kind] ? `<div class="notice warn" role="status"><span>${esc(said(v.notes[kind]))}</span><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan:note">Try again</button></div>` : '';
   return `${prog}${err}${nerr}${a ? agentCardHtml(a) : ''}${about}`;
 }
 
+let agentsReads = 0;
 async function loadAgents() {
-  try { state.agents = await req('agents.get'); state.agentsErr = null; } catch (e) {
+  const read = ++agentsReads;
+  try {
+    const agents = await req('agents.get');
+    if (read !== agentsReads) return;
+    state.agents = agents;
+    state.agentsErr = null;
+  } catch (e) {
+    if (read !== agentsReads) return;
     state.agentsErr = errMsg(e);
     // A failed read must not leave an old "Reading…" notice on screen.
     if (state.agents && state.agents.scanning) state.agents = { ...state.agents, scanning: null };
@@ -2002,7 +2058,7 @@ function provHtml(cls, key, name, badge, desc) {
 function orSettingsHtml() {
   const st = state.status || {};
   const m = state.keyMsg;
-  if (!accounts().openrouter) {
+  if (!linked().openrouter) {
     return `<div class="acct-sec">${provHtml('off', 'openrouter', 'OpenRouter', '<span class="badge neutral">Not connected</span>', CONNECT.openrouter[0])}
       ${state.replaceOpen ? keyFormHtml() : `<div class="conn-acts"><button type="button" class="btn" data-act="replace" data-fk="replace" aria-expanded="false">Connect OpenRouter</button></div>${m && m.ok ? `<p class="conn-res ok-t" role="status">${esc(m.text)}</p>` : ''}`}</div>`;
   }
@@ -2022,7 +2078,7 @@ function dsSettingsHtml() {
   const ds = state.ds;
   const m = state.dsMsg;
   const msg = `<p id="ds-msg" class="conn-res${m ? (m.ok ? ' ok-t' : ' err-t') : ''}"${m && !m.ok ? ' role="alert"' : ' role="status"'}>${m ? esc(m.text) : ''}</p>`;
-  if (!accounts().deepseek) {
+  if (!linked().deepseek) {
     return `<div class="acct-sec">${provHtml('ds off', 'deepseek', 'DeepSeek', '<span class="badge neutral">Not connected</span>', CONNECT.deepseek[0])}
       ${state.dsAddOpen ? dsFormHtml() : `<div class="conn-acts"><button type="button" class="btn" data-act="ds-add" data-fk="ds-add" aria-expanded="false">Connect DeepSeek</button></div>${m && m.ok ? msg : ''}`}</div>`;
   }
@@ -2063,15 +2119,21 @@ function settingsHtml() {
     ${row('Daily budget', "When today's spend across both accounts passes", num('dailyBudgetUsd', 'Daily budget in dollars', '$', '', 'min="0" step="any"'))}
     ${row('Monthly budget', "When this month's spend or its pace across both accounts passes", num('monthlyBudgetUsd', 'Monthly budget in dollars', '$', '', 'min="0" step="any"'))}
     ${row('Desktop notifications', 'Also notify outside the panel', sw('notifications', 'Desktop notifications'))}`);
-  const agentsGroup = group('agents', 'Coding agents', 'Estimates what each costs, and shows their limits, from the files they keep on this machine. Each is read only while its switch is on.', `
-    ${row('Show Claude Code', "Token counts, models and times only, never message text. Cost is at API list prices, not your subscription. Your 5-hour and weekly limits are asked of Anthropic with the sign-in Claude Code keeps here (macOS may ask before it reads it); it is used for that request and never saved, logged or shown.", sw('claudeUsage', 'Show Claude Code'))}
-    ${row('Show OpenCode', "Token counts, models, times and the cost OpenCode wrote down, never message text, and nothing leaves your machine. With a Go subscription, your Go limits are asked of OpenCode too, using the sign-in it keeps here.", sw('opencodeUsage', 'Show OpenCode'))}
-    ${row('Show OMP', 'Token counts, models, times and the cost OMP wrote down, never message text, and nothing leaves your machine.', sw('ompUsage', 'Show OMP'))}
-    ${row('Show Codex', 'Token counts, models, times and the limits it reports, never message text, and nothing leaves your machine. Cost is at API list prices, not your subscription.', sw('codexUsage', 'Show Codex'))}`);
+  // One switch per source. Off, it is nowhere in the panel and in no total, budget or alert.
+  const lk = linked();
+  const srcRow = (key, cls, name, desc, setting) => row(`<span class="src-t"><span class="prov-av ${cls}" aria-hidden="true">${logo(key, 14)}</span>${name}</span>`, desc, sw(setting, 'Show ' + name));
+  const notYet = (id) => (lk[id] ? '' : ' Not connected yet: add a key under Accounts.');
+  const sources = group('sources', 'Show in the panel', "A source that is switched off is gone from the panel and left out of every total, budget and alert. Coding agents are read from files on this machine (token counts, models and times, never message text), only while on: switching one off forgets what was read.", `
+    ${srcRow('openrouter', '', 'OpenRouter', 'Credits, spend, models and keys.' + notYet('openrouter'), 'showOpenrouter')}
+    ${srcRow('deepseek', 'ds', 'DeepSeek', 'The balance, with spend worked out from how it moves.' + notYet('deepseek'), 'showDeepseek')}
+    ${srcRow('claude', AGENTS.claude.cls, 'Claude Code', "Cost at API list prices, and your real 5-hour and weekly limits, asked of Anthropic with the sign-in Claude Code keeps here (macOS may ask before it reads it). It is used for that request and never saved, logged or shown.", 'claudeUsage')}
+    ${srcRow('codex', AGENTS.codex.cls, 'Codex', 'Cost at API list prices, and the limits Codex reports.', 'codexUsage')}
+    ${srcRow('opencode', AGENTS.opencode.cls, 'OpenCode', 'The cost OpenCode wrote down. With a Go subscription, your Go limits too, asked of OpenCode with the sign-in it keeps here.', 'opencodeUsage')}
+    ${srcRow('omp', AGENTS.omp.cls, 'OMP', 'The cost OMP wrote down.', 'ompUsage')}`);
   const data = group('data', 'Data', '', `
     ${row('Refresh every', 'How often Orca checks your accounts', num('refreshMinutes', 'Refresh interval in minutes', '', 'min', 'min="1" max="120" step="1"'))}
     ${row('Count BYOK usage', 'OpenRouter requests made with your own provider keys', sw('includeByok', 'Count BYOK usage in spend'))}`);
-  return `${top}${account}${look}${alerts}${agentsGroup}${data}
+  return `${top}${sources}${account}${look}${alerts}${data}
     <section aria-label="About the numbers">
       <p class="fine">OpenRouter's today comes from key totals, so it is approximate. DeepSeek's spend is worked out from its balance, so it is marked ≈. Ranges longer than 30 days fill in from the day you installed. Days follow UTC; for you a new day starts at ${esc(utcDayStartLocal())}.</p>
       <p class="fine">These settings are also in Orca Settings › Plugins.</p>
@@ -2108,9 +2170,10 @@ function footHtml() {
 function bodyHtml() {
   const st = state.status;
   if (!st) return headerHtml() + (state.statusError ? `<div class="notice err" role="alert"><span><b>Couldn't reach the plugin.</b> ${esc(said(state.statusError))} Try again; if it keeps happening, restart the plugin in Orca Settings › Plugins.</span><button type="button" class="btn" data-act="retry" data-fk="retry">Try again</button></div>` : skelCards('Loading'));
-  if (!st.configured) return headerHtml() + noticesHtml() + setupHtml();
   const h = headerHtml() + (coloured() ? bannerHtml() : '');
   if (state.view === 'settings') return h + noticesHtml() + settingsHtml() + footHtml();
+  if (!st.configured && !hasAgentSources()) return headerHtml() + noticesHtml() + setupHtml();
+  if (!visibleTabs().some(([id]) => id === state.tab)) state.tab = 'overview';
   const views = { overview: overviewHtml, openrouter: openrouterHtml, deepseek: deepseekHtml, claude: () => agentTabHtml('claude'), codex: () => agentTabHtml('codex'), opencode: () => agentTabHtml('opencode'), omp: () => agentTabHtml('omp') };
   return `${h}${tabsHtml()}${noticesHtml()}<div class="tabpanel${state.loading ? ' busy' : ''}" id="tabpanel" role="tabpanel" aria-labelledby="tab-${state.tab}">${views[state.tab]()}</div>${footHtml()}`;
 }
@@ -2171,6 +2234,8 @@ async function refreshStatus() {
   }
   if (state.status && state.status.configured) await loadData(!!(state.report || state.ds));
   else {
+    ++reqSeq;
+    state.loading = false;
     state.report = null;
     state.ds = null;
     render();
@@ -2181,7 +2246,7 @@ async function refreshStatus() {
 async function loadData(quiet) {
   const st = state.status;
   if (!st || !st.configured) { render(); return; }
-  const a = accounts();
+  const a = linked();
   const my = ++reqSeq;
   if (!quiet) { state.loading = true; render(); }
   const ask = (name, input) => req(name, input).then((r) => ({ r }), (e) => ({ e: errMsg(e) }));
@@ -2345,15 +2410,17 @@ async function disconnect() {
 }
 
 // Bumped by every local settings change, so a settings.get that started before it cannot undo it.
-let settingsEdits = 0;
+let settingsEdits = 0, settingsReads = 0;
 async function loadSettings() {
   const at = settingsEdits;
+  const read = ++settingsReads;
   try {
     const s = await req('settings.get');
-    if (at !== settingsEdits) return;
+    if (at !== settingsEdits || read !== settingsReads) return;
     state.settings = s;
     state.settingsErr = null;
   } catch (e) {
+    if (at !== settingsEdits || read !== settingsReads) return;
     state.settingsErr = errMsg(e);
   }
   render();
@@ -2415,7 +2482,7 @@ function saveSetting(field, value) {
       const m = $('#set-saved');
       if (m) { m.className = 'side set-saved'; m.textContent = 'Changes save on their own'; }
     }, 1500);
-    if (field === 'includeByok' || field === 'monthlyBudgetUsd' || field === 'lowBalanceUsd') loadData(true);
+    if (field === 'includeByok' || field === 'monthlyBudgetUsd' || field === 'lowBalanceUsd' || field === 'showOpenrouter' || field === 'showDeepseek') loadData(true);
     if (field === 'claudeUsage' || field === 'codexUsage' || field === 'opencodeUsage' || field === 'ompUsage') loadAgents();
   }).catch((e) => {
     state.notice = "Couldn't save the setting: " + said(errMsg(e)) + ' Try again.';
@@ -2475,6 +2542,7 @@ app.addEventListener('click', (e) => {
   if (!el) { if (state.menu) { state.menu = false; render(); } return; }
   const v = el.dataset.val;
   switch (el.dataset.act) {
+    case 'period': if (state.period !== v && PERIODS.some(([x]) => x === v)) { state.period = v; savePrefs(); render(); focusFk('period:' + v); } break;
     case 'tab': if (state.tab !== v || state.view !== 'main') { state.view = 'main'; selectTab(v); } break;
     case 'agents-on': saveSetting(v + 'Usage', true); break;
     case 'agents-off': saveSetting(v + 'Usage', false); break;
@@ -2750,19 +2818,19 @@ function makeMock() {
   const NEW = has('new');
   const DOWN = has('offline') ? "Couldn't reach OpenRouter. Check your internet connection." : has('revoked') ? 'OpenRouter rejected this key. It may be mistyped or revoked.' : null;
   let orOn = !has('setup') && !has('ds-only');
-  const settings = { refreshMinutes: 15, lowBalanceUsd: 10, dailyBudgetUsd: 0, monthlyBudgetUsd: has('budget') ? 25 : 0, notifications: true, includeByok: true, bannerStyle: has('coloured') ? 'coloured' : 'quiet', bannerColor: (location.hash.match(/(?:^#|,)banner=([a-z]+)/) || [])[1] || 'purple', bannerVivid: has('vivid') };
+  const settings = { refreshMinutes: 15, lowBalanceUsd: 10, dailyBudgetUsd: 0, monthlyBudgetUsd: has('budget') ? 25 : 0, notifications: true, includeByok: true, bannerStyle: has('coloured') ? 'coloured' : 'quiet', bannerColor: (location.hash.match(/(?:^#|,)banner=([a-z]+)/) || [])[1] || 'purple', bannerVivid: has('vivid'), showOpenrouter: !has('hide-openrouter'), showDeepseek: !has('hide-deepseek') };
   // Claude Code and Codex: #agents starts with them on; #agents-scanning shows the first read in progress.
   settings.claudeUsage = flags.some((f) => f === 'claude' || f.startsWith('claude-') || f.startsWith('agents'));
   settings.codexUsage = flags.some((f) => f === 'codex' || f.startsWith('agents'));
   // #opencode and #omp put those agents on this machine; #agents has all four. #opencode-nogo: no Go subscription.
   settings.opencodeUsage = flags.some((f) => f.startsWith('opencode') || f.startsWith('agents'));
   settings.ompUsage = flags.some((f) => f === 'omp' || f.startsWith('agents'));
-  const presentMock = { claude: true, codex: true, opencode: settings.opencodeUsage, omp: settings.ompUsage };
+  const presentMock = { claude: !has('setup') || settings.claudeUsage, codex: !has('setup') || settings.codexUsage, opencode: settings.opencodeUsage, omp: settings.ompUsage };
   const goConnected = settings.opencodeUsage && !has('opencode-nogo');
   const agentsMock = () => {
     const days = (vals) => vals.map((c, i) => ({ date: addDays(today, -(vals.length - 1 - i)), cost: c, tokens: Math.round(c * 3.4e6) }));
     const sp = (cost, tok) => ({ cost, tokens: tok, unpriced: 0, via: 0 });
-    const claude = { kind: 'claude', name: 'Claude Code', hasData: true, today: sp(151, 518.4e6), last7d: sp(1521.83, 6294.4e6), month: sp(1423.24, 5466.8e6),
+    const claude = { kind: 'claude', name: 'Claude Code', hasData: true, today: sp(151, 518.4e6), last7d: sp(1521.83, 6294.4e6), last30d: sp(2810, 11.2e9), all: sp(2810, 11.2e9), month: sp(1423.24, 5466.8e6),
       daily: days([210, 188, 240, 95, 60, 233, 190, 241, 204, 180, 252, 211, 198, 151]),
       models: [{ model: 'claude-opus-5-5', cost: 2153, tokens: 7.1e9, share: 0.76 }, { model: 'claude-sonnet-5-5', cost: 579, tokens: 2.9e9, share: 0.2 }, { model: 'claude-haiku-5-5', cost: 52, tokens: 1.6e9, share: 0.02 }, { model: 'claude-fable-5-2', cost: 14, tokens: 0.05e9, share: 0.005 }],
       unpricedModels: [], trackedSince: addDays(today, -27), plan: 'Max 20x',
@@ -2770,7 +2838,7 @@ function makeMock() {
       windows: has('claude-limits-error') || has('claude-limits-pending') ? [{ label: '5-hour', minutes: 300, usedPercent: null, resetsAt: Date.now() + (2 * 60 + 12) * 60e3, active: true, inferred: true, cost: 9.46, asOf: null }] : [
         { label: '5-hour', minutes: 300, usedPercent: 41, resetsAt: Date.now() + (2 * 60 + 12) * 60e3, active: true, inferred: false, cost: 9.46, asOf: Date.now() - 2 * 60e3 },
         { label: 'Weekly', minutes: 10080, usedPercent: 72, resetsAt: Date.now() + 2.6 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 2 * 60e3 }] };
-    const codex = { kind: 'codex', name: 'Codex', hasData: true, today: sp(0.5, 2.5e6), last7d: sp(48.87, 283.9e6), month: sp(48.87, 283.9e6),
+    const codex = { kind: 'codex', name: 'Codex', hasData: true, today: sp(0.5, 2.5e6), last7d: sp(48.87, 283.9e6), last30d: sp(177, 530e6), all: sp(177, 530e6), month: sp(48.87, 283.9e6),
       daily: days([4.1, 9.8, 2.2, 0, 7.6, 12.4, 3.9, 0, 0, 1.4, 6.2, 9.7, 5.1, 0.5]),
       models: [{ model: 'gpt-6.1-sol', cost: 58, tokens: 98e6, share: 0.31 }, { model: 'gpt-6.1-terra', cost: 50, tokens: 112e6, share: 0.27 }, { model: 'gpt-6.2-sol', cost: 44, tokens: 70e6, share: 0.23 }, { model: 'gpt-6-luna', cost: 25, tokens: 250e6, share: 0.13 }],
       unpricedModels: [], trackedSince: addDays(today, -28), plan: 'Plus',
@@ -2779,7 +2847,7 @@ function makeMock() {
     if (has('agents-none')) { codex.hasData = false; codex.windows = []; codex.today = sp(0, 0); }
     // #claude-limits-error: Anthropic would not give the limits, so the window is worked out (the default mock Claude window).
     const rsp = (cost, tok, via) => ({ cost, tokens: tok, unpriced: 0, via });
-    const opencode = { kind: 'opencode', name: 'OpenCode', hasData: true, today: rsp(1.18, 9.4e6, 0), last7d: rsp(7.9, 61e6, 0.7), month: rsp(18.4, 143e6, 2.2),
+    const opencode = { kind: 'opencode', name: 'OpenCode', hasData: true, today: rsp(1.18, 9.4e6, 0), last7d: rsp(7.9, 61e6, 0.7), last30d: rsp(18.4, 143e6, 2.2), all: rsp(18.4, 143e6, 2.2), month: rsp(18.4, 143e6, 2.2),
       daily: days([0.4, 0, 1.2, 2.1, 0, 0.6, 0.8, 1.9, 0.3, 0, 0.9, 1.4, 1.2, 1.18]),
       models: [{ model: 'glm-5.2', cost: 9.8, tokens: 70e6, share: 0.53 }, { model: 'kimi-k3', cost: 6.1, tokens: 51e6, share: 0.33 }, { model: 'deepseek-v4.1-flash', cost: 2.5, tokens: 22e6, share: 0.14 }],
       unpricedModels: [], trackedSince: addDays(today, -20), plan: null,
@@ -2787,7 +2855,7 @@ function makeMock() {
         { label: '5-hour', minutes: 300, usedPercent: 18, resetsAt: Date.now() + (3 * 60 + 5) * 60e3, active: true, inferred: false, cost: null, asOf: Date.now() - 60e3 },
         { label: 'Weekly', minutes: 10080, usedPercent: 46, resetsAt: Date.now() + 4.2 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 60e3 },
         { label: 'Monthly', minutes: 43200, usedPercent: 31, resetsAt: Date.now() + 18 * 86400e3, active: true, inferred: false, cost: null, asOf: Date.now() - 60e3 }] : [] };
-    const omp = { kind: 'omp', name: 'OMP', hasData: true, today: rsp(0.62, 6.1e6, 0.48), last7d: rsp(4.1, 38e6, 2.9), month: rsp(9.7, 90e6, 6.1),
+    const omp = { kind: 'omp', name: 'OMP', hasData: true, today: rsp(0.62, 6.1e6, 0.48), last7d: rsp(4.1, 38e6, 2.9), last30d: rsp(9.7, 90e6, 6.1), all: rsp(9.7, 90e6, 6.1), month: rsp(9.7, 90e6, 6.1),
       daily: days([0.2, 0.9, 0, 0, 0.5, 1.1, 0.4, 0.3, 0, 0.7, 0.6, 0.4, 0.9, 0.62]),
       models: [{ model: 'deepseek/deepseek-v4.1-flash', cost: 5.2, tokens: 52e6, share: 0.54 }, { model: 'gpt-5.6-terra', cost: 3.1, tokens: 20e6, share: 0.32 }, { model: 'moonshotai/kimi-k3.1-pro', cost: 1.4, tokens: 18e6, share: 0.14 }],
       unpricedModels: [], trackedSince: addDays(today, -24), plan: null, windows: [] };
@@ -2804,10 +2872,15 @@ function makeMock() {
     if ('bannerStyle' in p && BANNER_STYLES.some(([v]) => v === p.bannerStyle)) out.bannerStyle = p.bannerStyle;
     if ('bannerColor' in p && BANNER_COLORS.some(([v]) => v === p.bannerColor)) out.bannerColor = p.bannerColor;
     if ('bannerVivid' in p) out.bannerVivid = !!p.bannerVivid;
-    ['notifications', 'includeByok', 'claudeUsage', 'codexUsage', 'opencodeUsage', 'ompUsage'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
+    ['notifications', 'includeByok', 'claudeUsage', 'codexUsage', 'opencodeUsage', 'ompUsage', 'showOpenrouter', 'showDeepseek'].forEach((k) => { if (k in p) out[k] = !!p[k]; });
     return out;
   };
 
+  // Spend per period for the mock: today, then today plus the days before it; all is the lifetime total.
+  function periodsMock(todayCost, cost, quiet) {
+    const since = (n) => round4(todayCost + (quiet ? 0 : rows.filter((r) => r.date >= addDays(today, -n) && r.date < today).reduce((a, r) => a + cost(r), 0)));
+    return { today: round4(todayCost), '7d': since(6), '30d': since(29), all: quiet ? 0 : round4(todayCost + rows.filter((r) => r.date < today).reduce((a, r) => a + cost(r), 0)) };
+  }
   function mockReport(range, measure) {
     const span = range === '7d' ? 7 : range === '30d' ? 30 : HISTORY;
     const dates = [];
@@ -2873,7 +2946,8 @@ function makeMock() {
       generatedAt: Date.now(), range, measure,
       balance: { remaining, burnPerDay, daysLeft },
       tiles: { spend: round4(spend), today: round4(todayCost), tokensIn: tokIn, tokensOut: tokOut, reasoning, requests,
-        avgCostPerRequest: requests ? round4(spend / requests) : null, cacheHitRate: tokIn ? cached / tokIn : null, monthToDate, monthProjected },
+        avgCostPerRequest: requests ? round4(spend / requests) : null, cacheHitRate: tokIn ? cached / tokIn : null, monthToDate, monthProjected,
+        periods: periodsMock(todayCost, cost, quiet) },
       comparison,
       monthlyBudgetUsd: settings.monthlyBudgetUsd,
       daily,
@@ -2894,7 +2968,7 @@ function makeMock() {
   const dsView = () => dsMock && {
     label: dsMock.label, available: dsMock.total > 0,
     balances: dsMock.variant === 'ds-waiting' || dsMock.variant === 'ds-error' ? [] : [{ currency: dsMock.currency, total: dsMock.total, granted: Math.min(2, dsMock.total), toppedUp: Math.max(0, dsMock.total - 2), burnPerDay: 1.2, daysLeft: dsMock.total / 1.2, spentToday: 0.9,
-      stats: { spent7d: 7.4, spentMonth: 18.6, toppedUp30d: 10, projectedMonth: 31.2, trackedSince: addDays(today, -16), runsOutOn: addDays(today, Math.round(dsMock.total / 1.2)),
+      stats: { spent7d: 7.4, spent30d: 21.3, spentAll: 24.9, spentMonth: 18.6, toppedUp30d: 10, projectedMonth: 31.2, trackedSince: addDays(today, -16), runsOutOn: addDays(today, Math.round(dsMock.total / 1.2)),
         daily: Array.from({ length: 14 }, (_, i) => ({ date: addDays(today, -(13 - i)), spent: round2(i === 4 ? 0 : 0.7 + ((i * 7) % 5) * 0.28 + (i === 13 ? 0.2 : 0)) })) },
       history: Array.from({ length: 14 }, (_, i) => ({ t: Date.now() - (13 - i) * 86400e3, total: round2(Math.max(0, dsMock.total + (13 - i) * 1.2 + Math.sin(i * 1.7) * 0.5 - (i > 6 ? 0 : 6))) })) }],
     updatedAt: dsMock.variant === 'ds-waiting' || dsMock.variant === 'ds-error' ? null : Date.now() - (dsMock.variant === 'ds-stale' ? 3 * 3600e3 : 120e3),
@@ -2994,6 +3068,7 @@ const hashTab = (location.hash.match(/(?:^#|,)tab=([a-z]+)/) || [])[1];
 if (hashTab === 'settings') state.view = 'settings';
 else if (TABS.some(([id]) => id === hashTab)) state.tab = hashTab;
 host().on('report.changed', () => { if (state.status && state.status.configured) loadData(true); });
+host().on('settings.changed', () => { loadSettings(); loadAgents(); if (state.status && state.status.configured) loadData(true); });
 // The worker reads the session files in the background; a long first read sends many of these, so they are batched.
 let agentsTimer = 0;
 // While the files are being read, ask again every few seconds as well: one missed update must not leave the notice stuck.
@@ -3002,11 +3077,11 @@ host().on('agents.changed', () => { if (agentsTimer) return; agentsTimer = setTi
 // Reset times count down: keep the Agents tab fresh while it is open (not while a field has focus).
 setInterval(() => { const a = document.activeElement; if (state.agents && (state.tab === 'claude' || state.tab === 'codex') && state.agents.enabled[state.tab] && state.view === 'main' && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render(); }, 60000);
 host().on('status.changed', (s) => {
-  const before = JSON.stringify(accounts());
+  const before = JSON.stringify(linked());
   state.status = s;
-  if (!s.configured) { state.report = null; state.ds = null; render(); return; }
+  if (!s.configured) { ++reqSeq; state.loading = false; state.report = null; state.ds = null; render(); return; }
   // A connected or removed account, or nothing read yet: read again. Otherwise only the status changed.
-  if (JSON.stringify(accounts()) !== before || (!state.report && !state.ds && !state.loading)) loadData(true); else render();
+  if (JSON.stringify(linked()) !== before || (!state.report && !state.ds && !state.loading)) loadData(true); else render();
 });
 host().on('theme', () => { if (onCharts()) { drawChart(); drawHeat(); } });
 render();

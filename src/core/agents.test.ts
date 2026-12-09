@@ -123,6 +123,9 @@ test('the view adds up today, the month and the models, and says which tokens it
   assert.equal(v.today.unpriced, 500)
   assert.equal(v.month.cost, 14)
   assert.equal(v.last7d.cost, 14)
+  assert.equal(v.last30d.cost, 16) // 20 Nov is 15 days back: in
+  assert.equal(v.all.cost, 16)
+  assert.equal(v.all.tokens, v.last30d.tokens)
   assert.equal(v.daily.at(-1)?.cost, 12)
   assert.equal(v.models[0].model, 'claude-sonnet-5-5')
   assert.deepEqual(v.unpricedModels, ['mystery-model'])

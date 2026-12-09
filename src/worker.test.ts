@@ -513,6 +513,25 @@ test('DeepSeek alerts respect the notifications switch', async () => {
   assert.equal(host.callsOf('notifications.show').length, 0)
 })
 
+test('a source switched off is out of every alert, and the switch is a real setting', async () => {
+  const low = await connected({ lowBalanceUsd: 30, showOpenrouter: false })
+  assert.equal(low.host.callsOf('notifications.show').length, 0, 'OpenRouter is off: its low credits say nothing')
+  const budget = await connected({ lowBalanceUsd: 0, dailyBudgetUsd: 0.001, showOpenrouter: false })
+  assert.equal(budget.host.callsOf('notifications.show').length, 0, 'and its spend does not count toward a budget')
+  const { host, worker } = await connected({ lowBalanceUsd: 5, showDeepseek: false })
+  const ds = { total: '1.00' }
+  await withFetch(withDeepSeek(ds), () => worker.request('deepseek.save', { apiKey: DS }))
+  await withFetch(withDeepSeek(ds), () => worker.request('refresh'))
+  assert.equal(host.callsOf('notifications.show').filter((c) => String((c as { title: string }).title).includes('DeepSeek')).length, 0)
+  const s = (await worker.request('settings.get')) as Settings
+  assert.equal(s.showDeepseek, false)
+  assert.equal(s.showOpenrouter, true)
+  assert.equal(((await worker.request('settings.set', { showOpenrouter: false, showDeepseek: true })) as Settings).showOpenrouter, false)
+  assert.equal(((await worker.request('settings.get')) as Settings).showDeepseek, true)
+  // The key and its data stay: switching back on needs nothing from the person.
+  assert.ok(((await worker.request('report.get', QUERY)) as Report | null) !== null)
+})
+
 // ---- labelling a key with the agent that uses it ----
 
 test('a key can be labelled with its agent, and the label shows in the report', async () => {

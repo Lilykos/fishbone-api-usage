@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A switch for every source.** Settings opens with "Show in the panel": OpenRouter, DeepSeek, Claude Code, Codex, OpenCode and OMP, each with its logo and a switch. A source that is off has no tab and no card, is not in the header or the Everything total, and is left out of every alert and budget. OpenRouter and DeepSeek keep their key and keep being read quietly, so switching one back on loses nothing; an agent that is off is not read and what was read for it is forgotten, as before. With everything off, the Overview says so and opens Settings. The agent tabs' own "Turn on" and "Turn off" buttons are gone: Settings is the one place.
+- **Today, 7D, 30D and All for every source.** A control at the top of the Overview sets the period for the Everything card, each source's line in it and each source's card (spend, plus tokens for agents). 7D and 30D count today and the days before it. Every details page shows today, 7 days, 30 days, this month and all time at once, with the agents' tokens beside them. OpenRouter's all time is at least the larger of retained activity and current key totals; DeepSeek's covers its retained daily records (up to 120 recorded days); Claude Code and Codex keep about 120 days, and their all time says since when.
+- Agent-only setups can use the panel without connecting an account. Agent spend counts in full, so the total may overlap with account spend.
+
 ## 1.1.0
 
 - **Claude Code, Codex, OpenCode and OMP.** A tab for each (shown only if it is on your machine) and a card for each on the Overview. Each shows what it cost (today, 7 days, this month, spend per day, models) and its plan, in tile type on the right. Claude Code and Codex are estimates at API list prices (≈); OpenCode and OMP write each message's cost themselves, so theirs is as recorded. All are on by default, each with a switch in Settings.
