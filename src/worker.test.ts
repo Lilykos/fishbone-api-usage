@@ -1,34 +1,32 @@
 // Runs src/worker.ts over a mock host with OpenRouter faked at the fetch boundary.
 import { assert, mockHost as baseMockHost, mountWorker, test } from 'orca/testing'
 // @ts-ignore node typings are not shipped with Orca's test kit
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-// @ts-ignore node typings are not shipped with Orca's test kit
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { join } from 'node:path'
 import * as main from './worker'
 import type { DeepSeekView, Report, Settings, Status } from './protocol'
-
-const fixture = (name: string): unknown =>
-  JSON.parse(readFileSync(new URL(`../tests/fixtures/${name}.json`, import.meta.url), 'utf8'))
+import type { HarnessInsights } from './core/agent-insights'
+import { AGENT_KINDS } from './core/agent-registry'
+import { AGENT_SETTINGS_FALSE, claudeLine, codexTurn, enabledMap, jsonResponse, loadFixture, makeOpenCodeCredentialDb, piLine, withHome, type HomeScope } from '../tests/helpers'
 
 // The agents are on unless switched off, and would read this machine's own session files: every test starts with them off.
 type HostOptions = NonNullable<Parameters<typeof baseMockHost>[0]>
-const mockHost = (opts: HostOptions = {}): ReturnType<typeof baseMockHost> => baseMockHost({ ...opts, settings: { claudeUsage: false, codexUsage: false, opencodeUsage: false, ompUsage: false, ...(opts.settings ?? {}) } })
+const mockHost = (opts: HostOptions = {}): ReturnType<typeof baseMockHost> => baseMockHost({ ...opts, settings: { ...AGENT_SETTINGS_FALSE, ...(opts.settings ?? {}) } })
 
 const MGMT = 'sk-or-v1-fake-management-key'
 const QUERY = { range: '30d', measure: 'cost' } as const
 
 // Fixture keys with the first two stamped as used just now (the real fixture dates age out).
 function recentKeys(bump = 0, byokDaily = 0): unknown {
-  const body = fixture('keys') as { data: { usage: number; last_used_at: string | null }[] }
+  const body = loadFixture('keys') as { data: { usage: number; last_used_at: string | null }[] }
   const data = body.data.map((k, i) => (i < 2 ? { ...k, usage: Math.max(k.usage, 1) + bump, byok_usage_daily: i === 0 ? byokDaily : 0, last_used_at: new Date(Date.now()).toISOString() } : { ...k, last_used_at: null }))
   return { data }
 }
 
 // Keep the fixture's newest completed day at yesterday, independent of the test run date.
 function recentActivity(scale = 1): unknown {
-  const body = fixture('activity') as { data: { date: string; usage: number; byok_usage_inference: number }[] }
+  const body = loadFixture('activity') as { data: { date: string; usage: number; byok_usage_inference: number }[] }
   const latest = Math.max(...body.data.map((r) => Date.parse(r.date.slice(0, 10) + 'T00:00:00Z')))
   const yesterday = Date.parse(new Date(Date.now() - 86_400_000).toISOString().slice(0, 10) + 'T00:00:00Z')
   return { data: body.data.map((r) => ({ ...r, usage: r.usage * scale, byok_usage_inference: r.byok_usage_inference * scale, date: new Date(Date.parse(r.date.slice(0, 10) + 'T00:00:00Z') + yesterday - latest).toISOString().slice(0, 10) })) }
@@ -40,18 +38,18 @@ function fakeFetch(opts: { managementKey?: boolean; fail?: boolean; failKeyActiv
     const url = new URL(String(input))
     const path = url.pathname.replace('/api/v1', '')
     if (opts.networkDown) throw new TypeError('fetch failed')
-    if (opts.fail) return new Response('{}', { status: 401 })
+    if (opts.fail) return jsonResponse({}, 401)
     if (opts.gate && path === '/credits') await opts.gate
     const hash = url.searchParams.get('api_key_hash')
     if (path === '/activity' && hash) {
       opts.keyCalls?.push(hash)
-      if (opts.failKeyActivity) return new Response('{}', { status: 500 })
+      if (opts.failKeyActivity) return jsonResponse({}, 500)
     }
     const body =
       path === '/key'
-        ? { data: { ...(fixture('key-mgmt') as { data: object }).data, is_management_key: opts.managementKey ?? true } }
+        ? { data: { ...(loadFixture('key-mgmt') as { data: object }).data, is_management_key: opts.managementKey ?? true } }
         : path === '/credits'
-          ? fixture('credits')
+          ? loadFixture('credits')
           : path === '/keys'
             ? recentKeys(opts.usageBump, opts.byokDaily)
             : path === '/activity'
@@ -59,7 +57,7 @@ function fakeFetch(opts: { managementKey?: boolean; fail?: boolean; failKeyActiv
                 ? { data: [] }
                 : recentActivity(opts.activityScale)
               : null
-    return new Response(JSON.stringify(body), { status: body ? 200 : 404 })
+    return jsonResponse(body, body ? 200 : 404)
   }) as typeof fetch
 }
 
@@ -406,8 +404,8 @@ function withDeepSeek(state: { total: string; status?: number; calls?: number })
     const url = new URL(String(input))
     if (url.host === 'api.deepseek.com') {
       state.calls = (state.calls ?? 0) + 1
-      if (state.status) return new Response('{}', { status: state.status })
-      return new Response(JSON.stringify({ is_available: true, balance_infos: [{ currency: 'USD', total_balance: state.total, granted_balance: '0.00', topped_up_balance: state.total }] }), { status: 200 })
+      if (state.status) return jsonResponse({}, state.status)
+      return jsonResponse({ is_available: true, balance_infos: [{ currency: 'USD', total_balance: state.total, granted_balance: '0.00', topped_up_balance: state.total }] })
     }
     return or(input, init)
   }) as typeof fetch
@@ -670,34 +668,16 @@ test('banner style is a real setting: quiet by default, coloured on request, any
 
 // ---- Claude Code and Codex usage, read from their session files ----
 
-declare const process: { env: Record<string, string | undefined> }
-
-// Points the worker at a throwaway home with one Claude Code line and one Codex update, for the length of `run`.
-async function withAgentFiles<T>(run: () => Promise<T>): Promise<T> {
-  const home = mkdtempSync(join(tmpdir(), 'fishbone-worker-agents-'))
-  const saved = { HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME }
-  try {
-    const claude = join(home, '.claude', 'projects', 'p')
-    const codex = join(home, '.codex', 'sessions', '2026', '12', '05')
-    mkdirSync(claude, { recursive: true })
-    mkdirSync(codex, { recursive: true })
-    const today = new Date().toISOString().slice(0, 11) + '08:00:00.000Z'
-    writeFileSync(join(claude, 's.jsonl'), JSON.stringify({ type: 'assistant', timestamp: today, requestId: 'r1', message: { id: 'm1', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'PRIVATE' }], usage: { input_tokens: 1_000_000, output_tokens: 0 } } }) + '\n')
-    writeFileSync(join(codex, 'r.jsonl'), JSON.stringify({ type: 'turn_context', timestamp: today, payload: { model: 'gpt-6.1-terra' } }) + '\n' + JSON.stringify({ type: 'event_msg', timestamp: today, payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 0 } } } }) + '\n')
-    // A sign-in in the throwaway home, so Claude's limits are never looked for in this machine's real Keychain.
-    writeFileSync(join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() + 3_600_000 } }))
-    process.env.HOME = home
-    delete process.env.CLAUDE_CONFIG_DIR
-    delete process.env.CODEX_HOME
-    delete process.env.XDG_CONFIG_HOME
-    return await run()
-  } finally {
-    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
-    rmSync(home, { recursive: true, force: true })
-  }
+// Writes one Claude Code line, one Codex turn and a sign-in into the throwaway home a test runs in.
+const agentFiles = (h: HomeScope): void => {
+  const today = new Date().toISOString().slice(0, 11) + '08:00:00.000Z'
+  writeFileSync(join(h.paths.claude, 's.jsonl'), JSON.stringify(claudeLine({ id: 'm1', at: today, input: 1_000_000, output: 0, text: 'PRIVATE' })) + '\n')
+  writeFileSync(join(h.paths.codex, 'r.jsonl'), codexTurn({ at: today, input: 1_000_000, output: 0 }))
+  // A sign-in in the throwaway home, so Claude's limits are never looked for in this machine's real Keychain.
+  writeFileSync(join(h.home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() + 3_600_000 } }))
 }
 
-type AgentsReply = { enabled: Record<string, boolean>; scanning: unknown; scannedAt: number | null; agents: { kind: string; today: { cost: number } }[] }
+type AgentsReply = { enabled: Record<string, boolean>; scanning: unknown; scannedAt: number | null; agents: { kind: string; today: { cost: number; via?: number }; insights?: HarnessInsights }[] }
 async function untilScanned(worker: { request: (n: string, i?: unknown) => Promise<unknown> }, kinds: number): Promise<AgentsReply> {
   for (let i = 0; i < 200; i++) {
     const v = (await worker.request('agents.get')) as AgentsReply
@@ -709,33 +689,33 @@ async function untilScanned(worker: { request: (n: string, i?: unknown) => Promi
 const costOfAgent = (v: AgentsReply, kind: string) => v.agents.find((a) => a.kind === kind)?.today.cost
 
 test('Claude Code and Codex are on unless switched off: with no setting stored, both are read', async () => {
-  await withAgentFiles(async () => {
+  await withHome(async (h) => {
     // A host with no agent settings stored, as a fresh install has before Orca fills in the defaults.
     const host = baseMockHost({ secrets: { mgmtKey: MGMT } })
     const worker = await mountWorker(main, { host })
     await withFetch(fakeFetch(), async () => {
-      const v = await untilScanned(worker, 4)
-      assert.deepEqual(v.enabled, { claude: true, codex: true, opencode: true, omp: true })
+      const v = await untilScanned(worker, 6)
+      assert.deepEqual(v.enabled, enabledMap(AGENT_KINDS))
       assert.equal(costOfAgent(v, 'codex'), 1)
     })
-  })
+  }, agentFiles)
 })
 
 test('an agent that is switched off is not read, and nothing is kept when both are off', async () => {
   const { host, worker } = await connected()
   const view = (await worker.request('agents.get')) as AgentsReply
-  assert.deepEqual(view.enabled, { claude: false, codex: false, opencode: false, omp: false })
+  assert.deepEqual(view.enabled, enabledMap([]))
   assert.deepEqual(view.agents, [])
   assert.deepEqual(Object.keys(host.data().storage as Record<string, unknown>).filter((k) => k.startsWith('agentState')), [])
 })
 
 test('each agent is read while its own setting is on, and forgotten when it goes off', async () => {
-  await withAgentFiles(async () => {
+  await withHome(async (h) => {
     const { host, worker } = await connected()
     const stored = () => JSON.stringify(Object.entries(host.data().storage as Record<string, unknown>).filter(([k]) => k.startsWith('agentState')))
     await worker.request('settings.set', { codexUsage: true })
     let view = await untilScanned(worker, 1)
-    assert.deepEqual(view.enabled, { claude: false, codex: true, opencode: false, omp: false })
+    assert.deepEqual(view.enabled, enabledMap(['codex']))
     assert.equal(costOfAgent(view, 'codex'), 1)
     assert.ok(!stored().includes('claude-sonnet-5-5'), "Claude's files were not read")
     assert.ok(!stored().includes('PRIVATE'), 'message text is never stored')
@@ -753,9 +733,28 @@ test('each agent is read while its own setting is on, and forgotten when it goes
     assert.ok(stored().includes('gpt-6.1-terra'))
     // Both off: nothing is kept at all.
     await worker.request('settings.set', { codexUsage: false })
-    assert.deepEqual(((await worker.request('agents.get')) as AgentsReply).enabled, { claude: false, codex: false, opencode: false, omp: false })
+    assert.deepEqual(((await worker.request('agents.get')) as AgentsReply).enabled, enabledMap([]))
     assert.deepEqual(Object.keys(host.data().storage as Record<string, unknown>).filter((k) => k.startsWith('agentState')), [])
-  })
+  }, agentFiles)
+})
+
+test('each returned AgentView carries typed insights with its retained daily history', async () => {
+  await withHome(async (h) => {
+    const { worker } = await connected()
+    await worker.request('settings.set', { codexUsage: true })
+    const view = await untilScanned(worker, 1)
+    const codex = view.agents[0]
+    const today = new Date().toISOString().slice(0, 10)
+    assert.equal(codex.insights?.kind, 'codex')
+    assert.equal(codex.insights?.today, today)
+    assert.equal(codex.insights?.trackedSince, today)
+    assert.equal(codex.insights?.trackedThrough, today)
+    assert.equal(codex.insights?.days, 1)
+    assert.equal(codex.insights?.periods.today.cost, 1)
+    assert.equal(codex.insights?.periods.all.cost, 1)
+    assert.deepEqual(codex.insights?.daily.map((d) => [d.date, d.cost]), [[today, 1]])
+    assert.deepEqual(codex.insights?.periods.today.models.map((m) => m.model), ['gpt-6.1-terra'])
+  }, agentFiles)
 })
 
 // ---- Claude's real limits, asked of Anthropic whenever Claude Code is shown ----
@@ -771,15 +770,8 @@ async function untilLimits(worker: { request: (n: string, i?: unknown) => Promis
 }
 type Win = { inferred: boolean; usedPercent: number | null }
 const claudeWins = (v: AgentsReply) => ((v.agents.find((a) => a.kind === 'claude') as unknown as { windows: Win[] }).windows)
-function signIn(): void {
-  const dir = join(process.env.HOME as string, '.claude')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() + 3_600_000 } }))
-}
-
 test("Claude's limits come from Anthropic, with the sign-in from Claude Code, and the sign-in is never kept", async () => {
-  await withAgentFiles(async () => {
-    signIn()
+  await withHome(async (h) => {
     const calls: { url: string; auth: string | null }[] = []
     const f = (async (u: string, init?: RequestInit) => {
       if (!String(u).includes('anthropic')) return new Response('{}')
@@ -800,12 +792,11 @@ test("Claude's limits come from Anthropic, with the sign-in from Claude Code, an
       await worker.request('settings.set', { claudeUsage: false })
       assert.equal(((await worker.request('agents.get')) as LimitsReply).limitsError, null)
     })
-  })
+  }, agentFiles)
 })
 
 test('Codex alone never asks Anthropic anything', async () => {
-  await withAgentFiles(async () => {
-    signIn()
+  await withHome(async (h) => {
     const urls: string[] = []
     const f = (async (u: string) => { urls.push(String(u)); return new Response('{}') }) as unknown as typeof fetch
     await withFetch(f, async () => {
@@ -814,12 +805,11 @@ test('Codex alone never asks Anthropic anything', async () => {
       await untilScanned(worker, 1)
       assert.equal(urls.filter((u) => u.includes('anthropic')).length, 0)
     })
-  })
+  }, agentFiles)
 })
 
 test('when Anthropic turns the sign-in down, the panel is told why and keeps the worked-out window', async () => {
-  await withAgentFiles(async () => {
-    signIn()
+  await withHome(async (h) => {
     const f = (async (u: string) => (String(u).includes('anthropic') ? new Response('{}', { status: 401 }) : new Response('{}'))) as unknown as typeof fetch
     await withFetch(f, async () => {
       const { worker } = await connected()
@@ -828,17 +818,17 @@ test('when Anthropic turns the sign-in down, the panel is told why and keeps the
       assert.match(v.limitsError as string, /Claude Code/)
       assert.equal(claudeWins(v)[0].inferred, true)
     })
-  })
+  }, agentFiles)
 })
 
 // ---- OMP, OpenCode and OpenCode Go ----
 
 test('OMP is read from its session files, and the spend that went through OpenRouter is told apart', async () => {
-  await withAgentFiles(async () => {
-    const dir = join(process.env.HOME as string, '.omp', 'agent', 'sessions', '--p--')
+  await withHome(async (h) => {
+    const dir = join(h.paths.omp, '--p--')
     mkdirSync(dir, { recursive: true })
     const at = new Date().toISOString().slice(0, 11) + '09:00:00.000Z'
-    const line = (id: string, provider: string, cost: number) => JSON.stringify({ type: 'message', id, timestamp: at, message: { role: 'assistant', model: 'm', provider, usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: cost } } } }) + '\n'
+    const line = (id: string, provider: string, cost: number) => piLine({ id, at, model: 'm', provider, input: 1000, output: 100, cost })
     writeFileSync(join(dir, 's.jsonl'), line('a', 'openai', 0.5) + line('b', 'openrouter', 0.25))
     const { worker } = await connected()
     await worker.request('settings.set', { ompUsage: true })
@@ -848,19 +838,42 @@ test('OMP is read from its session files, and the spend that went through OpenRo
     assert.equal(v.agents[0].today.via, 0.25)
     assert.equal(v.present.omp, true)
     assert.equal(v.present.opencode, false)
-  })
+  }, agentFiles)
+})
+
+test('Pi is read on its own from its session files, apart from OMP', async () => {
+  await withHome(async (h) => {
+    const piDir = join(h.paths.pi, '--p--')
+    const ompDir = join(h.paths.omp, '--p--')
+    mkdirSync(piDir, { recursive: true })
+    mkdirSync(ompDir, { recursive: true })
+    const at = new Date().toISOString().slice(0, 11) + '09:00:00.000Z'
+    const line = (id: string, provider: string, cost: number) => piLine({ id, at, model: 'm', provider, input: 1000, output: 100, cost })
+    writeFileSync(join(piDir, 's.jsonl'), line('a', 'openai', 0.4) + line('b', 'openrouter', 0.1))
+    writeFileSync(join(ompDir, 's.jsonl'), line('a', 'openai', 0.7))
+    const { worker } = await connected()
+    await worker.request('settings.set', { piUsage: true, ompUsage: true })
+    const v = await untilScanned(worker, 2) as AgentsReply & { present: Record<string, boolean>; agents: { kind: string; today: { cost: number; via: number } }[] }
+    const pi = v.agents.find((a) => a.kind === 'pi'), omp = v.agents.find((a) => a.kind === 'omp')
+    // The same message id in OMP is OMP's, and both harnesses' spend is counted in full.
+    assert.equal(pi?.today.cost, 0.5)
+    assert.equal(pi?.today.via, 0.1)
+    assert.equal(omp?.today.cost, 0.7)
+    assert.equal(v.present.pi, true)
+    // Turning Pi off forgets it; turning it back on counts its recent sessions again through the persisted state.
+    await worker.request('settings.set', { piUsage: false })
+    await worker.request('settings.set', { piUsage: true })
+    const back = await untilScanned(worker, 2) as AgentsReply & { agents: { kind: string; today: { cost: number } }[] }
+    assert.equal(back.agents.find((a) => a.kind === 'pi')?.today.cost, 0.5)
+  }, agentFiles)
 })
 
 test("OpenCode Go limits are asked with the sign-in OpenCode keeps, which is never stored or given to the panel", async () => {
-  // @ts-ignore node:sqlite has no typings here
-  const sqlite: any = await import('node:sqlite').catch(() => null)
-  if (!sqlite) return
-  await withAgentFiles(async () => {
-    const data = join(process.env.HOME as string, '.local', 'share', 'opencode')
-    mkdirSync(data, { recursive: true })
-    const db = new sqlite.DatabaseSync(join(data, 'opencode.db'))
-    db.exec('CREATE TABLE credential (id text primary key, integration_id text, label text, value text, active integer, time_created integer, time_updated integer)')
-    db.prepare('INSERT INTO credential VALUES (?, ?, ?, ?, ?, ?, ?)').run('c', 'opencode', 'Personal', JSON.stringify({ type: 'oauth', access: 'GO-SECRET', refresh: 'RT-SECRET', expires: Date.now() + 3_600_000 }), 1, 1, 1)
+  await withHome(async (h) => {
+    const db = await makeOpenCodeCredentialDb(h.paths.opencode, [
+      { value: { type: 'oauth', access: 'GO-SECRET', refresh: 'RT-SECRET', expires: Date.now() + 3_600_000 }, active: 1 },
+    ])
+    if (!db) return
     db.close()
     const calls: { url: string; auth: string | null }[] = []
     let status = 200
@@ -893,5 +906,5 @@ test("OpenCode Go limits are asked with the sign-in OpenCode keeps, which is nev
       assert.ok(!JSON.stringify(worker.posts).includes('SECRET'))
       assert.ok(!JSON.stringify(host.data()).includes('SECRET'))
     })
-  })
+  }, agentFiles)
 })

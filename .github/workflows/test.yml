@@ -10,8 +10,55 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check agent lists stay in sync
+        run: node scripts/check-agents.mjs
       # Chrome is preinstalled on GitHub's Ubuntu runners.
       - name: Check the panel and listing images
         run: node scripts/check-panel.mjs
-      # The unit tests import `orca/testing`, which only the Orca CLI provides, so they run locally:
-      #   orca plugin test .
+      # The unit suite (which imports `orca/testing`) runs in the `unit` job below.
+
+  # The unit tests import `orca/testing`, which only the Orca app ships: there is no npm package for it.
+  # `orca plugin test` resolves `orca` and `orca/testing` to the generated .mjs files under the app's
+  # `resources/plugins/declarative/`, transpiles the TypeScript itself, and runs Node's built-in test
+  # runner. So this job downloads the pinned Linux build (~200 MB), checks its published sha256, takes
+  # those files from it, and runs the same command `orca plugin test` runs. Verified while adding this job
+  # by running the .deb's own CLI (`node out/cli/index.js plugin test .`) against this tree: the suite
+  # passed (246 tests then, 250 with tests/prices.test.mjs) on node 22 with no display, no running Orca
+  # app, no sign-in and no network, and again under `env -i`. Bumping Orca means bumping both the tag and
+  # the sha256 (the release's asset digest).
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch the Orca test kit
+        env:
+          ORCA_VERSION: 1.4.301
+          ORCA_DEB: orca-ide_1.4.301_amd64.deb
+          ORCA_DEB_SHA256: 2a83b83b5a915b9ade0c825425ebb2166f598aa402faf0f1f132ec70c12d7541
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/$ORCA_DEB" \
+            "https://github.com/stablyai/orca/releases/download/v$ORCA_VERSION/$ORCA_DEB"
+          echo "$ORCA_DEB_SHA256  $RUNNER_TEMP/$ORCA_DEB" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/orca-kit"
+          dpkg-deb --fsys-tarfile "$RUNNER_TEMP/$ORCA_DEB" |
+            tar -x -C "$RUNNER_TEMP/orca-kit" \
+              ./opt/Orca/resources/app.asar.unpacked/resources/plugins/declarative
+          test -f "$RUNNER_TEMP/orca-kit/opt/Orca/resources/app.asar.unpacked/resources/plugins/declarative/orca-test-register.mjs"
+      # The file set is the one `orca plugin test` picks up (*.test.ts(x)/mts/js(x)/mjs, skipping
+      # dependencies and Orca's generated folder). The kit transpiles the .ts files; the .mjs ones
+      # (tests/prices.test.mjs) also run under plain `node --test`.
+      - name: Run the unit tests
+        run: |
+          set -euo pipefail
+          kit="$RUNNER_TEMP/orca-kit/opt/Orca/resources/app.asar.unpacked/resources/plugins/declarative"
+          tests=()
+          while IFS= read -r file; do tests+=("$file"); done < <(find . \
+            \( -name node_modules -o -name .orca -o -name .git -o -name dist -o -name out -o -name coverage \) -prune -o \
+            -type f \( -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.test.mts' -o -name '*.test.mjs' -o -name '*.test.js' -o -name '*.test.jsx' \) -print | sort)
+          if [ "${#tests[@]}" -eq 0 ]; then echo "no test files found"; exit 1; fi
+          echo "running ${#tests[@]} test files"
+          node --enable-source-maps --import "file://$kit/orca-test-register.mjs" --test "${tests[@]}"

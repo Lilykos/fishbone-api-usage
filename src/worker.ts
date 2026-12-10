@@ -1,24 +1,53 @@
 // The plugin's worker: owns the API keys, the network, the cache and the alerts. The panel only
 // asks it for finished reports (src/protocol.ts) and never sees a key.
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { AgentsView, BannerColor, BannerStyle, DayRow, DeepSeekView, KeyInfo, Measure, Range, Report, Settings, Status } from './protocol'
+import type { AgentsView, DayRow, DeepSeekView, ExportKind, KeyInfo, Measure, Range, Report, Settings, Status } from './protocol'
+import { BANNER_COLORS, BANNER_STYLES, EXPORT_KINDS, MEASURES } from './protocol'
 import { OpenRouterError, createClient, getActivity, getCredits, getKeyActivity, getKeyMeta, listKeys } from './core/openrouter'
-import { buildReport, keyMayHaveRecentActivity, normalizeActivity, normalizeKeys, todaySpend } from './core/report'
+import { buildReport, isRange, keyMayHaveRecentActivity, normalizeActivity, normalizeKeys, todaySpend } from './core/report'
 import { addSnapshot, mergeDays, pruneRows, type Snapshot } from './core/history'
-import { addSnapshots, addToDays, balanceHistory, burnPerDay, daysFromSnapshots, dsStats, spentSince, describeDeepSeekError, getBalance, maskKey, DeepSeekError, type DeepSeekAccount, type DeepSeekSnapshot, type DsDays } from './core/deepseek'
+import { addSnapshots, addToDays, balanceExtras, daysFromSnapshots, dsStats, describeDeepSeekError, getBalance, maskKey, DeepSeekError, type DeepSeekAccount, type DeepSeekSnapshot, type DsDays } from './core/deepseek'
 import { reportCsv } from './core/csv'
 import { fetchClaudeLimits } from './node/claude-limits'
 import { readOpenCodeLogin } from './node/opencode-login'
 import { fetchGoUsage, goWindows, type GoUsage } from './core/opencode-go'
 import type { ClaudeLimits } from './core/claude-limits'
 import { AGENT_KINDS, agentView, emptyState, forgetAgent, packState, unpackState, type AgentKind, type AgentState } from './core/agents'
+import type { AgentSettingKey } from './core/agent-registry'
+import { utcDay } from './core/dates'
 import { agentRoots, presentKinds, scanAgents } from './node/agent-scan'
 
 const MGMT_KEY = 'mgmtKey'
-const KEY_LABEL = 'keyLabel'
 const DS_KEY = 'deepseekKey'
+
+/** Every storage key the worker uses, in one place: wipe lists and load/save calls all derive from this. */
+const KEYS = {
+  meta: 'meta',
+  keyLabel: 'keyLabel',
+  cache: 'cache',
+  rows: 'rows',
+  snapshots: 'snapshots',
+  alerts: 'alerts',
+  keyRows: 'keyRows',
+  keyFetch: 'keyFetch',
+  keyAgents: 'keyAgents',
+  dsLabel: 'dsLabel',
+  dsCache: 'dsCache',
+  dsSnapshots: 'dsSnapshots',
+  dsDays: 'dsDays',
+  dsMeta: 'dsMeta',
+  agentState: 'agentState',
+} as const
+type StorageKey = (typeof KEYS)[keyof typeof KEYS]
+/** An agent's saved state is split into `agentState.0`, `agentState.1` and so on. */
+type AgentPartKey = `${typeof KEYS.agentState}.${number}`
+type AnyStorageKey = StorageKey | AgentPartKey
+
 /** Storage for the optional DeepSeek account; all of it goes when its key is removed. */
-const DS_STORE = ['dsLabel', 'dsCache', 'dsSnapshots', 'dsMeta', 'dsDays']
+const DS_STORE: readonly StorageKey[] = [KEYS.dsLabel, KEYS.dsCache, KEYS.dsSnapshots, KEYS.dsMeta, KEYS.dsDays]
+
+/** OpenRouter's cached account data; all of it goes when its key changes or is removed. */
+const CACHE_KEYS: readonly StorageKey[] = [KEYS.rows, KEYS.snapshots, KEYS.cache, KEYS.meta, KEYS.keyRows, KEYS.keyFetch, KEYS.keyAgents]
 
 interface Cache {
   credits: { totalCredits: number; totalUsage: number } | null
@@ -45,6 +74,13 @@ const EMPTY_CACHE: Cache = { credits: null, keys: [] }
 const EMPTY_META: Meta = { lastRefreshAt: null, lastError: null, errorSince: null }
 const EMPTY_ALERTS: Alerts = { lowFired: false, budgetFiredDate: null, monthlyFiredMonth: null }
 
+/** The settings key that turns each agent on, derived from the registry. */
+const AGENT_USAGE_KEYS: readonly AgentSettingKey[] = AGENT_KINDS.map((k): AgentSettingKey => `${k}Usage`)
+const AGENT_USAGE_KEY_SET: ReadonlySet<string> = new Set(AGENT_USAGE_KEYS)
+/** Whether a settings key is one of the per-agent `*Usage` switches. */
+const isAgentSetting = (k: string): k is AgentSettingKey => AGENT_USAGE_KEY_SET.has(k)
+const AGENT_DEFAULTS = Object.fromEntries(AGENT_USAGE_KEYS.map((k) => [k, true])) as Record<AgentSettingKey, boolean>
+
 const DEFAULT_SETTINGS: Settings = {
   refreshMinutes: 5,
   lowBalanceUsd: 5,
@@ -55,16 +91,38 @@ const DEFAULT_SETTINGS: Settings = {
   bannerStyle: 'quiet',
   bannerColor: 'purple',
   bannerVivid: false,
-  claudeUsage: true,
-  codexUsage: true,
-  opencodeUsage: true,
-  ompUsage: true,
+  ...AGENT_DEFAULTS,
   showOpenrouter: true,
   showDeepseek: true,
 }
 
-const BANNER_COLORS: readonly BannerColor[] = ['purple', 'gold', 'teal', 'rose', 'graphite']
-const BANNER_STYLES: readonly BannerStyle[] = ['quiet', 'coloured']
+// ---- the settings spec: one table each for numbers, booleans and enums; readSettings/applySettings loop over them ----
+type NumberSettingKey = 'refreshMinutes' | 'lowBalanceUsd' | 'dailyBudgetUsd' | 'monthlyBudgetUsd'
+type BoolSettingKey = 'notifications' | 'includeByok' | 'bannerVivid' | 'showOpenrouter' | 'showDeepseek'
+type EnumSettingKey = 'bannerStyle' | 'bannerColor'
+
+interface NumberSpec {
+  min: number
+  max: number
+  /** refreshMinutes has always been rounded after clamping; the USD settings have not. */
+  round?: boolean
+}
+/** The exact bounds (and rounding) both settings directions have always used. */
+const NUMBER_SETTINGS: Record<NumberSettingKey, NumberSpec> = {
+  refreshMinutes: { min: 1, max: 120, round: true },
+  lowBalanceUsd: { min: 0, max: 1_000_000 },
+  dailyBudgetUsd: { min: 0, max: 1_000_000 },
+  monthlyBudgetUsd: { min: 0, max: 1_000_000 },
+}
+const NUMBER_SETTING_KEYS = Object.keys(NUMBER_SETTINGS) as NumberSettingKey[]
+/** The on/off settings that are not per-agent switches. */
+const BOOL_SETTINGS: readonly BoolSettingKey[] = ['notifications', 'includeByok', 'bannerVivid', 'showOpenrouter', 'showDeepseek']
+const ENUM_SETTINGS = { bannerStyle: BANNER_STYLES, bannerColor: BANNER_COLORS } as const
+const ENUM_SETTING_KEYS = Object.keys(ENUM_SETTINGS) as EnumSettingKey[]
+/** Alerts re-arm only when a threshold they depend on changed. */
+const ALERT_REARM_KEYS: ReadonlySet<keyof Settings> = new Set(['lowBalanceUsd', 'dailyBudgetUsd', 'monthlyBudgetUsd'])
+
+const isEnumValue = <K extends EnumSettingKey>(k: K, v: unknown): v is Settings[K] => (ENUM_SETTINGS[k] as readonly unknown[]).includes(v)
 
 // Plain-English reasons for the failures a person can actually act on.
 function describeError(e: unknown): string {
@@ -91,7 +149,37 @@ const clampNumber = (v: unknown, min: number, max: number, fallback: number): nu
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback
 
 const usd = (n: number): string => `$${n.toFixed(2)}`
-const utcDay = (t: number): string => new Date(t).toISOString().slice(0, 10)
+
+/** The DeepSeek balance in dollars, which the alerts and the budget total count; null without one. */
+const usdBalance = (view: DeepSeekView | null): DeepSeekView['balances'][number] | null => view?.balances.find((b) => b.currency === 'USD') ?? null
+
+// The readable half of the settings table: each helper copies one entry from the raw store into the
+// outgoing Settings, falling back to the default when the stored value is not the right shape.
+const readNumberSetting = <K extends NumberSettingKey>(raw: Record<string, unknown>, out: Settings, k: K): void => {
+  const spec = NUMBER_SETTINGS[k]
+  const n = clampNumber(raw[k], spec.min, spec.max, DEFAULT_SETTINGS[k])
+  out[k] = spec.round ? Math.round(n) : n
+}
+const readBoolSetting = <K extends BoolSettingKey>(raw: Record<string, unknown>, out: Settings, k: K): void => {
+  out[k] = typeof raw[k] === 'boolean' ? (raw[k] as boolean) : DEFAULT_SETTINGS[k]
+}
+const readEnumSetting = <K extends EnumSettingKey>(raw: Record<string, unknown>, out: Settings, k: K): void => {
+  out[k] = isEnumValue(k, raw[k]) ? (raw[k] as Settings[K]) : DEFAULT_SETTINGS[k]
+}
+
+// The writing half: a patch entry is clamped/validated exactly as readSettings would read it back.
+const applyNumberSetting = <K extends NumberSettingKey>(next: Settings, k: K, v: number | undefined): void => {
+  if (v === undefined) return
+  const spec = NUMBER_SETTINGS[k]
+  const n = clampNumber(v, spec.min, spec.max, next[k])
+  next[k] = spec.round ? Math.round(n) : n
+}
+const applyBoolSetting = <K extends BoolSettingKey>(next: Settings, k: K, v: boolean | undefined): void => {
+  if (typeof v === 'boolean') next[k] = v
+}
+const applyEnumSetting = <K extends EnumSettingKey>(next: Settings, k: K, v: Settings[K] | undefined): void => {
+  if (v !== undefined && isEnumValue(k, v)) next[k] = v
+}
 
 export default function activate(orca: OrcaWorkerApi): void {
   // Background work nobody awaits: a rejection here would crash the worker, so log it instead.
@@ -101,18 +189,23 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   let timer: ReturnType<typeof setInterval> | null = null
 
-  async function load<T>(key: string, empty: T): Promise<T> {
+  async function load<T>(key: AnyStorageKey, empty: T): Promise<T> {
     const value = await orca.storage.get(key)
     return value == null ? empty : (value as T)
   }
 
+  /** The one place a value is written to storage: the store's JSON type never matches our shapes exactly. */
+  async function save<T>(key: AnyStorageKey, value: T): Promise<void> {
+    await orca.storage.set(key, value as never)
+  }
+
   async function status(): Promise<Status> {
-    const meta = await load<Meta>('meta', EMPTY_META)
+    const meta = await load<Meta>(KEYS.meta, EMPTY_META)
     const accounts = { openrouter: (await orca.secrets.get(MGMT_KEY)) !== null, deepseek: (await orca.secrets.get(DS_KEY)) !== null }
     return {
       configured: accounts.openrouter || accounts.deepseek,
       accounts,
-      keyLabel: await load<string | null>(KEY_LABEL, null),
+      keyLabel: await load<string | null>(KEYS.keyLabel, null),
       refreshing: refreshing !== null,
       lastRefreshAt: meta.lastRefreshAt,
       lastError: meta.lastError,
@@ -129,24 +222,12 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function readSettings(): Promise<Settings> {
     const raw = (await orca.settings.get()) as Record<string, unknown>
-    const bool = (k: keyof Settings): boolean => (typeof raw[k] === 'boolean' ? (raw[k] as boolean) : (DEFAULT_SETTINGS[k] as boolean))
-    return {
-      refreshMinutes: Math.round(clampNumber(raw.refreshMinutes, 1, 120, DEFAULT_SETTINGS.refreshMinutes)),
-      lowBalanceUsd: clampNumber(raw.lowBalanceUsd, 0, 1_000_000, DEFAULT_SETTINGS.lowBalanceUsd),
-      dailyBudgetUsd: clampNumber(raw.dailyBudgetUsd, 0, 1_000_000, DEFAULT_SETTINGS.dailyBudgetUsd),
-      monthlyBudgetUsd: clampNumber(raw.monthlyBudgetUsd, 0, 1_000_000, DEFAULT_SETTINGS.monthlyBudgetUsd),
-      notifications: bool('notifications'),
-      includeByok: bool('includeByok'),
-      bannerStyle: BANNER_STYLES.includes(raw.bannerStyle as BannerStyle) ? (raw.bannerStyle as BannerStyle) : DEFAULT_SETTINGS.bannerStyle,
-      bannerColor: BANNER_COLORS.includes(raw.bannerColor as BannerColor) ? (raw.bannerColor as BannerColor) : DEFAULT_SETTINGS.bannerColor,
-      bannerVivid: bool('bannerVivid'),
-      claudeUsage: bool('claudeUsage'),
-      codexUsage: bool('codexUsage'),
-      opencodeUsage: bool('opencodeUsage'),
-      ompUsage: bool('ompUsage'),
-      showOpenrouter: bool('showOpenrouter'),
-      showDeepseek: bool('showDeepseek'),
-    }
+    const out = { ...DEFAULT_SETTINGS }
+    for (const k of NUMBER_SETTING_KEYS) readNumberSetting(raw, out, k)
+    for (const k of BOOL_SETTINGS) readBoolSetting(raw, out, k)
+    for (const k of ENUM_SETTING_KEYS) readEnumSetting(raw, out, k)
+    for (const k of AGENT_USAGE_KEYS) out[k] = typeof raw[k] === 'boolean' ? (raw[k] as boolean) : DEFAULT_SETTINGS[k]
+    return out
   }
 
   // A failed notification is logged and treated as shown: retrying it on every poll would only spam.
@@ -158,14 +239,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  // One notification per threshold crossing, not one per poll.
-  async function checkAlerts(): Promise<void> {
-    const cache = await load<Cache>('cache', EMPTY_CACHE)
-    const alerts = await load<Alerts>('alerts', EMPTY_ALERTS)
+  // One notification per threshold crossing, not one per poll. The DeepSeek view is read once here and
+  // handed to the low-balance check that follows, since both alerts look at the same balance numbers.
+  async function checkAlerts(): Promise<{ settings: Settings; ds: DeepSeekView | null }> {
+    const cache = await load<Cache>(KEYS.cache, EMPTY_CACHE)
+    const alerts = await load<Alerts>(KEYS.alerts, EMPTY_ALERTS)
     const next = { ...alerts }
     const settings = await readSettings()
     // A source switched off in Settings is out of every alert and total, though it keeps being read so its history carries on.
     const orOn = settings.showOpenrouter, dsOn = settings.showDeepseek
+    const ds = dsOn ? await deepSeekView() : null
+    const dsUsd = usdBalance(ds)
     const remaining = cache.credits && orOn ? cache.credits.totalCredits - cache.credits.totalUsage : null
     const low = settings.lowBalanceUsd
     if (remaining !== null && low > 0 && remaining < low) {
@@ -183,7 +267,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // estimate from its balance, when that balance is in dollars.
     const budget = settings.dailyBudgetUsd
     const orToday = cache.credits && orOn ? todaySpend(cache.keys, settings.includeByok) : 0
-    const dsToday = dsOn ? (await deepSeekView())?.balances.find((b) => b.currency === 'USD')?.spentToday ?? null : null
+    const dsToday = dsOn ? dsUsd?.spentToday ?? null : null
     const today = orToday + (dsToday ?? 0)
     const day = utcDay(Date.now())
     if (budget > 0 && today > budget && alerts.budgetFiredDate !== day) {
@@ -197,12 +281,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     // The month the same way: OpenRouter's month-to-date and projection, plus DeepSeek's estimates.
     const orMonth = settings.monthlyBudgetUsd > 0 && orOn ? await currentReport('all', 'cost') : null
-    const dsUsd = settings.monthlyBudgetUsd > 0 && dsOn ? (await deepSeekView())?.balances.find((b) => b.currency === 'USD') ?? null : null
-    const dsMonth = dsUsd?.stats.spentMonth ?? null
+    const monthDs = settings.monthlyBudgetUsd > 0 ? dsUsd : null
+    const dsMonth = monthDs?.stats.spentMonth ?? null
     const monthToDate = (orMonth?.tiles.monthToDate ?? 0) + (dsMonth ?? 0)
     const orProj = orMonth ? orMonth.tiles.monthProjected ?? orMonth.tiles.monthToDate : 0
-    const dsProj = dsUsd ? dsUsd.stats.projectedMonth ?? dsMonth ?? 0 : 0
-    const projected = (orMonth?.tiles.monthProjected != null || dsUsd?.stats.projectedMonth != null) ? orProj + dsProj : null
+    const dsProj = monthDs ? monthDs.stats.projectedMonth ?? dsMonth ?? 0 : 0
+    const projected = (orMonth?.tiles.monthProjected != null || monthDs?.stats.projectedMonth != null) ? orProj + dsProj : null
     const overMonthly = (orMonth || dsMonth != null) && Math.max(monthToDate, projected ?? 0) > settings.monthlyBudgetUsd
     if (overMonthly) {
       const month = day.slice(0, 7)
@@ -216,23 +300,22 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     } else next.monthlyFiredMonth = null
     if (next.lowFired !== alerts.lowFired || next.budgetFiredDate !== alerts.budgetFiredDate || next.monthlyFiredMonth !== alerts.monthlyFiredMonth) {
-      await orca.storage.set('alerts', next as never)
+      await save(KEYS.alerts, next)
     }
+    return { settings, ds }
   }
 
   // The same low-balance threshold as OpenRouter, for a DeepSeek balance in dollars, plus "used up".
-  async function checkDeepSeekAlert(): Promise<void> {
-    const settings = await readSettings()
+  async function checkDeepSeekAlert(settings: Settings, ds: DeepSeekView | null): Promise<void> {
     if (!settings.showDeepseek) return
-    const ds = await deepSeekView()
     if (!ds || ds.authFailed) return
-    const usdBal = ds.balances.find((b) => b.currency === 'USD')
+    const usdBal = usdBalance(ds)
     const empty = ds.available === false
     const low = usdBal != null && settings.lowBalanceUsd > 0 && usdBal.total < settings.lowBalanceUsd
-    const alerts = await load<Alerts>('alerts', EMPTY_ALERTS)
+    const alerts = await load<Alerts>(KEYS.alerts, EMPTY_ALERTS)
     if (empty || low) {
       if (alerts.dsLowFired) return
-      await orca.storage.set('alerts', { ...alerts, dsLowFired: true } as never)
+      await save(KEYS.alerts, { ...alerts, dsLowFired: true })
       if (settings.notifications) {
         await notify({
           title: empty ? 'DeepSeek balance used up' : 'DeepSeek balance low',
@@ -240,7 +323,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         })
       }
     } else if (alerts.dsLowFired) {
-      await orca.storage.set('alerts', { ...alerts, dsLowFired: false } as never)
+      await save(KEYS.alerts, { ...alerts, dsLowFired: false })
     }
   }
 
@@ -253,8 +336,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     now: number,
   ): Promise<{ rows: Record<string, DayRow[]>; fetched: Record<string, { usage: number; day: string }> }> {
     const day = utcDay(now)
-    const rows = await load<Record<string, DayRow[]>>('keyRows', {})
-    const fetched = await load<Record<string, { usage: number; day: string }>>('keyFetch', {})
+    const rows = await load<Record<string, DayRow[]>>(KEYS.keyRows, {})
+    const fetched = await load<Record<string, { usage: number; day: string }>>(KEYS.keyFetch, {})
     const live = new Set(keys.map((k) => k.hash))
     for (const h of Object.keys(rows)) if (!live.has(h)) delete rows[h]
     for (const h of Object.keys(fetched)) if (!live.has(h)) delete fetched[h]
@@ -277,17 +360,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function currentReport(range: Range, measure: Measure, settings?: Settings): Promise<Report | null> {
-    const cache = await load<Cache>('cache', EMPTY_CACHE)
+    const cache = await load<Cache>(KEYS.cache, EMPTY_CACHE)
     if (!cache.credits) return null
-    const meta = await load<Meta>('meta', EMPTY_META)
+    const meta = await load<Meta>(KEYS.meta, EMPTY_META)
     settings ??= await readSettings()
-    const agents = await load<Record<string, string>>('keyAgents', {})
+    const agents = await load<Record<string, string>>(KEYS.keyAgents, {})
     const report = buildReport({
-      rows: await load<DayRow[]>('rows', []),
+      rows: await load<DayRow[]>(KEYS.rows, []),
       keys: cache.keys,
-      keyRows: await load<Record<string, DayRow[]>>('keyRows', {}),
+      keyRows: await load<Record<string, DayRow[]>>(KEYS.keyRows, {}),
       credits: cache.credits,
-      snapshots: await load<Snapshot[]>('snapshots', []),
+      snapshots: await load<Snapshot[]>(KEYS.snapshots, []),
       now: Date.now(),
       range,
       measure,
@@ -302,7 +385,6 @@ export default function activate(orca: OrcaWorkerApi): void {
   // Bumped whenever the key is saved or cleared. A refresh that started under an older value is
   // discarded instead of written, so a swapped or removed key never gets the old account's data back.
   let epoch = 0
-  const CACHE_KEYS = ['rows', 'snapshots', 'cache', 'meta', 'keyRows', 'keyFetch', 'keyAgents']
 
   async function wipeCaches(): Promise<void> {
     for (const k of CACHE_KEYS) await orca.storage.delete(k)
@@ -316,15 +398,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!(await orca.secrets.get(DS_KEY))) return { ok: false as const, error: 'No account connected.' }
       try {
         await refreshDeepSeek()
-        await checkAlerts()
-        await checkDeepSeekAlert()
+        const alertState = await checkAlerts()
+        await checkDeepSeekAlert(alertState.settings, alertState.ds)
       } catch (e) {
         orca.log(`post-refresh step failed: ${e instanceof Error ? e.message : 'error'}`)
       }
-      const dsMeta = await load<DsMeta>('dsMeta', { error: null, authFailed: false })
-      return dsMeta.error ? { ok: false as const, error: dsMeta.error } : { ok: true as const }
+      return dsRefreshResult()
     }
-    const meta = await load<Meta>('meta', EMPTY_META)
+    const meta = await load<Meta>(KEYS.meta, EMPTY_META)
     const superseded = (): boolean => epoch !== myEpoch
     const changedMsg: RefreshResult = { ok: false as const, error: 'The key changed during the refresh.' }
     let outcome: RefreshResult
@@ -336,18 +417,18 @@ export default function activate(orca: OrcaWorkerApi): void {
       const keys = normalizeKeys(rawKeys)
       const keyData = await fetchKeyRows(client, keys, now)
       if (superseded()) return changedMsg
-      const rows = pruneRows(mergeDays(await load<DayRow[]>('rows', []), normalizeActivity(rawRows)), now)
-      const snapshots = addSnapshot(await load<Snapshot[]>('snapshots', []), {
+      const rows = pruneRows(mergeDays(await load<DayRow[]>(KEYS.rows, []), normalizeActivity(rawRows)), now)
+      const snapshots = addSnapshot(await load<Snapshot[]>(KEYS.snapshots, []), {
         t: now,
         totalUsage: credits.totalUsage,
         totalCredits: credits.totalCredits,
       })
-      await orca.storage.set('rows', rows as never)
-      await orca.storage.set('snapshots', snapshots as never)
-      await orca.storage.set('cache', { credits, keys } as never)
-      await orca.storage.set('keyRows', keyData.rows as never)
-      await orca.storage.set('keyFetch', keyData.fetched as never)
-      await orca.storage.set('meta', { lastRefreshAt: now, lastError: null, errorSince: null, authFailed: false } as never)
+      await save(KEYS.rows, rows)
+      await save(KEYS.snapshots, snapshots)
+      await save(KEYS.cache, { credits, keys })
+      await save(KEYS.keyRows, keyData.rows)
+      await save(KEYS.keyFetch, keyData.fetched)
+      await save(KEYS.meta, { lastRefreshAt: now, lastError: null, errorSince: null, authFailed: false })
       // The key changed while we were writing: take it all back rather than leave the old account's data.
       if (superseded()) {
         await wipeCaches()
@@ -358,21 +439,18 @@ export default function activate(orca: OrcaWorkerApi): void {
       const error = describeError(e)
       orca.log(`refresh failed: ${e instanceof OpenRouterError ? e.code : 'error'}`)
       if (superseded()) return changedMsg
-      await orca.storage.set(
-        'meta',
-        { ...meta, lastError: error, errorSince: meta.errorSince ?? Date.now(), authFailed: isAuthProblem(e) } as never,
-      )
+      await save(KEYS.meta, { ...meta, lastError: error, errorSince: meta.errorSince ?? Date.now(), authFailed: isAuthProblem(e) })
       outcome = { ok: false as const, error }
     }
     // Side effects can fail (notifications, status bar) without making the refresh itself a failure.
     try {
-      if (outcome.ok && (await orca.storage.get(KEY_LABEL)) == null) {
+      if (outcome.ok && (await orca.storage.get(KEYS.keyLabel)) == null) {
         const label = await getKeyMeta(createClient({ key })).catch(() => null)
-        if (label) await orca.storage.set(KEY_LABEL, label.label as never)
+        if (label) await save(KEYS.keyLabel, label.label)
       }
       await refreshDeepSeek()
-      await checkAlerts()
-      await checkDeepSeekAlert()
+      const alertState = await checkAlerts()
+      await checkDeepSeekAlert(alertState.settings, alertState.ds)
     } catch (e) {
       orca.log(`post-refresh step failed: ${e instanceof Error ? e.message : 'error'}`)
     }
@@ -419,8 +497,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   // ---- optional Claude Code and Codex usage: read from their session files on this machine, each only when asked for ----
-  const AGENT_STORE = 'agentState'
-  const agentsOn = (s: Settings): AgentKind[] => AGENT_KINDS.filter((k) => s[`${k}Usage` as keyof Settings] === true)
+  const agentsOn = (s: Settings): AgentKind[] => AGENT_KINDS.filter((k) => s[`${k}Usage`] === true)
   // One load, shared by whoever asks first: two loads in flight would each make their own state.
   let agentLoad: Promise<AgentState> | null = null
   let agentScan: Promise<void> | null = null
@@ -436,11 +513,11 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // Orca keeps a value up to 256 KB, so the state is saved in pieces: agentState says how many, agentState.0, .1, ... hold them.
   async function readAgentStore(): Promise<AgentState | null> {
-    const head = (await orca.storage.get(AGENT_STORE)) as { parts?: unknown } | null
+    const head = (await orca.storage.get(KEYS.agentState)) as { parts?: unknown } | null
     if (!head || typeof head.parts !== 'number') return null
     const parts: string[] = []
     for (let i = 0; i < head.parts; i++) {
-      const part = await orca.storage.get(`${AGENT_STORE}.${i}`)
+      const part = await orca.storage.get(`${KEYS.agentState}.${i}` as AgentPartKey)
       if (typeof part !== 'string') return null
       parts.push(part)
     }
@@ -448,18 +525,18 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function writeAgentStore(st: AgentState): Promise<void> {
-    const before = (await orca.storage.get(AGENT_STORE)) as { parts?: unknown } | null
+    const before = (await orca.storage.get(KEYS.agentState)) as { parts?: unknown } | null
     const parts = packState(st)
-    for (let i = 0; i < parts.length; i++) await orca.storage.set(`${AGENT_STORE}.${i}`, parts[i] as never)
-    await orca.storage.set(AGENT_STORE, { parts: parts.length } as never)
+    for (let i = 0; i < parts.length; i++) await save(`${KEYS.agentState}.${i}` as AgentPartKey, parts[i])
+    await save(KEYS.agentState, { parts: parts.length })
     // A state that shrank leaves pieces behind.
-    for (let i = parts.length; i < (typeof before?.parts === 'number' ? before.parts : 0); i++) await orca.storage.delete(`${AGENT_STORE}.${i}`)
+    for (let i = parts.length; i < (typeof before?.parts === 'number' ? before.parts : 0); i++) await orca.storage.delete(`${KEYS.agentState}.${i}` as AgentPartKey)
   }
 
   async function clearAgentStore(): Promise<void> {
-    const head = (await orca.storage.get(AGENT_STORE)) as { parts?: unknown } | null
-    for (let i = 0; i < (typeof head?.parts === 'number' ? head.parts : 0); i++) await orca.storage.delete(`${AGENT_STORE}.${i}`)
-    await orca.storage.delete(AGENT_STORE)
+    const head = (await orca.storage.get(KEYS.agentState)) as { parts?: unknown } | null
+    for (let i = 0; i < (typeof head?.parts === 'number' ? head.parts : 0); i++) await orca.storage.delete(`${KEYS.agentState}.${i}` as AgentPartKey)
+    await orca.storage.delete(KEYS.agentState)
   }
 
   function loadAgentState(): Promise<AgentState> {
@@ -482,7 +559,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const epoch = agentEpoch
     let savedAt = 0
-    const save = async (st: AgentState, force: boolean): Promise<void> => {
+    const saveScan = async (st: AgentState, force: boolean): Promise<void> => {
       if (epoch !== agentEpoch) return
       // A long first read saves now and then, not after every batch of files.
       if (!force && Date.now() - savedAt < 10_000) return
@@ -504,7 +581,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             agentProgress = { done, total }
             // An agent turned off while this runs must not be saved with what this scan read for it.
             await dropOffAgents(st)
-            await save(st, false)
+            await saveScan(st, false)
             orca.panels.post('agents.changed', { at: Date.now() })
           },
         })
@@ -516,13 +593,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       // A long first read is worth a line in the log, so a slow one can be told from a stuck one.
       if (Date.now() - began > 5000) orca.log(`read the session files in ${Math.round((Date.now() - began) / 1000)}s`)
       await dropOffAgents(st)
-      await save(st, true)
+      await saveScan(st, true)
       orca.panels.post('agents.changed', { at: Date.now() })
     })().finally(() => {
       agentScan = null
       // Claude's and OpenCode's limits are asked for apart from the files, so a question waiting on the Keychain never holds up the read.
-      detach(refreshClaudeLimits(false))
-      detach(refreshGo(false))
+      refreshLimits(false)
       if (agentAgain) {
         agentAgain = false
         detach(runAgentScan())
@@ -532,71 +608,109 @@ export default function activate(orca: OrcaWorkerApi): void {
     return run
   }
 
-  // Claude's own limits, asked of Anthropic only while the person has said so. Held in memory: nothing about them is saved.
-  let claudeReal: ClaudeLimits | null = null
-  let claudeLimitsError: string | null = null
-  let claudeLimitsTried = 0
-  let claudeLimitsBusy: Promise<void> | null = null
-  const limitsOn = (s: Settings): boolean => s.claudeUsage
+  // ---- one state machine behind the two on-demand limits readers ----
+  type RefreshOutcome<T> = { ok: true; value: T } | { ok: false; error: string; none?: boolean }
+  interface Refresher<T> {
+    /** Read now, unless a read is already in flight or one was tried in the last four minutes; `force` skips the throttle. */
+    refresh(force: boolean): Promise<void>
+    /** Forget what was read and when it was last tried (used when its agent is switched off). */
+    forget(): void
+    readonly value: T | null
+    readonly error: string | null
+    /** The last read found nothing to read at all; that is not an error. */
+    readonly none: boolean
+  }
 
-  function refreshClaudeLimits(force: boolean): Promise<void> {
-    if (claudeLimitsBusy) return claudeLimitsBusy
-    const run = (async () => {
-      if (!limitsOn(await readSettings())) return
-      // Ask at most every few minutes, unless the person asked now.
-      if (!force && Date.now() - claudeLimitsTried < 4 * 60_000) return
-      claudeLimitsTried = Date.now()
+  /**
+   * The machine Claude's and OpenCode Go's limits share: one read in flight at a time, a four-minute throttle,
+   * the settings gate before the request and again after it (the switch can flip while the answer is out), a
+   * failure kept as a plain-English message, and a panel event when the answer lands. Nothing is saved.
+   */
+  function makeRefresher<T>(spec: {
+    enabled: (s: Settings) => boolean
+    fetch: () => Promise<RefreshOutcome<T>>
+    /** Keep the last good value when a read fails (Claude's worked-out windows stay) or drop it (Go shows nothing stale). */
+    keepValueOnError: boolean
+    errorMessage: string
+  }): Refresher<T> {
+    let value: T | null = null
+    let error: string | null = null
+    let none = false
+    let tried = 0
+    let busy: Promise<void> | null = null
+    return {
+      refresh(force: boolean): Promise<void> {
+        if (busy) return busy
+        const run = (async () => {
+          if (!spec.enabled(await readSettings())) return
+          // Ask at most every few minutes, unless the person asked now.
+          if (!force && Date.now() - tried < 4 * 60_000) return
+          tried = Date.now()
+          const r = await spec.fetch()
+          // The answer may have come after the switch was turned off.
+          if (!spec.enabled(await readSettings())) return
+          if (r.ok) {
+            value = r.value
+            error = null
+            none = false
+          } else {
+            if (!spec.keepValueOnError) value = null
+            error = r.none === true ? null : r.error
+            none = r.none === true
+          }
+          orca.panels.post('agents.changed', { at: Date.now() })
+        })().catch(() => { error = spec.errorMessage }).finally(() => { busy = null })
+        busy = run
+        return run
+      },
+      forget(): void {
+        value = null
+        error = null
+        none = false
+        tried = 0
+      },
+      get value() { return value },
+      get error() { return error },
+      get none() { return none },
+    }
+  }
+
+  // Claude's own limits, asked of Anthropic only while the person has said so.
+  const claudeLimits = makeRefresher<ClaudeLimits>({
+    enabled: (s) => s.claudeUsage,
+    keepValueOnError: true,
+    errorMessage: "Couldn't read Claude's limits.",
+    fetch: async () => {
       const r = await fetchClaudeLimits({ now: Date.now() })
-      // The answer may have come after the switch was turned off.
-      if (!limitsOn(await readSettings())) return
-      if (r.ok) { claudeReal = r.limits; claudeLimitsError = null } else claudeLimitsError = r.error
-      orca.panels.post('agents.changed', { at: Date.now() })
-    })().catch(() => { claudeLimitsError = "Couldn't read Claude's limits." }).finally(() => { claudeLimitsBusy = null })
-    claudeLimitsBusy = run
-    return run
-  }
+      return r.ok ? { ok: true as const, value: r.limits } : { ok: false as const, error: r.error }
+    },
+  })
 
-  // OpenCode Go's limits, asked of OpenCode with the sign-in OpenCode keeps on this machine, the way Claude's are. Held in memory only.
-  let goUsage: GoUsage | null = null
-  let goError: string | null = null
-  let goNone = false
-  let goTried = 0
-  let goBusy: Promise<void> | null = null
-
-  function refreshGo(force: boolean): Promise<void> {
-    if (goBusy) return goBusy
-    const run = (async () => {
-      if (!(await readSettings()).opencodeUsage) return
-      if (!force && Date.now() - goTried < 4 * 60_000) return
-      goTried = Date.now()
+  // OpenCode Go's limits, asked of OpenCode with the sign-in OpenCode keeps on this machine, the way Claude's are.
+  const goLimits = makeRefresher<GoUsage>({
+    enabled: (s) => s.opencodeUsage,
+    keepValueOnError: false,
+    errorMessage: "Couldn't read your OpenCode Go limits.",
+    fetch: async () => {
       const login = await readOpenCodeLogin(agentRoots().opencode, Date.now())
-      let error: string | null = null
-      let none = false
-      if (!login.ok) { error = login.error; none = login.none } else {
-        const r = await fetchGoUsage(login.login.token, Date.now())
-        if (r.ok) { goUsage = r.usage } else { error = r.error; none = r.error.includes('no Go subscription') }
-      }
-      if (!(await readSettings()).opencodeUsage) return
-      if (error) goUsage = null
-      goError = none ? null : error
-      goNone = none
-      orca.panels.post('agents.changed', { at: Date.now() })
-    })().catch(() => { goError = "Couldn't read your OpenCode Go limits." }).finally(() => { goBusy = null })
-    goBusy = run
-    return run
+      if (!login.ok) return { ok: false as const, error: login.error, none: login.none }
+      const r = await fetchGoUsage(login.login.token, Date.now())
+      return r.ok ? { ok: true as const, value: r.usage } : { ok: false as const, error: r.error, none: r.error.includes('no Go subscription') }
+    },
+  })
+
+  /** Ask for whichever limits are on; each refresher gates itself on its own setting. */
+  const refreshLimits = (force: boolean): void => {
+    detach(claudeLimits.refresh(force))
+    detach(goLimits.refresh(force))
   }
 
-  function forgetGo(): void {
-    goUsage = null
-    goError = null
-    goNone = false
-    goTried = 0
-  }
-
-  function forgetClaudeLimits(): void {
-    claudeReal = null
-    claudeLimitsError = null
-    claudeLimitsTried = 0
+  /** A setting change: forget the limits of an agent that went off, ask for those that are on. */
+  const syncLimits = (settings: Settings): void => {
+    if (settings.claudeUsage) detach(claudeLimits.refresh(false))
+    else claudeLimits.forget()
+    if (settings.opencodeUsage) detach(goLimits.refresh(false))
+    else goLimits.forget()
   }
 
   async function rescheduleAgents(minutes: number): Promise<void> {
@@ -611,6 +725,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   // Turning one on reads its files; turning one off forgets everything read from them; with both off nothing is kept at all.
   async function applyAgentSettings(): Promise<void> {
     const settings = await readSettings()
+    // Forget the limits of an agent that went off, ask for those that are on (with every agent off, both are forgotten).
+    syncLimits(settings)
     if (agentsOn(settings).length === 0) {
       agentEpoch++
       agentLoad = null
@@ -619,14 +735,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       agentAgain = false
       if (agentTimer) clearInterval(agentTimer)
       agentTimer = null
-      forgetClaudeLimits()
-      forgetGo()
       await clearAgentStore()
     } else {
-      if (!limitsOn(settings)) forgetClaudeLimits()
-      else detach(refreshClaudeLimits(false))
-      if (!settings.opencodeUsage) forgetGo()
-      else detach(refreshGo(false))
       const st = await loadAgentState()
       if (await dropOffAgents(st)) await writeAgentStore(st)
       detach(runAgentScan(true))
@@ -640,27 +750,47 @@ export default function activate(orca: OrcaWorkerApi): void {
     const on = agentsOn(settings)
     const enabled = Object.fromEntries(AGENT_KINDS.map((k) => [k, on.includes(k)])) as Record<AgentKind, boolean>
     const present = await presentKinds(agentRoots())
-    const limitsError = limitsOn(settings) ? claudeLimitsError : null
-    const go = { error: settings.opencodeUsage ? goError : null, none: settings.opencodeUsage && goNone }
+    const limitsError = settings.claudeUsage ? claudeLimits.error : null
+    const go = { error: settings.opencodeUsage ? goLimits.error : null, none: settings.opencodeUsage && goLimits.none }
     const notes = { ...agentNotes }
     if (!on.length) return { enabled, present, scanning: null, scannedAt: null, error: null, agents: [], limitsError, go, notes }
     const st = await loadAgentState()
     const now = Date.now()
-    const view = (k: AgentKind) => agentView(st, k, now, k === 'claude' ? claudeReal : null, k === 'opencode' && goUsage && settings.opencodeUsage ? goWindows(goUsage, now) : undefined)
+    const goUsage = goLimits.value
+    const view = (k: AgentKind) =>
+      agentView(st, k, now, k === 'claude' ? claudeLimits.value : null, k === 'opencode' && goUsage && settings.opencodeUsage ? goWindows(goUsage, now) : undefined)
     return { enabled, present, scanning: agentScan ? agentProgress ?? { done: 0, total: 0 } : null, scannedAt: st.scannedAt, error: agentError, agents: on.map(view), limitsError, go, notes }
   })
 
   orca.panels.handle('agents.scan', async () => {
     const settings = await readSettings()
     if (agentsOn(settings).length) detach(runAgentScan())
-    if (limitsOn(settings)) detach(refreshClaudeLimits(true))
-    if (settings.opencodeUsage) detach(refreshGo(true))
+    refreshLimits(true)
     return { ok: true as const }
   })
 
   // ---- optional DeepSeek account: balance only; its failures never fail the OpenRouter refresh ----
   type DsMeta = { error: string | null; authFailed: boolean }
   let dsEpoch = 0
+
+  /**
+   * Writes one balance reading and everything worked out from it: the balance, its snapshots, the daily
+   * records folded from them and the cleared error. `before` is null for a fresh account (a key just
+   * saved); otherwise it is the readings already kept. The caller checks the epoch before calling.
+   */
+  async function persistAccount(account: DeepSeekAccount, now: number, before: DeepSeekSnapshot[] | null): Promise<void> {
+    const snapshots = addSnapshots(before ?? [], account, now)
+    let days: DsDays
+    if (before === null) days = daysFromSnapshots(snapshots)
+    else {
+      days = (await orca.storage.get(KEYS.dsDays)) == null ? daysFromSnapshots(before) : await load<DsDays>(KEYS.dsDays, {})
+      for (const b of account.balances) days = addToDays(days, [...before].reverse().find((s) => s.currency === b.currency), { t: now, currency: b.currency, total: b.total })
+    }
+    await save(KEYS.dsCache, { ...account, at: now })
+    await save(KEYS.dsSnapshots, snapshots)
+    await save(KEYS.dsDays, days)
+    await save(KEYS.dsMeta, { error: null, authFailed: false })
+  }
 
   async function refreshDeepSeek(): Promise<void> {
     const key = await orca.secrets.get(DS_KEY)
@@ -670,35 +800,37 @@ export default function activate(orca: OrcaWorkerApi): void {
       const account = await getBalance(key)
       if (mine !== dsEpoch) return
       const now = Date.now()
-      const before = await load<DeepSeekSnapshot[]>('dsSnapshots', [])
-      let days = (await orca.storage.get('dsDays')) == null ? daysFromSnapshots(before) : await load<DsDays>('dsDays', {})
-      for (const b of account.balances) days = addToDays(days, [...before].reverse().find((s) => s.currency === b.currency), { t: now, currency: b.currency, total: b.total })
-      await orca.storage.set('dsCache', { ...account, at: now } as never)
-      await orca.storage.set('dsSnapshots', addSnapshots(before, account, now) as never)
-      await orca.storage.set('dsDays', days as never)
-      await orca.storage.set('dsMeta', { error: null, authFailed: false } as never)
+      const before = await load<DeepSeekSnapshot[]>(KEYS.dsSnapshots, [])
+      await persistAccount(account, now, before)
     } catch (e) {
       if (mine !== dsEpoch) return
       orca.log(`deepseek refresh failed: ${e instanceof DeepSeekError ? e.code : 'error'}`)
-      await orca.storage.set('dsMeta', { error: describeDeepSeekError(e), authFailed: e instanceof DeepSeekError && e.code === 'unauthorized' } as never)
+      await save(KEYS.dsMeta, { error: describeDeepSeekError(e), authFailed: e instanceof DeepSeekError && e.code === 'unauthorized' })
     }
+  }
+
+  /** What the last DeepSeek read left behind, in the result shape the refresh and the connection test answer with. */
+  async function dsRefreshResult(): Promise<RefreshResult> {
+    const meta = await load<DsMeta>(KEYS.dsMeta, { error: null, authFailed: false })
+    return meta.error ? { ok: false as const, error: meta.error } : { ok: true as const }
   }
 
   async function deepSeekView(): Promise<DeepSeekView | null> {
     if (!(await orca.secrets.get(DS_KEY))) return null
-    const cache = await load<(DeepSeekAccount & { at: number }) | null>('dsCache', null)
-    const snaps = await load<DeepSeekSnapshot[]>('dsSnapshots', [])
-    const meta = await load<DsMeta>('dsMeta', { error: null, authFailed: false })
+    const cache = await load<(DeepSeekAccount & { at: number }) | null>(KEYS.dsCache, null)
+    const snaps = await load<DeepSeekSnapshot[]>(KEYS.dsSnapshots, [])
+    const meta = await load<DsMeta>(KEYS.dsMeta, { error: null, authFailed: false })
     const now = Date.now()
     // Accounts tracked before daily records existed get them rebuilt from the readings kept.
-    const days = (await orca.storage.get('dsDays')) == null ? daysFromSnapshots(snaps) : await load<DsDays>('dsDays', {})
+    const days = (await orca.storage.get(KEYS.dsDays)) == null ? daysFromSnapshots(snaps) : await load<DsDays>(KEYS.dsDays, {})
     return {
-      label: await load<string>('dsLabel', 'DeepSeek key'),
+      label: await load<string>(KEYS.dsLabel, 'DeepSeek key'),
       available: cache ? cache.available : null,
       balances: (cache?.balances ?? []).map((b) => {
-        const burn = burnPerDay(snaps, b.currency, now)
-        const midnight = Date.parse(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z')
-        return { ...b, burnPerDay: burn, daysLeft: burn && burn > 0 ? b.total / burn : null, spentToday: spentSince(snaps, b.currency, midnight), history: balanceHistory(snaps, b.currency), stats: dsStats(days, b.currency, now, b.total, burn, burn && burn > 0 ? b.total / burn : null) }
+        // One filter and sort of the readings gives all three extras for this balance.
+        const extras = balanceExtras(snaps, b.currency, now)
+        const daysLeft = extras.burnPerDay && extras.burnPerDay > 0 ? b.total / extras.burnPerDay : null
+        return { ...b, burnPerDay: extras.burnPerDay, daysLeft, spentToday: extras.spentToday, history: extras.history, stats: dsStats(days, b.currency, now, b.total, extras.burnPerDay, daysLeft) }
       }),
       updatedAt: cache ? cache.at : null,
       error: meta.error,
@@ -722,11 +854,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orca.secrets.set(DS_KEY, key)
     const now = Date.now()
     const label = maskKey(key)
-    await orca.storage.set('dsLabel', label as never)
-    await orca.storage.set('dsCache', { ...account, at: now } as never)
-    await orca.storage.set('dsSnapshots', addSnapshots([], account, now) as never)
-    await orca.storage.set('dsDays', daysFromSnapshots(account.balances.map((b) => ({ t: now, currency: b.currency, total: b.total }))) as never)
-    await orca.storage.set('dsMeta', { error: null, authFailed: false } as never)
+    await save(KEYS.dsLabel, label)
+    await persistAccount(account, now, null)
     orca.panels.post('report.changed', { at: now })
     return { ok: true as const, label }
   })
@@ -734,8 +863,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('deepseek.test', async () => {
     if (!(await orca.secrets.get(DS_KEY))) return { ok: false as const, error: 'No DeepSeek key saved.' }
     await refreshDeepSeek()
-    const meta = await load<DsMeta>('dsMeta', { error: null, authFailed: false })
-    return meta.error ? { ok: false as const, error: meta.error } : { ok: true as const }
+    return dsRefreshResult()
   })
 
   orca.panels.handle('deepseek.clear', async () => {
@@ -781,10 +909,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     // A different key may belong to another account: its numbers must not mix with the old ones.
     if (previous !== null && previous !== mgmt) {
       await wipeCaches()
-      await orca.storage.delete('alerts')
+      await orca.storage.delete(KEYS.alerts)
     }
-    await orca.storage.set(KEY_LABEL, verified.label as never)
-    await orca.storage.set('meta', EMPTY_META as never)
+    await save(KEYS.keyLabel, verified.label)
+    await save(KEYS.meta, EMPTY_META)
     await refresh()
     await reschedule()
     return verified
@@ -794,7 +922,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const key = await orca.secrets.get(MGMT_KEY)
     if (!key) return { ok: false as const, error: 'No management key configured.' }
     const verified = await verifyKey(key)
-    if (verified.ok) await orca.storage.set(KEY_LABEL, verified.label as never)
+    if (verified.ok) await save(KEYS.keyLabel, verified.label)
     return verified
   })
 
@@ -802,7 +930,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     epoch++
     await orca.secrets.delete(MGMT_KEY)
     await wipeCaches()
-    for (const k of ['alerts', KEY_LABEL]) await orca.storage.delete(k)
+    for (const k of [KEYS.alerts, KEYS.keyLabel] as const) await orca.storage.delete(k)
     await postStatus()
     orca.panels.post('report.changed', { at: Date.now() })
     return { ok: true as const }
@@ -813,32 +941,21 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function applySettings(patch: Partial<Settings>): Promise<Settings> {
     const current = await readSettings()
     const next: Settings = { ...current }
-    if (patch.refreshMinutes !== undefined) next.refreshMinutes = Math.round(clampNumber(patch.refreshMinutes, 1, 120, next.refreshMinutes))
-    if (patch.lowBalanceUsd !== undefined) next.lowBalanceUsd = clampNumber(patch.lowBalanceUsd, 0, 1_000_000, next.lowBalanceUsd)
-    if (patch.dailyBudgetUsd !== undefined) next.dailyBudgetUsd = clampNumber(patch.dailyBudgetUsd, 0, 1_000_000, next.dailyBudgetUsd)
-    if (patch.monthlyBudgetUsd !== undefined) next.monthlyBudgetUsd = clampNumber(patch.monthlyBudgetUsd, 0, 1_000_000, next.monthlyBudgetUsd)
-    if (typeof patch.notifications === 'boolean') next.notifications = patch.notifications
-    if (typeof patch.includeByok === 'boolean') next.includeByok = patch.includeByok
-    if (patch.bannerStyle !== undefined && BANNER_STYLES.includes(patch.bannerStyle)) next.bannerStyle = patch.bannerStyle
-    if (patch.bannerColor !== undefined && BANNER_COLORS.includes(patch.bannerColor)) next.bannerColor = patch.bannerColor
-    if (typeof patch.bannerVivid === 'boolean') next.bannerVivid = patch.bannerVivid
-    if (typeof patch.claudeUsage === 'boolean') next.claudeUsage = patch.claudeUsage
-    if (typeof patch.codexUsage === 'boolean') next.codexUsage = patch.codexUsage
-    if (typeof patch.opencodeUsage === 'boolean') next.opencodeUsage = patch.opencodeUsage
-    if (typeof patch.ompUsage === 'boolean') next.ompUsage = patch.ompUsage
-    if (typeof patch.showOpenrouter === 'boolean') next.showOpenrouter = patch.showOpenrouter
-    if (typeof patch.showDeepseek === 'boolean') next.showDeepseek = patch.showDeepseek
+    for (const k of NUMBER_SETTING_KEYS) applyNumberSetting(next, k, patch[k])
+    for (const k of BOOL_SETTINGS) applyBoolSetting(next, k, patch[k])
+    for (const k of ENUM_SETTING_KEYS) applyEnumSetting(next, k, patch[k])
+    for (const k of AGENT_USAGE_KEYS) if (typeof patch[k] === 'boolean') next[k] = patch[k]
     const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => next[k] !== current[k])
     for (const k of changed) await orca.settings.set(k, next[k])
     // Alerts re-arm only when a threshold they depend on changed.
-    if (changed.some((k) => ['lowBalanceUsd', 'dailyBudgetUsd', 'monthlyBudgetUsd'].includes(k))) {
-      const alerts = await load<Alerts>('alerts', EMPTY_ALERTS)
+    if (changed.some((k) => ALERT_REARM_KEYS.has(k))) {
+      const alerts = await load<Alerts>(KEYS.alerts, EMPTY_ALERTS)
       if (changed.includes('lowBalanceUsd')) { alerts.lowFired = false; alerts.dsLowFired = false }
       if (changed.includes('dailyBudgetUsd')) alerts.budgetFiredDate = null
       if (changed.includes('monthlyBudgetUsd')) alerts.monthlyFiredMonth = null
-      await orca.storage.set('alerts', alerts as never)
+      await save(KEYS.alerts, alerts)
     }
-    if (changed.some((k) => k === 'claudeUsage' || k === 'codexUsage' || k === 'opencodeUsage' || k === 'ompUsage')) await applyAgentSettings()
+    if (changed.some(isAgentSetting)) await applyAgentSettings()
     if (changed.length > 0) {
       if (changed.includes('refreshMinutes')) await reschedule()
       orca.panels.post('report.changed', { at: Date.now() })
@@ -861,18 +978,19 @@ export default function activate(orca: OrcaWorkerApi): void {
       throw Object.assign(new Error('Invalid key.'), { code: 'invalid_params' })
     }
     const label = typeof agent === 'string' ? agent.replace(/\s+/g, ' ').trim().slice(0, 40) : ''
-    const all = await load<Record<string, string>>('keyAgents', {})
+    const all = await load<Record<string, string>>(KEYS.keyAgents, {})
     if (label) all[hash] = label
     else delete all[hash]
-    await orca.storage.set('keyAgents', all as never)
+    await save(KEYS.keyAgents, all)
     orca.panels.post('report.changed', { at: Date.now() })
     return { ok: true as const, agent: label || null }
   })
 
-  orca.panels.handle('report.get', ({ range, measure }) => currentReport(range, measure))
+  // An older panel may still ask for a range or a measure it no longer has; it gets the 30-day, cost one rather than an error.
+  orca.panels.handle('report.get', ({ range, measure }) => currentReport(isRange(range) ? range : '30d', MEASURES.includes(measure) ? measure : 'cost'))
 
   orca.panels.handle('export.csv', async ({ range, kind }) => {
-    if (!['7d', '30d', 'all'].includes(range) || !['daily', 'models', 'keys'].includes(kind)) {
+    if (!isRange(range) || !EXPORT_KINDS.includes(kind)) {
       throw Object.assign(new Error('Invalid export range or kind.'), { code: 'invalid_params' })
     }
     const settings = await readSettings()
@@ -887,7 +1005,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // A change made in Orca's own Settings reaches an open panel the same way one made in the panel does.
     orca.panels.post('settings.changed', { at: Date.now() })
     if (key === 'refreshMinutes') detach(reschedule())
-    else if (key === 'claudeUsage' || key === 'codexUsage' || key === 'opencodeUsage' || key === 'ompUsage') detach(applyAgentSettings())
+    else if (isAgentSetting(key)) detach(applyAgentSettings())
   })
   detach(reschedule())
   // Read the session files on start, if they are being read at all.
@@ -895,12 +1013,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   detach(readSettings().then((s) => {
     if (!agentsOn(s).length) return clearAgentStore()
     // Claude's limits are asked for right away: the first read of a long history can take a minute.
-    detach(refreshClaudeLimits(false))
-    detach(refreshGo(false))
+    refreshLimits(false)
     return runAgentScan()
   }))
   // Refresh on start so the status bar is current, but only when the cache is older than a minute.
-  detach(load<Meta>('meta', EMPTY_META).then(async (meta) => {
+  detach(load<Meta>(KEYS.meta, EMPTY_META).then(async (meta) => {
     if (!(await anyAccount())) return
     // With only DeepSeek there is no OpenRouter refresh time, so read it now.
     if (!(await orca.secrets.get(MGMT_KEY)) || meta.lastRefreshAt === null || Date.now() - meta.lastRefreshAt > 60_000) await refresh()

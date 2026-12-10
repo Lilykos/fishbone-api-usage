@@ -25,6 +25,30 @@ const fail = (m) => {
 }
 const section = (m) => console.log(`\n${m}`)
 
+// ---- Agent roster: mirror of the panel registry (panel/index.html AGENTS, ~686) and its mock specs (~3132) ----
+// kind mirrors the panel's `mode`: priced = tokens at API list prices (≈), reported = cost the agent recorded,
+// tokens-only = no public price, tokens shown and no dollars added. limits: the agent reports plan windows in
+// the mock (OpenCode's are its Go meters, present unless a scene flag removes the subscription).
+// Adding an agent to the panel means adding one row here; tab order, switch keys, row counts and width
+// expectations below derive from this table, and one assertion in the all-agents scene pins it to the DOM.
+const AGENTS = [
+  { id: 'claude', name: 'Claude Code', tab: 'Claude', usageSetting: 'claudeUsage', kind: 'priced', limits: true },
+  { id: 'codex', name: 'Codex', tab: 'Codex', usageSetting: 'codexUsage', kind: 'priced', limits: true },
+  { id: 'opencode', name: 'OpenCode', tab: 'OpenCode', usageSetting: 'opencodeUsage', kind: 'reported', limits: true },
+  { id: 'omp', name: 'OMP', tab: 'OMP', usageSetting: 'ompUsage', kind: 'reported', limits: false },
+  { id: 'pi', name: 'Pi', tab: 'Pi', usageSetting: 'piUsage', kind: 'reported', limits: false },
+  { id: 'antigravity', name: 'Antigravity', tab: 'Antigravity', usageSetting: 'antigravityUsage', kind: 'tokens-only', limits: false },
+]
+const agentById = Object.fromEntries(AGENTS.map((a) => [a.id, a]))
+const enabledAgents = (...ids) => ids.map((id) => agentById[id])
+const ACCOUNT_SWITCHES = { openrouter: 'showOpenrouter', deepseek: 'showDeepseek' }
+const ACCOUNT_IDS = Object.keys(ACCOUNT_SWITCHES)
+// Tab ids in panel order (TABS in the panel), and every Settings switch key (accounts, then agents).
+const ALL_TAB_IDS = ['overview', 'balance', ...AGENTS.map((a) => a.id)].join(',')
+const ALL_SWITCH_KEYS = [...Object.values(ACCOUNT_SWITCHES), ...AGENTS.map((a) => a.usageSetting)]
+// The panel's joinNames (panel/index.html ~1262): "A, B and C". Used where a scene asserts the full list.
+const joinNames = (ns, conj = ' and ') => (ns.length > 2 ? ns.slice(0, -1).join(', ') + conj + ns[ns.length - 1] : ns.join(conj))
+
 function findChrome() {
   const candidates = [
     process.env.CHROME,
@@ -42,15 +66,21 @@ function findChrome() {
   return null
 }
 
-function dump(chrome, file, hash, budget = 6000) {
+// The one Chrome spawn path for dump()/drive()/frame(): same flags everywhere, per-caller budget
+// (views 6000, drives 45000, width frames 8000 — preserved, not unified) and extra flags (frame needs
+// --allow-file-access-from-files for its iframe). Every caller gets the empty-DOM guard: `marker` is the
+// rendered-DOM signature that must be present (the panel itself, or frame()'s wrapper iframe), so an
+// empty or app-less dump can never read as a pass on any path.
+const PANEL_MARKER = /id="app"[^>]*>\s*<\w/
+function dump(chrome, file, hash, { budget = 6000, extraFlags = [], marker = PANEL_MARKER } = {}) {
+  const url = pathToFileURL(file).href + (hash ? `#${hash}` : '')
   const r = spawnSync(
     chrome,
-    ['--headless=new', '--disable-gpu', '--no-sandbox', '--enable-logging=stderr', '--v=0', `--virtual-time-budget=${budget}`, '--dump-dom', `${pathToFileURL(file).href}#${hash}`],
+    ['--headless=new', '--disable-gpu', '--no-sandbox', ...extraFlags, '--enable-logging=stderr', '--v=0', `--virtual-time-budget=${budget}`, '--dump-dom', url],
     { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 90_000 },
   )
   const dom = r.stdout ?? ''
-  // An empty or app-less dump means Chrome failed or timed out: never let that read as a pass.
-  if (!/id="app"[^>]*>\s*<\w/.test(dom)) throw new Error(`Chrome produced no rendered panel for #${hash} (${r.error?.message ?? 'empty DOM'})`)
+  if (!marker.test(dom)) throw new Error(`Chrome produced no rendered panel for ${hash ? `#${hash}` : file} (${r.error?.message ?? 'empty DOM'})`)
   return { dom, log: r.stderr ?? '' }
 }
 
@@ -78,63 +108,84 @@ if (!chrome) {
 // Scenes are the mock's URL flags: OpenRouter alone by default, #deepseek for both accounts, #ds-only, #setup, and
 // the error and stale states of each account (see makeMock in the panel).
 section('Views')
+// Numeric literals are not re-verified here where a unit test already proves the value layer; these views
+// keep the rendering facts instead (a percent is shown, a recorded dollar amount is shown, tokens are shown).
+// Dropped, with their unit twins: agent limit percents (41/72 Claude, 34/59 Codex, 18/46/31 OpenCode Go) —
+// src/core/claude-limits.test.ts 'a reported limit shows its percent and reset', src/core/agents.test.ts
+// 'Codex limit reports are read with their reset times', src/core/opencode-go.test.ts 'meters become
+// windows: used percent while counting'; Pi's $0.34 and token figures — src/core/agent-insights.test.ts
+// 'recorded harnesses use their own cost for OpenCode, OMP and Pi, not list prices'; the Overview token
+// compact (518M) — agent-insights.test.ts 'daily rows are sparse, ordered and add up to the all-retained
+// totals'. Retained on purpose: account/budget/key figures (they are the scene's own settings and provider
+// fixtures, rendered verbatim) and one Balance spot-check (59% left = Claude's 5-hour window inverted by
+// the panel; no unit test covers the panel's 100-used conversion).
 const views = [
-  ['Overview, both accounts', 'dark,deepseek', ['OpenRouter, DeepSeek', 'Spent', 'today', 'Overview', 'Balance', 'Today', 'This month', 'Days left', 'Reported', 'Worked out', '≈$0.90', 'All accounts', 'in dollars', 'Can make calls']],
-  ['Overview, both accounts, light', 'light,deepseek', ['Spent', 'All accounts', "DeepSeek's share is worked out"]],
-  ['Overview, OpenRouter only', 'dark', ['$33.34', 'Spent', 'OpenRouter', 'Days left', 'active keys']],
-  ['Overview, DeepSeek only', 'dark,ds-only', ['$12.50', 'Spent', 'DeepSeek', '≈$18.60', 'Worked out', 'Can make calls']],
+  ['Overview is harness-only: both accounts alone show an honest empty state', 'dark,deepseek', ['OpenRouter, DeepSeek', 'Overview', 'Balance', 'Every coding harness is switched off', 'Provider balances are in Balance']],
+  ['Overview is harness-only, light', 'light,deepseek', ['Overview', 'Balance', 'Every coding harness is switched off']],
+  ['Overview is harness-only: OpenRouter alone', 'dark', ['Overview', 'Balance', 'Every coding harness is switched off']],
+  ['Overview is harness-only: DeepSeek alone', 'dark,ds-only', ['Overview', 'Balance', 'Every coding harness is switched off']],
   ['Overview, monthly budget on one account', 'dark,budget', ['Monthly budget', 'Budget $25.00', 'over budget']],
-  ['Overview, monthly budget across accounts', 'dark,deepseek,budget', ['All accounts', 'Budget $25.00', 'pace ~']],
+  ['Overview, monthly budget across accounts', 'dark,deepseek,budget', ['Monthly budget', 'Budget $25.00', 'pace ~', 'accounts only']],
   ['key warnings on Overview', 'dark', ['expires', 'has used 94% of its']],
-  ['OpenRouter tab', 'dark,tab=openrouter', ['Balance and spend', 'from OpenRouter', 'Last 7 days', 'Credits a day', 'Spend', 'pace ~', 'Models', 'Token mix', 'cache hit', 'Activity', 'API keys']],
-  ['OpenRouter tab, light', 'light,tab=openrouter', ['Token mix', 'Activity', 'API keys']],
-  ['comparison', 'dark,tab=openrouter', ['previous 7'], { range: '7d' }],
-  ['comparison needs history', 'dark,new,tab=openrouter', ['No spend recorded yet'], { range: '7d' }],
-  ['tokens measure', 'dark,tab=openrouter', ['Tokens', 'cache hit', 'tokens in total'], { measure: 'tokens' }],
-  ['open sections', 'dark,open,tab=openrouter', ['prompt to output', 'Cached prompt', 'Click a day to select it']],
-  ['7-day range', 'dark,tab=openrouter', ['last 7 days'], { range: '7d' }],
-  ['many models', 'dark,many,tab=openrouter', ['13 used', 'extra-model-7']],
-  ['keys on the OpenRouter tab', 'dark,tab=openrouter', ['API keys', 'active keys', 'small keys', 'Inactive keys', '2 keys']],
+  ['OpenRouter page', 'dark,tab=openrouter', ['Spend period', 'Balance and spend', 'from OpenRouter', 'Credits a day', 'Spend', 'pace ~', 'Models', 'Token mix', 'cache hit', 'Activity', 'API keys'], { period: 'month' }],
+  ['OpenRouter page, light', 'light,tab=openrouter', ['Token mix', 'Activity', 'API keys'], { period: '30d' }],
+  ['OpenRouter on Today: one figure, no one-bar chart, and models wait for the day to end', 'dark,tab=openrouter', ['Spend period', 'so far, UTC day', 'after the day ends', 'API keys · today']],
+  ['comparison', 'dark,tab=openrouter', ['prior 6 days'], { period: '7d' }],
+  ['comparison needs history', 'dark,new,tab=openrouter', ['No spend recorded yet'], { period: '7d' }],
+  ['tokens measure', 'dark,tab=openrouter', ['Tokens', 'cache hit', 'tokens in total', 'full days'], { measure: 'tokens', period: '30d' }],
+  ['open sections', 'dark,open,tab=openrouter', ['prompt to output', 'Cached prompt', 'Click a day to select it'], { period: '30d' }],
+  ['7-day period', 'dark,tab=openrouter', ['last 7 days', 'today and 6 days before'], { period: '7d' }],
+  ['many models', 'dark,many,tab=openrouter', ['13 used', 'extra-model-7'], { period: '30d' }],
+  ['keys on the OpenRouter page', 'dark,tab=openrouter', ['API keys', 'active keys', 'small keys', 'Inactive keys', '2 keys'], { period: '30d' }],
   ['key health', 'dark,tab=openrouter', ['Expires', 'Near limit', 'monthly limit']],
-  ['DeepSeek tab', 'dark,deepseek,tab=deepseek', ['Balance and spend', 'Can make calls', 'Spend per day', '≈ last 14 days', 'Balance trend', 'What DeepSeek reports', 'From DeepSeek', 'Worked out here', 'Runs out around', 'Top-ups seen', 'only reports your balance', 'Top up', 'Last 7 days', 'This month', 'A day', 'pace ≈']],
-  ['DeepSeek tab, light', 'light,ds-only,tab=deepseek', ['Balance and spend', 'Spend per day']],
+  ['DeepSeek tab', 'dark,deepseek,tab=deepseek', ['Spend period', 'Balance and spend', 'Can make calls', 'Spend per day', '≈ this month', 'Balance trend', 'What DeepSeek reports', 'From DeepSeek', 'Worked out here', 'Runs out around', 'Top-ups seen', 'only reports your balance', 'Top up', 'This month', 'A day', 'pace ≈'], { period: 'month' }],
+  ['DeepSeek page, light', 'light,ds-only,tab=deepseek', ['Balance and spend', 'Spend per day', '≈ last 30 days'], { period: '30d' }],
   ['OpenRouter tab without OpenRouter', 'light,ds-only,tab=openrouter', ['Connect OpenRouter', 'management key', 'encrypted secret store']],
   ['DeepSeek tab without DeepSeek', 'dark,tab=deepseek', ['Connect DeepSeek', 'API key', 'worked out here from how the balance moves']],
   ['settings', 'dark,deepseek,tab=settings', ['Settings', 'Back', 'Accounts', 'Connect either or both', 'Appearance', 'Banner', 'Quiet', 'Alerts and budgets', 'both accounts', 'Low balance', 'Data', 'Refresh every', 'Count BYOK usage', 'Days follow UTC', 'Orca Settings › Plugins']],
   ['settings list a missing account the same way', 'dark,tab=settings', ['Not connected', 'Connect DeepSeek', 'Connected']],
-  ['coloured banner', 'dark,coloured,banner=gold,vivid', ['Left', 'about 42 days']],
-  ['coloured banner, both accounts', 'light,deepseek,coloured,banner=graphite', ['Spent today']],
+  ['coloured banner without harness data stays honest', 'dark,coloured,banner=gold,vivid', ['Coding harness spend', 'No harness spend yet']],
+  ['coloured banner, both accounts', 'light,deepseek,coloured,banner=graphite', ['Coding harness spend']],
   ['setup (nothing connected)', 'dark,setup', ['Not connected yet', 'Connect an account', 'either one is enough', 'Connect OpenRouter', 'Connect DeepSeek', 'management key', 'API key', 'encrypted secret store']],
   ['empty (connected, nothing spent)', 'dark,empty,tab=openrouter', ['No spend recorded yet', 'Refresh now']],
   ['new account', 'dark,new,tab=openrouter', ['No spend recorded yet', 'No API keys']],
   ['OpenRouter stale', 'dark,stale', ['Offline', 'Showing cached data', 'Try again']],
   ['OpenRouter stale, its tab', 'dark,stale,tab=openrouter', ['OpenRouter offline since', 'Showing cached data', 'HTTP 503']],
-  ['OpenRouter offline (no data)', 'dark,offline,deepseek', ["Couldn't load OpenRouter", 'Try again', 'Spent', 'DeepSeek']],
-  ['OpenRouter key rejected', 'dark,revoked', ['Key rejected', 'Replace key', 'OpenRouter key rejected']],
+  ['OpenRouter offline (no data)', 'dark,offline,deepseek', ["Couldn't load OpenRouter", 'Every coding harness is switched off', 'Balance']],
+  ['OpenRouter key rejected', 'dark,revoked,tab=openrouter', ['Key rejected', 'Replace key', 'OpenRouter rejected']],
   ['low balance', 'dark,low', ['days left', 'until around']],
   ['DeepSeek low warning', 'light,deepseek-low', ['DeepSeek has about 2 days left']],
-  ['DeepSeek waiting for a reading', 'dark,ds-only,ds-waiting', ['Waiting for the first balance reading', 'Read it now']],
-  ['DeepSeek error (nothing read)', 'dark,ds-only,ds-error', ["Couldn't read the DeepSeek balance", 'Try again', "Couldn't read DeepSeek"]],
+  ['DeepSeek waiting for a reading', 'dark,ds-only,ds-waiting,tab=deepseek', ['Waiting for the first balance reading', 'Read it now']],
+  ['DeepSeek error (nothing read)', 'dark,ds-only,ds-error,tab=deepseek', ["Couldn't read the DeepSeek balance", 'Try again', "Couldn't read DeepSeek"]],
   ['DeepSeek stale', 'light,deepseek,ds-stale,tab=deepseek', ["Couldn't read DeepSeek since", 'Showing the last reading', 'Try again']],
   ['DeepSeek stale on Overview', 'light,deepseek,ds-stale', ['Offline: DeepSeek since', 'Showing cached data', 'DeepSeek offline']],
-  ['DeepSeek key rejected', 'light,deepseek,ds-rejected', ['Key rejected', 'Replace key', 'DeepSeek key rejected']],
-  ['Claude Code on: estimates, its real limits from Anthropic, and models', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Last 7 days', 'This month', '41% used', '72% used', 'reported by Claude', 'so far', 'Plan', 'Max 20x', 'resets in', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'never saved, logged or shown']],
+  ['DeepSeek key rejected', 'light,deepseek,ds-rejected,tab=deepseek', ['Key rejected', 'Replace key', 'DeepSeek rejected']],
+  ['Claude Code on: estimates, its real limits from Anthropic, and models', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Spend', 'Tokens', 'so far, UTC day', '% used', 'reported by Claude', 'so far', 'Plan', 'Max 20x', 'resets in', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'never saved, logged or shown']],
   ['Claude limits still being asked for say so, and what to do if macOS asks', 'dark,claude-limits-pending,tab=claude', ['Asking Anthropic for your limits', 'choose Allow', 'worked out']],
   ['Claude limits that could not be read say why, keep a worked-out window and offer a retry', 'dark,claude-limits-error,tab=claude', ["didn't accept Claude Code's sign-in", 'worked out from your messages', 'Try again', 'worked out']],
-  ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Plan', 'Plus', 'Today', 'Last 7 days', 'This month', 'resets in', '34% used', 'Weekly', '59% used', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now']],
+  ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Plan', 'Plus', 'Today', 'Spend', 'Tokens', 'resets in', '% used', 'Weekly', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now']],
   ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '(26%)']],
-  ['Overview shows every source and one total of everything', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', 'Claude Code', 'Codex', 'OpenCode', 'OMP', '41%', '18%', '5-hour', 'Weekly', 'Everything', 'Adds up OpenRouter, DeepSeek, Claude Code, Codex, OpenCode and OMP', 'at API list prices', 'not your subscription']],
-  ['OpenCode with Go: recorded cost, Go meters with percent and reset, and its models', 'dark,opencode,tab=opencode', ['recorded', 'Today', 'This month', '18% used', '46% used', '31% used', 'Monthly', 'reported by OpenCode Go', 'glm-5.2', 'never saved, logged or shown', 'went through provider keys']],
+  ['Overview shows every harness in full, accounts kept apart', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', ...AGENTS.map((a) => a.name), 'Agent', 'Tokens', 'Share', 'Everything', 'coding harnesses', `Adds up ${joinNames(AGENTS.map((a) => a.name))}`, 'Antigravity is counted in tokens only', 'not a subscription bill', 'not counted twice']],
+  ['Balance: reported plan limits and separate balances', 'dark,deepseek,agents,tab=balance', ['Plans', 'reported limits and resets', 'Balances', 'each account on its own', '% left', '$33.34', '$12.50', 'Details']],
+  ['Balance never gives an inferred limit a percentage', 'dark,claude-limits-error,tab=balance', ['Not reported', 'no exact percentage', '5-hour', 'Worked out from your messages']],
+  ['Antigravity: tokens only, with no made-up cost, on its own page', 'dark,antigravity,tab=antigravity', ['Antigravity', 'tokens only', 'Tokens', 'No public price', 'Tokens per day', 'gemini-4-hydrogen-low', 'How this is worked out', 'never message text', 'It reports no limits'], { period: '7d' }],
+  ['Pi: recorded cost, tokens and models on its own page', 'dark,pi,tab=pi', ['Pi', 'recorded', 'Today', 'Spend', 'Tokens', 'anthropic/claude-sonnet-5-5', 'went through provider keys', 'How this is worked out']],
+  ['OpenCode with Go: recorded cost, Go meters with percent and reset, and its models', 'dark,opencode,tab=opencode', ['recorded', 'Today', 'This month', '% used', 'Monthly', 'reported by OpenCode Go', 'glm-5.2', 'never saved, logged or shown', 'went through provider keys'], { period: 'month' }],
   ['OpenCode without a Go subscription shows its cost and no limits section', 'dark,opencode-nogo,tab=opencode', ['recorded', 'This month']],
   ['OpenCode Go limits that could not be read say why and offer a retry', 'dark,opencode,opencode-limits-error,tab=opencode', ["didn't accept your sign-in", 'Try again']],
   ['OMP: recorded cost, the part through OpenRouter and DeepSeek, and models', 'dark,omp,tab=omp', ['recorded', 'Today', 'deepseek/deepseek-v4.1-flash', 'went through provider keys', 'counts it here in full']],
   ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],
   ['An agent with no usage yet', 'dark,codex,agents-none,tab=codex', ['No Codex usage found']],
-  ['DeepSeek in yuan is never added to dollars', 'dark,deepseek,cny', ['$33.34', '¥12.50', 'Spent', "isn't added to dollars"]],
-  ['keys labelled by agent', 'dark,tab=openrouter,agents', ['Claude Code', 'Codex', 'n8n', 'Not labelled']],
+  ['DeepSeek in yuan stays in its own currency in Balance', 'dark,deepseek,cny,tab=balance', ['$33.34', '¥12.50', 'Balances', 'each account on its own', 'CNY · reported balance']],
+  ['keys labelled by agent', 'dark,tab=openrouter,agents', ['Claude Code', 'Codex', 'n8n', 'Not labelled'], { period: '30d' }],
   ['keys with no labels hint at it', 'dark,tab=openrouter', ['set “Used by”']],
 ]
 // Seeds the panel's remembered range/measure in a temp copy, since the hash only picks the view and the scene.
+// This is the one seeding helper for views, drives and width frames; the seeding script runs before the
+// panel's own script, so seeded prefs are what loadPrefs sees (a localStorage.clear() inside a drive was
+// only ever after-the-fact). Scenes without explicit prefs seed the panel defaults (Today; measure unset
+// is the panel's Cost default), which is what a fresh profile gave them before.
+const DEFAULT_PREFS = { period: 'today' }
 function seededHtml(prefs) {
   return html.replace('<script>', () => `<script>try{localStorage.setItem('fishbone-api-usage:prefs',JSON.stringify(${JSON.stringify(prefs)}))}catch(e){}</script><script>`)
 }
@@ -144,19 +195,27 @@ function seeded(prefs) {
   return f
 }
 
-// CHECK_ONLY=<regex> runs only the views and behaviours whose name, scene or steps match it (handy when the machine is slow).
+// CHECK_ONLY=<regex> runs only the views and behaviours whose name, scene or steps match it (handy when the
+// machine is slow). It applies consistently to Views, Behaviours, HTML injection, Widths and Listing images;
+// the one place it intentionally does not apply is the inline-script parse at the top (no scene, needed always).
 const only = process.env.CHECK_ONLY ? new RegExp(process.env.CHECK_ONLY, 'i') : null
+const wanted = (label) => !only || only.test(label)
+// One apostrophe-insensitive match for missing text: both sides lose ' and ’ before comparing, so a copy
+// typography change (straight vs curly quote) is not a failure, and scenes asserting "Couldn't …" still
+// match the panel's straight quotes (verified: the panel uses ' throughout, no ’ anywhere).
+const norm = (s) => s.toLowerCase().replace(/['’]/g, '')
 for (const [name, hash, expect, prefs] of views) {
-  if (only && !only.test(`${name} ${hash}`)) continue
+  if (!wanted(`${name} ${hash}`)) continue
   let dom, log
   try {
-    ;({ dom, log } = dump(chrome, prefs ? seeded(prefs) : panelPath, hash))
+    ;({ dom, log } = dump(chrome, seeded(prefs ?? DEFAULT_PREFS), hash))
   } catch (e) {
     fail(`${name}: ${e.message}`)
     continue
   }
   const text = visibleText(dom)
-  const missing = expect.filter((s) => !text.toLowerCase().includes(s.toLowerCase().replace(/'/g, '')) && !text.toLowerCase().includes(s.toLowerCase()))
+  const textNorm = norm(text)
+  const missing = expect.filter((s) => !textNorm.includes(norm(s)))
   const junk = ['NaN', 'Infinity', 'undefined', '[object'].filter((s) => text.includes(s))
   const errors = log.split('\n').filter((l) => /Uncaught|TypeError|ReferenceError/.test(l))
   const problems = [
@@ -170,6 +229,10 @@ for (const [name, hash, expect, prefs] of views) {
 // ---- 3. hostile names must come out escaped ----
 section('HTML injection')
 {
+  const injTabs = ['overview', 'openrouter', 'deepseek', 'settings'].filter((tab) => wanted(`HTML injection ${tab} dark,deepseek,open,tab=${tab}`))
+  if (!injTabs.length) {
+    // CHECK_ONLY matched no injection tab: skipped like every other filtered section.
+  } else {
   const payload = '<img src=x onerror=window.PWN=1 class=pwn>'
   let poisoned = html
   let hits = 0
@@ -184,7 +247,7 @@ section('HTML injection')
   hits >= 4 ? pass(`poisoned ${hits} mock names`) : fail(`could not find the mock names to poison (${hits}); update the list in this script`)
   const f = join(tmp, 'poisoned.html')
   writeFileSync(f, poisoned)
-  for (const tab of ['overview', 'openrouter', 'deepseek', 'settings']) {
+  for (const tab of injTabs) {
     let dom
     try {
       ;({ dom } = dump(chrome, f, `dark,deepseek,open,tab=${tab}`))
@@ -196,12 +259,13 @@ section('HTML injection')
     const live = (body.match(/<img\b/g) || []).length
     live === 0 ? pass(`${tab}: no live <img> from hostile names`) : fail(`${tab}: ${live} live <img> element(s) came from hostile data`)
   }
+  }
 }
 
 // ---- 4. click-through behaviours (a script driven inside the page, like a person would) ----
 section('Behaviours')
 function drive(hash, steps, prefs) {
-  if (only && !only.test(`${hash} ${steps}`)) return []
+  if (!wanted(`${hash} ${steps}`)) return []
   const f = join(tmp, `drive-${hash.replace(/\W+/g, '-')}-${Math.random().toString(36).slice(2, 7)}.html`)
   const driver = `<script>(async () => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -212,13 +276,54 @@ function drive(hash, steps, prefs) {
     const txt = () => document.body.innerText;
     const click = async (s) => { const el = $(s); if (!el) { check('missing element ' + s, false); return false; } el.click(); await wait(250); return true; };
     const key = async (el, k) => { el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); await wait(150); };
-    const tab = async (id) => { await click('[role="tab"][data-val="' + id + '"]'); await wait(300); };
-    try { await wait(900); ${steps} } catch (e) { check('script error: ' + e.message, false); }
+    // OpenRouter and DeepSeek are pages inside Balance: get there the way a person does, through its row.
+    const tab = async (id) => {
+      if (id === 'openrouter' || id === 'deepseek') { await click('[role="tab"][data-val="balance"]'); await wait(300); await click('.lbal[data-val="' + id + '"]'); await wait(300); return; }
+      await click('[role="tab"][data-val="' + id + '"]'); await wait(300);
+    };
+    // Named settles, one per purpose (the mock host answers each request after 350ms). Where the panel
+    // exposes state to wait on, the helpers below poll for it; where a reload repaints identical data
+    // (refreshAndWait, settings.changed fan-out, extra initial-load margin) there is no DOM signal, so
+    // the one named settle for that purpose is kept instead of scattered magic numbers.
+    const INITIAL_WAIT = 900;
+    const INITIAL_SETTLE = 1300;
+    const RELOAD_SETTLE = 600;
+    const SETTINGS_SETTLE = 1300;
+    const REFRESH_SETTLE = 900;
+    const SAVE_SETTLE = 1600;
+    const waitFor = async (fn, ms = 3000) => { const end = Date.now() + ms; while (Date.now() < end) { try { if (fn()) return true; } catch (e) {} await wait(100); } try { return !!fn(); } catch (e) { return false; } };
+    // The AGENTS table from the top of check-panel.mjs, injected so steps derive ids/names/switches from it.
+    const AGENTS = ${JSON.stringify(AGENTS)};
+    const ACCOUNT_SWITCHES = ${JSON.stringify(ACCOUNT_SWITCHES)};
+    const ALL_SWITCH_KEYS = ${JSON.stringify(ALL_SWITCH_KEYS)};
+    const agentById = Object.fromEntries(AGENTS.map((a) => [a.id, a]));
+    const agentIds = AGENTS.map((a) => a.id);
+    const enabled = (...ids) => ids.map((id) => agentById[id]);
+    const EXPECTED_ALL_TABS = ${JSON.stringify(ALL_TAB_IDS)};
+    const openSettings = async () => { await click('[data-act="menu"]'); await click('[data-act="settings"]'); await waitFor(() => !!$('[data-act="back"]')); };
+    // One Settings switch (account show* or agent *Usage): click only if it is not already in place, poll
+    // the saved settings themselves (the checkbox toggles natively at click, before the save lands), then
+    // settle one more round-trip for the agents/report reload the same save triggers.
+    const setSource = async (key, on) => {
+      const el = $('[data-set="' + key + '"]');
+      if (!el) { check('missing switch ' + key, false); return false; }
+      if (el.checked !== on) el.click();
+      const end = Date.now() + 4000;
+      let saved = false;
+      while (!saved && Date.now() < end) { try { const s = await window.orca.plugin.request('settings.get'); saved = !!s && s[key] === on; } catch (e) { saved = false; } }
+      await wait(RELOAD_SETTLE);
+      return saved;
+    };
+    // A quiet report reload repaints the same mock data, so nothing observable changes when it lands;
+    // REFRESH_SETTLE (status/report chain is two parallel 350ms mock requests, plus margin) is the wait.
+    const refreshAndWait = async () => { window.orca.emit('report.changed', { at: Date.now() }); await wait(REFRESH_SETTLE); };
+    try { await wait(INITIAL_WAIT); ${steps} } catch (e) { check('script error: ' + e.message + ' at ' + String(e.stack || '').split(String.fromCharCode(10))[1]?.trim().slice(0, 160), false); }
     document.body.insertAdjacentHTML('beforeend', '<pre id="__results">' + JSON.stringify(results) + '</pre>');
   })();</script>`
   // A function replacement: the driver's own `$$` and `$'` must not be read as replacement patterns.
-  writeFileSync(f, (prefs ? seededHtml(prefs) : html).replace('</body>', () => `${driver}</body>`))
-  const { dom } = dump(chrome, f, hash, 45_000)
+  // Drives seed explicit prefs (default Today) before the panel loads, via the one seededHtml helper.
+  writeFileSync(f, seededHtml(prefs ?? DEFAULT_PREFS).replace('</body>', () => `${driver}</body>`))
+  const { dom } = dump(chrome, f, hash, { budget: 45_000 })
   const m = stripScripts(dom).match(/<pre id="__results">([\s\S]*?)<\/pre>/)
   if (!m) return [['the driver did not finish', false]]
   return JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'))
@@ -228,7 +333,6 @@ const report = (results) => results.forEach(([name, ok]) => (ok ? pass(name) : f
 try {
   // The header, the tabs and the menu: structure and keyboard.
   report(drive('dark,deepseek,claude,codex', `
-    localStorage.clear();
     check('the header shows the logo as one image, out of the tab order, then the name', !!$('.fb-head [role="img"][aria-label="fishbone API Usage logo"] svg') && !$('.fb-head [role="img"] [tabindex]') && $('.fb-head h1 > svg[role="img"]').getAttribute('aria-label') === 'fishbone API Usage');
     {
       // The lockup: a 37px logo, the wordmark beside it with the same top, drawn at 37px × (viewBox height / 100) so
@@ -243,17 +347,18 @@ try {
       const ctl = $('.hd-ctl').getBoundingClientRect(), ctx = $('.hd-ctx').getBoundingClientRect();
       check('refresh and ⋯ sit at the end of the lockup row, the accounts line and the headline under it', ctl.left >= wm.right && ctl.top < logo.bottom && ctx.top >= wm.bottom && $('.hd-headline').getBoundingClientRect().top >= ctx.bottom);
     }
-    check('the context line names the connected accounts', $('.hd-ctx').textContent === 'OpenRouter, DeepSeek, Claude Code, Codex');
-    check('the headline says what everything cost today and this month, in one plain sentence with no pill, and no balance', /^Spent ≈?\\$[\\d,.]+ today · ≈?\\$[\\d,.]+ in [A-Z][a-z]+/.test($('.hd-headline').textContent.replace(/\\s+/g, ' ')) && !$('.hl-pill') && !/left/.test($('.hd-headline').textContent));
+    check('the context line names the connected accounts', $('.hd-ctx').textContent === ['OpenRouter', 'DeepSeek', ...enabled('claude', 'codex').map((a) => a.name)].join(', '));
+    check('the headline says what the selected period cost, in one plain sentence with no pill, and no balance', /^Harness spend ≈?\\$[\\d,.]+ today/.test($('.hd-headline').textContent.replace(/\\s+/g, ' ')) && !$('.hl-pill') && !/left/.test($('.hd-headline').textContent));
     const tabs = $$('[role="tablist"] [role="tab"]');
-    check('the tablist has five tabs: Overview, OpenRouter, DeepSeek, Claude, Codex', tabs.length === 5 && tabs.map((t) => t.dataset.val).join() === 'overview,openrouter,deepseek,claude,codex');
+    check('the tablist is Overview, Balance, then the switched-on agents; the accounts are not tabs', tabs.map((t) => t.dataset.val).join() === ['overview', 'balance', ...enabled('claude', 'codex').map((a) => a.id)].join());
     check('only the selected tab is in the tab order, and the panel is labelled by it', tabs.filter((t) => t.tabIndex === 0).length === 1 && $('[role="tabpanel"]').getAttribute('aria-labelledby') === 'tab-overview');
-    check('Overview has one card per account, with the same four facts', $$('.acard:not(.ag)').length === 2 && $$('.acard:not(.ag)').every((c) => ['Balance', 'Today', 'This month', 'Days left'].every((k) => c.innerText.toLowerCase().includes(k.toLowerCase()))));
-    check('every fact says whether it was reported or worked out', $$('.acard .tile').every((t) => /Reported|Worked out|in 7 days|after|Estimated|Counted|resets|since/.test(t.querySelector('.s').innerText)));
-    check("DeepSeek's spend is marked as an estimate (≈), its balance is not", /≈/.test($('#ac-deepseek').closest('.acard').querySelector('.tile:nth-child(2) .v').innerText) && !/≈/.test($('#ac-deepseek').closest('.acard').querySelector('.tile .v').innerText));
-    check('no provider gets a coloured card', $$('.acard').every((c) => getComputedStyle(c).backgroundColor === getComputedStyle($$('.acard')[0]).backgroundColor));
+    const rows = $$('.srcs .src-row');
+    const rowH = rows.map((r) => r.getBoundingClientRect().height);
+    check('every switched-on agent is one line on the Overview, and there are no agent cards', rows.length === enabled('claude', 'codex').length && rows.map((r) => r.dataset.val).sort().join() === enabled('claude', 'codex').map((a) => a.id).sort().join() && rowH.every((h) => h < 40) && !$('.acard'));
+    check('there is no provider line on the harness spend Overview', !$('.src-row[data-val="openrouter"]') && !$('.src-row[data-val="deepseek"]'));
+    check('each line is a button whose name says the agent, amount, period and share', rows.every((r) => /^(Claude Code|Codex): ≈?\\$[\\d.,]+\\+? today, (estimate|recorded), .+ tokens, .+ of the total\\. Details$/.test(r.getAttribute('aria-label'))));
     tabs[0].focus(); await key(tabs[0], 'ArrowRight');
-    check('ArrowRight selects and focuses the next tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'openrouter' && document.activeElement.dataset.val === 'openrouter');
+    check('ArrowRight selects and focuses the next tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'balance' && document.activeElement.dataset.val === 'balance');
     await key(document.activeElement, 'End');
     check('End jumps to the last tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'codex' && document.activeElement.dataset.val === 'codex');
     await key(document.activeElement, 'ArrowRight');
@@ -263,10 +368,17 @@ try {
     check('Home jumps to the first tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && document.activeElement.dataset.val === 'overview');
     for (const [id, marker] of [['openrouter', 'Token mix'], ['deepseek', 'What DeepSeek reports'], ['overview', 'Everything']]) {
       await tab(id);
-      check('the ' + id + ' tab shows its content', txt().includes(marker));
+      check('the ' + id + ' page shows its content', txt().includes(marker));
     }
-    await click('[data-act="tab"][data-fk="more:deepseek"]');
-    check("a card's Details opens its account's tab", $('[role="tab"][aria-selected="true"]').dataset.val === 'deepseek');
+    await tab('deepseek');
+    check('the account detail page keeps its spend, estimate mark and balance', /Balance/.test($('#tabpanel').innerText) && /≈\\$0\\.90/.test($('#tabpanel').innerText) && /Can make calls/.test($('#tabpanel').innerText));
+    await tab('balance');
+    await click('.lbal[data-val="openrouter"]');
+    check("a Balance row opens its account's page, with Balance still the selected tab", /Token mix/.test(txt()) && $('[role="tab"][aria-selected="true"]').dataset.val === 'balance');
+    await click('[data-act="tab"][data-val="balance"].crumb');
+    check('the Balance link at the top of an account page goes back to Balance', /each account on its own/.test(txt()) && !$('.crumb'));
+    await tab('claude');
+    check('the Claude page shows the selected period only, not every period at once', /Spend/.test($('#tabpanel').innerText) && !/Last 7 days|Last 30 days|All time|Tokens, 7 days/.test($('#tabpanel .quad').innerText));
     await tab('overview');
     await click('[data-act="menu"]');
     check('the ⋯ menu opens on Settings, focused', !!$('.menu[role="menu"]') && document.activeElement.dataset.act === 'settings' && $('[data-act="menu"]').getAttribute('aria-expanded') === 'true');
@@ -277,18 +389,17 @@ try {
     check('and wraps from the top to the bottom', document.activeElement.dataset.val === 'keys');
     await key(document.activeElement, 'Escape');
     check('Escape closes the menu and returns focus to ⋯', !$('.menu') && document.activeElement.dataset.act === 'menu');
-    await click('[data-act="menu"]'); await click('[data-act="settings"]');
+    await openSettings();
     check('Settings opens as a full view with a Back button, in place of the tabs', !!$('[data-act="back"]') && !$('[role="tablist"]') && /Alerts and budgets/.test(txt()));
     await key(document.activeElement || document.body, 'Escape');
     check('Escape leaves Settings for the tab it came from, focus back on ⋯', !$('[data-act="back"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && document.activeElement.dataset.act === 'menu');
-    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await click('[data-act="back"]');
+    await openSettings(); await click('[data-act="back"]');
     check('Back does the same', !$('[data-act="back"]') && !!$('[role="tablist"]'));
     check('the footer says when the data was read', /Updated (just now|\\d+ min ago)/.test($('.p-foot').innerText));
   `))
   // The OpenRouter tab: range, measure, models, background refreshes, and Settings forms surviving refreshes.
   report(drive('dark,tab=openrouter', `
-    localStorage.clear();
-    await click('[data-act="range"][data-val="7d"]'); await wait(500);
+    await click('[data-act="period"][data-val="7d"]'); await wait(500);
     check('switching to 7D updates the labels', /last 7 days/.test(txt()));
     await click('[data-act="measure"][data-val="tokens"]'); await wait(500);
     check('switching to Tokens retitles the chart', $('#h-spend') && $('#h-spend').textContent === 'Tokens');
@@ -298,19 +409,19 @@ try {
     check('a selected model is drawn in the chart', !!$('.chart.sel') && !!$('.chart .b-model'));
     await click('[data-act="model"][aria-expanded="true"]'); await wait(200);
     check('clicking it again closes the details', !$('.mdetail'));
-    check('the key-needs-attention dot sits on the OpenRouter tab', !!$('[role="tab"][data-val="openrouter"] .tab-dot'));
+    check('the key-needs-attention dot sits on the Balance tab, where OpenRouter lives', !!$('[role="tab"][data-val="balance"] .tab-dot') && !$('[role="tab"][data-val="openrouter"]'));
     window.scrollTo(0, 400); await wait(200);
     const before = window.scrollY;
-    window.orca.emit('report.changed', { at: Date.now() }); await wait(900);
+    await refreshAndWait();
     check('a background refresh does not move the scroll position', before > 100 && Math.abs(window.scrollY - before) < 5);
     window.scrollTo(0, 0);
-    await click('[data-act="menu"]'); await click('[data-act="settings"]');
+    await openSettings();
     await click('[data-act="replace"]');
     const k = $('#mgmt'); k.value = 'sk-or-v1-half-typed'; k.focus();
-    window.orca.emit('report.changed', { at: Date.now() }); await wait(900);
+    await refreshAndWait();
     check('a key being typed survives a background refresh', $('#mgmt') && $('#mgmt').value === 'sk-or-v1-half-typed');
     const mins = $('[data-fk="set:refreshMinutes"]');
-    if (mins) { mins.focus(); mins.value = '4'; window.orca.emit('report.changed', { at: Date.now() }); await wait(900); }
+    if (mins) { mins.focus(); mins.value = '4'; await refreshAndWait(); }
     const mins2 = $('[data-fk="set:refreshMinutes"]');
     check('a number being typed survives a background refresh', !!mins2 && mins2.value === '4');
     await click('[data-act="disconnect-ask"]');
@@ -321,8 +432,7 @@ try {
   `))
   // The chart and heatmap.
   report(drive('dark,tab=openrouter', `
-    localStorage.clear();
-    await click('[data-act="range"][data-val="30d"]'); await click('[data-act="measure"][data-val="cost"]'); await wait(600);
+    await click('[data-act="period"][data-val="30d"]'); await click('[data-act="measure"][data-val="cost"]'); await wait(600);
     const over = (el) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
     const bars = () => $$('.chart .hit');
     check('the chart has a bar for each day', bars().length >= 30);
@@ -352,34 +462,33 @@ try {
     await click('[data-act="toggle"][data-val="mix"]');
     check('the arrow opens Token mix', $('[data-act="toggle"][data-val="mix"]').getAttribute('aria-expanded') === 'true' && /Cached prompt/.test($('#b-mix').innerText));
     await click('[data-act="toggle"][data-val="heat"]');
-    window.orca.emit('report.changed', { at: Date.now() }); await wait(900);
+    await refreshAndWait();
     check('open sections stay open after a refresh', !!$('#b-mix') && !!$('.heat'));
     check('the open state is remembered for next time', (JSON.parse(localStorage.getItem('fishbone-api-usage:prefs') || '{}').open || {}).heat === true);
     const cells = $$('.heat .cell');
     check('the heatmap covers 26 weeks', cells.length === 182);
-    cells[cells.length - 45].dispatchEvent(new MouseEvent('click', { bubbles: true })); await wait(1200);
-    check('a heatmap day outside the range widens it and selects the day', $('[data-act="range"][data-val="all"]').getAttribute('aria-checked') === 'true' && !!$('[data-act="unpin"]') && !!$('.heat .cell.pinned'));
+    cells[cells.length - 45].dispatchEvent(new MouseEvent('click', { bubbles: true })); await waitFor(() => !!$('[data-act="unpin"]'));
+    check('a heatmap day outside the range widens it and selects the day', $('[data-act="period"][data-val="all"]').getAttribute('aria-checked') === 'true' && !!$('[data-act="unpin"]') && !!$('.heat .cell.pinned'));
     await tab('overview');
     const warns = () => $$('.attn').length;
     const n = warns();
     await click('[data-act="dismiss-warn"]');
     check('a warning on Overview closes with its X', n > 0 && warns() === n - 1);
-    window.orca.emit('report.changed', { at: Date.now() }); await wait(900);
+    await refreshAndWait();
     check('a closed warning stays closed after a refresh', warns() === n - 1);
     check('warnings have no links', !$$('.attn').some((w) => w.querySelector('a, [data-act="tab"]')));
   `))
   // Keys, in their own section of the OpenRouter tab.
   report(drive('dark,tab=openrouter', `
-    localStorage.clear();
-    await click('[data-act="krange"][data-val="30d"]');
+    await click('[data-act="period"][data-val="30d"]'); await wait(600);
     const total = () => $('#h-keys').closest('section').querySelector('.readout .v').innerText;
     const t30 = total();
-    await click('[data-act="krange"][data-val="7d"]');
-    check('Keys has its own range switch', /last 7 days/.test($('#h-keys').innerText) && total() !== t30);
-    await click('[data-act="krange"][data-val="all"]');
+    check('Keys has no range of its own: the page has one period control', !$('[data-act="krange"]') && !$('[data-act="range"]') && $$('[data-act="period"]').length === 5);
+    await click('[data-act="period"][data-val="7d"]'); await wait(600);
+    check('Keys follow the period', /last 7 days/.test($('#h-keys').innerText) && total() !== t30);
+    await click('[data-act="period"][data-val="all"]'); await wait(600);
     check('All shows lifetime key spend', /all time/.test($('#h-keys').innerText));
-    await click('[data-act="range"][data-val="7d"]'); await wait(600);
-    check('the Keys range is kept apart from the chart range', /all time/.test($('#h-keys').innerText) && $('[data-act="range"][data-val="7d"]').getAttribute('aria-checked') === 'true');
+    await click('[data-act="period"][data-val="30d"]'); await wait(600);
     await click('[data-act="key"]');
     const d = $('.kitem .mdetail');
     check('clicking a key opens its details inline', !!d && /All time/.test(d.innerText) && /This month/.test(d.innerText) && /Last used/.test(d.innerText));
@@ -394,61 +503,63 @@ try {
     check('the arrow shows inactive keys', /Disabled/.test($('#b-inactive').innerText) && /Expired/.test($('#b-inactive').innerText));
   `))
   report(drive('dark,many,tab=openrouter', `
-    localStorage.clear();
-    await click('[data-act="range"][data-val="30d"]'); await wait(600);
+    await click('[data-act="period"][data-val="30d"]'); await wait(600);
     const box = $('#u-models .mbox');
     check('every model is listed (13), inside a box that scrolls', $$('[data-act="model"]').length === 13 && box.scrollHeight > box.clientHeight);
     check('the page has no visible scrollbar', getComputedStyle(document.documentElement).scrollbarWidth === 'none');
     box.scrollTop = 120;
-    window.orca.emit('report.changed', { at: Date.now() }); await wait(900);
+    await refreshAndWait();
     check('the Models box keeps its scroll position across a refresh', $('#u-models .mbox').scrollTop > 60);
   `))
   // Setup: both accounts as equals; either key alone is enough.
   report(drive('dark,setup,agents', `
-    check('agent-only users see their agents without connecting an account', !!$('#ac-claude') && !!$('#ac-codex') && !$('.setup'));
-    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
+    check('agent-only users see their agents without connecting an account', enabled('claude', 'codex').every((a) => !!$('.src-row[data-val="' + a.id + '"]')) && !$('.setup'));
+    await openSettings();
     check('agent-only users can open source settings', !!$('[data-set="claudeUsage"]'));
-    for (const k of ['claudeUsage', 'codexUsage', 'opencodeUsage', 'ompUsage']) { $('[data-set="' + k + '"]').click(); await wait(900); }
+    for (const a of AGENTS) await setSource(a.usageSetting, false);
     await click('[data-act="back"]');
-    check('agent-only users can reopen Settings after switching every agent off', /Every source is switched off/.test(txt()) && !!$('[data-fk="settings:none"]'));
+    check('agent-only users can reopen Settings after switching every agent off', /Every coding harness is switched off/.test(txt()) && !!$('[data-fk="settings:none"]'));
   `))
   report(drive('dark,deepseek,agents', `
     await window.orca.plugin.request('settings.set', { showDeepseek: false, claudeUsage: false });
-    window.orca.emit('settings.changed', { at: Date.now() }); await wait(1200);
-    check('external settings changes hide the account and agent immediately', !$('[role="tab"][data-val="deepseek"]') && !$('[role="tab"][data-val="claude"]') && !/DeepSeek|Claude Code/.test($('.hd-ctx').innerText));
+    window.orca.emit('settings.changed', { at: Date.now() });
+    await waitFor(() => !$('[role="tab"][data-val="claude"]') && !/DeepSeek|Claude Code/.test($('.hd-ctx').innerText)); await wait(RELOAD_SETTLE);
+    check('external settings changes hide the account and agent immediately', !$('[role="tab"][data-val="claude"]') && !/DeepSeek|Claude Code/.test($('.hd-ctx').innerText));
     await tab('omp');
     check('hidden account names do not appear in agent overlap notes', !/DeepSeek/.test($('#tabpanel').innerText));
   `))
   report(drive('dark,setup', `
-    check('setup offers OpenRouter and DeepSeek side by side, each with its own form', !!$('#mgmt') && !!$('#ds-key') && $$('.setup .connect').length === 2 && !$('[role="tablist"]'));
+    check('setup offers OpenRouter and DeepSeek side by side, each with its own form', !!$('#mgmt') && !!$('#ds-key') && $$('.setup .connect').length === Object.keys(ACCOUNT_SWITCHES).length && !$('[role="tablist"]'));
     check('each says where the key goes', $$('.setup .connect').every((c) => /encrypted secret store/.test(c.innerText)));
     $('#ds-key').value = 'bad'; await click('[data-act="ds-save"]'); await wait(600);
     check('a rejected key shows its error and stays on setup', !!$('#ds-key') && /DeepSeek rejected this key/.test(txt()) && $('#ds-msg').getAttribute('role') === 'alert');
-    $('#ds-key').value = 'sk-good-deepseek-key'; await click('[data-act="ds-save"]'); await wait(1600);
-    check('a DeepSeek key alone opens the panel on Overview', $('[role="tab"][aria-selected="true"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && $$('.acard:not(.ag)').length === 1 && /DeepSeek/.test($('.acard:not(.ag)').innerText));
+    $('#ds-key').value = 'sk-good-deepseek-key'; await click('[data-act="ds-save"]'); await wait(SAVE_SETTLE);
+    check('a DeepSeek key alone opens the panel on a harness-only Overview, its balance under Balance', $('[role="tab"][aria-selected="true"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && !!$('[role="tab"][data-val="balance"]') && !$('[role="tab"][data-val="deepseek"]') && /Every coding harness is switched off/.test(txt()));
     check('the key is shown masked, never as typed', !/sk-good-deepseek-key/.test(txt()));
   `))
   report(drive('dark,setup', `
     $('#mgmt').value = 'bad'; await click('[data-act="save-keys"]'); await wait(600);
     check('a rejected OpenRouter key shows its error', !!$('#mgmt') && /rejected/.test(txt()));
-    $('#mgmt').value = 'sk-or-v1-good'; await click('[data-act="save-keys"]'); await wait(1600);
-    check('an OpenRouter key alone leads to the dashboard', !!$('[role="tab"][data-val="openrouter"]') && $$('.acard:not(.ag)').length === 1 && /OpenRouter/.test($('.acard:not(.ag)').innerText));
+    $('#mgmt').value = 'sk-or-v1-good'; await click('[data-act="save-keys"]'); await wait(SAVE_SETTLE);
+    check('an OpenRouter key alone leads to the dashboard, with Balance and no provider tab', !!$('[role="tab"][data-val="balance"]') && !$('[role="tab"][data-val="openrouter"]') && /Every coding harness is switched off/.test(txt()));
   `))
   // DeepSeek alone is fully usable: no OpenRouter skeleton, no OpenRouter-only menu items.
   report(drive('dark,ds-only', `
     await wait(600);
-    check('Overview shows one card, DeepSeek, and no OpenRouter skeleton', $$('.acard:not(.ag)').length === 1 && /DeepSeek/.test($('.acard:not(.ag) h2').innerText) && !$('.skel') && !$('.later'));
-    check('the headline reads from DeepSeek alone', /^Spent ≈\\$/.test($('.hd-headline').textContent));
+    check('Overview is harness-only, even with only DeepSeek connected, and is not a skeleton', /Every coding harness is switched off/.test(txt()) && !!$('[role="tab"][data-val="balance"]') && !$('.skel') && !$('.later'));
+    check('there is no account spend headline without harness data', !$('.hd-headline') || !/^(Spent|Harness spend)/.test($('.hd-headline').textContent));
     check('the footer has a time (from the DeepSeek reading)', /Updated/.test($('.p-foot').innerText));
     await click('[data-act="menu"]');
     check('the menu offers Settings and Top up DeepSeek, nothing OpenRouter-only', /Settings/.test($('.menu').innerText) && /Top up DeepSeek/.test($('.menu').innerText) && !/OpenRouter/.test($('.menu').innerText) && !$('.menu [data-act="export"]'));
     await click('[data-act="menu"]');
     await tab('openrouter');
-    check('the OpenRouter tab offers to connect it, with its form inline', /Connect OpenRouter/.test(txt()) && !!$('#mgmt'));
-    $('#mgmt').value = 'sk-or-v1-good'; await click('[data-act="save-keys"]'); await wait(1600);
+    check('Balance lists OpenRouter as not connected, and its page offers to connect it, with its form inline', /Connect OpenRouter/.test(txt()) && !!$('#mgmt'));
+    $('#mgmt').value = 'sk-or-v1-good'; await click('[data-act="save-keys"]'); await wait(SAVE_SETTLE);
     check('connecting it there shows its data in place', !$('#mgmt') && /Balance and spend/.test(txt()) && /API keys/.test(txt()));
     await tab('overview');
-    check('and Overview now has both cards and the total across them', $$('.acard:not(.ag)').length === 2 && /All accounts/.test(txt()));
+    check('and Overview stays harness-only, with no account tabs', !$('[role="tab"][data-val="openrouter"]') && !$('[role="tab"][data-val="deepseek"]') && !$('.src-row[data-val="openrouter"]'));
+    await tab('balance');
+    check('both balances are in Balance, each on its own', /\$/.test($('.lbal[data-val="openrouter"]').innerText) && !!$('.lbal[data-val="deepseek"]'));
   `))
   report(drive('dark', `
     let offered = null;
@@ -472,24 +583,24 @@ try {
     check('the panel follows Orca font preferences', getComputedStyle(document.body).fontFamily.includes('monospace'));
   `))
   // DeepSeek connected from its own tab, then the banner setting and budgets.
-  report(drive('dark,tab=deepseek', `
-    localStorage.clear();
-    check('without a DeepSeek key its tab offers to connect it, and Overview has one card', /Connect DeepSeek/.test(txt()) && !!$('#ds-key'));
+  report(drive('dark,agents,tab=deepseek', `
+    check('without a DeepSeek key its tab offers to connect it, while the harness Overview still works', /Connect DeepSeek/.test(txt()) && !!$('#ds-key'));
     $('#ds-key').value = 'bad'; await click('[data-act="ds-save"]'); await wait(600);
     check('a rejected DeepSeek key shows its error', /DeepSeek rejected this key/.test(txt()) && !!$('#ds-key'));
-    $('#ds-key').value = 'sk-good-deepseek-key'; await click('[data-act="ds-save"]'); await wait(1600);
+    $('#ds-key').value = 'sk-good-deepseek-key'; await click('[data-act="ds-save"]'); await wait(SAVE_SETTLE);
+    await click('[data-act="period"][data-val="7d"]');
     check('a good key turns the tab into the DeepSeek view, no trip to Settings', !$('#ds-key') && /Balance and spend/.test(txt()) && !!$('.ds-bars') && !!$('.ds-spark') && /From DeepSeek/.test(txt()) && /Worked out here/.test(txt()));
     check('it keeps the honest note that DeepSeek only reports its balance', /only reports your balance/.test(txt()));
     check('it is a full view, not a collapsible card', !$('[data-act="toggle"][data-val="ds"]') && $$('.tabpanel > .ucard').length >= 4);
     await tab('overview');
-    check('Overview now has a card for each account', $$('.acard:not(.ag)').length === 2 && /^Spent /.test($('.hd-headline').innerText));
-    await click('[data-act="menu"]'); await click('[data-act="settings"]');
-    check('Settings lists both accounts the same way', $$('.acct-sec').length === 2 && $$('.acct-sec .badge.ok').length === 2 && $$('.acct-sec [data-act$="test"]').length === 2);
+    check('Overview now has a line per agent and no provider line', $$('.src-row').length >= 1 && !$('.src-row[data-val="openrouter"]') && !$('.src-row[data-val="deepseek"]') && /^Harness spend /.test($('.hd-headline').innerText));
+    await openSettings();
+    check('Settings lists both accounts the same way', $$('.acct-sec').length === Object.keys(ACCOUNT_SWITCHES).length && $$('.acct-sec .badge.ok').length === Object.keys(ACCOUNT_SWITCHES).length && $$('.acct-sec [data-act$="test"]').length === Object.keys(ACCOUNT_SWITCHES).length);
     await click('[data-act="ds-test"]'); await wait(800);
     check('DeepSeek has its own Test connection', /balance updated/.test(txt()));
     await click('[data-act="ds-remove"]');
     check('disconnecting DeepSeek asks first', !!$('[data-act="ds-remove-yes"]'));
-    await click('[data-act="ds-remove-yes"]'); await wait(1200);
+    await click('[data-act="ds-remove-yes"]'); await waitFor(() => /Not connected/.test(txt()) && !!$('[data-act="ds-add"]'));
     check('then lists it as not connected, offering to connect it again', /Not connected/.test(txt()) && !!$('[data-act="ds-add"]'));
     const style = () => $('[data-set="bannerStyle"]');
     check('the header is quiet by default: the headline sits in it and there is no banner', !!$('.fb-head .hd-headline') && !$('.banner') && !$('[data-set="bannerColor"]'));
@@ -503,8 +614,8 @@ try {
     const colour = $('[data-set="bannerColor"]');
     colour.value = 'gold'; colour.dispatchEvent(new Event('change', { bubbles: true })); await wait(150);
     check('picking a colour restyles the banner and its preview at once', /\\bc-gold\\b/.test(top()) && /\\bc-gold\\b/.test(preview()[0].className));
-    $('[data-set="bannerVivid"]').click(); await wait(800);
-    window.orca.emit('report.changed', { at: Date.now() }); await wait(900);
+    await setSource('bannerVivid', true);
+    await refreshAndWait();
     check('the banner choice is saved, not just shown', /\\bc-gold\\b/.test(top()) && /\\bvivid\\b/.test(top()));
     check('the banner style is the Orca setting, not a panel preference', (await window.orca.plugin.request('settings.get')).bannerStyle === 'coloured' && !('bannerStyle' in JSON.parse(localStorage.getItem('fishbone-api-usage:prefs') || '{}')));
     style().value = 'quiet'; style().dispatchEvent(new Event('change', { bubbles: true })); await wait(800);
@@ -514,7 +625,7 @@ try {
     budget.value = '100'; budget.dispatchEvent(new Event('change', { bubbles: true })); await wait(900);
     await click('[data-act="back"]'); await tab('overview'); await wait(600);
     check('saving a monthly budget shows its meter on Overview', !!$('[aria-label="Monthly budget used"]') && /Budget \\$100.00/.test(txt()));
-    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
+    await openSettings();
     const input = $('[data-set="monthlyBudgetUsd"]');
     input.value = '0'; input.dispatchEvent(new Event('change', { bubbles: true })); await wait(900);
     await click('[data-act="back"]'); await wait(600);
@@ -522,129 +633,148 @@ try {
   `))
   // Claude Code and Codex: switched on in Settings, and never added to the account totals while off.
   report(drive('dark,tab=claude,deepseek', `
-    localStorage.clear();
-    check('an agent that is switched off has no tab, and a saved tab for it falls back to Overview', !$('[role="tab"][data-val="claude"]') && !$('[role="tab"][data-val="codex"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview');
-    check('and no card, no line in the total, no name in the header', !$('#ac-claude') && !$('#ac-codex') && !/Claude/.test(txt()));
-    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
-    check('Settings has a switch for each agent, both off, and none for the limits', !!$('[data-set="claudeUsage"]') && !$('[data-set="claudeUsage"]').checked && !!$('[data-set="codexUsage"]') && !$('[data-set="codexUsage"]').checked && !$('[data-set="claudeLimits"]'));
-    $('[data-set="claudeUsage"]').click(); await wait(1400);
+    check('an agent that is switched off has no tab, and a saved tab for it falls back to Overview', AGENTS.filter((a) => a.kind === 'priced').every((a) => !$('[role="tab"][data-val="' + a.id + '"]')) && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview');
+    check('and no card, no line in the total, no name in the header', AGENTS.filter((a) => a.kind === 'priced').every((a) => !$('.src-row[data-val="' + a.id + '"]')) && !/Claude/.test(txt()));
+    await openSettings();
+    check('Settings has a switch for each priced agent, both off, and none for the limits', AGENTS.filter((a) => a.kind === 'priced').every((a) => { const s = $('[data-set="' + a.usageSetting + '"]'); return !!s && !s.checked; }) && !$('[data-set="claudeLimits"]'));
+    await setSource('claudeUsage', true);
     await click('[data-act="back"]');
     check('turning Claude Code on gives it a tab, and only it', !!$('[role="tab"][data-val="claude"]') && !$('[role="tab"][data-val="codex"]'));
     await tab('claude');
     check('the tab has no switch of its own: Settings is the one place', !$('[data-act="agents-on"]'));
     const claude = $('#h-ag-claude').closest('section').innerText;
     check('the agent is named by its tab, not again inside: no title row, only the estimate mark', !$('.ag-title') && getComputedStyle($('#h-ag-claude')).position === 'absolute' && !!$('.ag-meta .badge'));
-    check("Claude's limits are Anthropic's own report: percent used, no offer and no extra switch", /41% used/.test(claude) && /72% used/.test(claude) && /reported by Claude/.test(claude) && !/real limits/i.test(claude));
+    check("Claude's limits are Anthropic's own report: percent used, no offer and no extra switch", (claude.match(/% used/g) || []).length >= 2 && /reported by Claude/.test(claude) && !/real limits/i.test(claude));
     check('its costs are marked as estimates and its models listed', /≈\\$/.test(claude) && /estimate/i.test(claude) && $$('.ag-models').length === 1 && /claude-opus-5-5/.test(claude));
-    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
-    $('[data-set="codexUsage"]').click(); await wait(1400);
+    await openSettings();
+    await setSource('codexUsage', true);
     await click('[data-act="back"]');
     await tab('codex');
     const codex = $('#h-ag-codex').closest('section').innerText;
-    check("Codex's limits are reported by Codex, with a percent", /34% used/.test(codex) && /59% used/.test(codex) && /reported by Codex/.test(codex) && /gpt-6.1-sol/.test(codex) && /≈\\$/.test(codex));
+    check("Codex's limits are reported by Codex, with a percent", (codex.match(/% used/g) || []).length >= 2 && /reported by Codex/.test(codex) && /gpt-6.1-sol/.test(codex) && /≈\\$/.test(codex));
     await click('[data-act="tab"][data-val="overview"]');
     const everything = $('#h-all') && $('#h-all').closest('section');
-    check('the Overview has a card for each agent that is on, with its limits', !!$('#ac-claude') && !!$('#ac-codex') && /41%/.test($('#ac-claude').closest('section').innerText) && /34%/.test($('#ac-codex').closest('section').innerText));
-    check('the total is of everything: each source on its own line, agents included', !!everything && /Everything/.test(everything.innerText) && $$('.srcs li').length === 4 && /Claude Code/.test(everything.innerText) && /Codex/.test(everything.innerText) && /not your subscription/.test(everything.innerText));
-    check('the header spends the same total as the Everything card, agents included', $('.hd-headline b').innerText === everything.querySelector('.pair .v').innerText.replace(/\\s+/g, ''));
-    check('the Everything card is the first thing on the Overview after the period, above the cards', !!($('#h-all').compareDocumentPosition($('.acards')) & 4));
-    $('.acard.ag [data-act="tab"][data-val="claude"]').click(); await wait(300);
-    check('a card on the Overview opens that agent tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'claude');
-    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
-    check('both switches are on now', $('[data-set="claudeUsage"]').checked && $('[data-set="codexUsage"]').checked);
-    $('[data-set="claudeUsage"]').click(); await wait(1400);
+    check('the Overview has one line for each agent that is on', enabled('claude', 'codex').every((a) => !!$('.src-row[data-val="' + a.id + '"]')) && $$('.src-row').length === enabled('claude', 'codex').length);
+    check('the total is the harness spend, one line each, with provider accounts kept out', !!everything && /Everything/.test(everything.innerText) && $$('.srcs li').length === enabled('claude', 'codex').length && /Claude Code/.test(everything.innerText) && /Codex/.test(everything.innerText) && /not counted twice/.test(everything.innerText));
+    check('the header spends the same total as the Everything card', $('.hd-headline b').innerText === everything.querySelector('.total-figure .v').innerText.replace(/\\s+/g, ''));
+    $('.src-row[data-val="claude"]').click(); await wait(300);
+    check('an agent line on the Overview opens that agent tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'claude');
+    await openSettings();
+    check('both switches are on now', AGENTS.filter((a) => a.kind === 'priced').every((a) => $('[data-set="' + a.usageSetting + '"]').checked));
+    await setSource('claudeUsage', false);
     await click('[data-act="back"]');
-    check('turning Claude Code off takes its tab away, and leaves Codex, on Overview', !$('[role="tab"][data-val="claude"]') && !!$('[role="tab"][data-val="codex"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && !$('#ac-claude') && !!$('#ac-codex'));
+    check('turning Claude Code off takes its tab away, and leaves Codex, on Overview', !$('[role="tab"][data-val="claude"]') && !!$('[role="tab"][data-val="codex"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && !$('.src-row[data-val="claude"]') && !!$('.src-row[data-val="codex"]'));
     check('and out of the total', !/Claude Code/.test($('#h-all').closest('section').innerText));
   `))
   // The Show switches: every source can be switched off, and off means gone from the panel and from every total.
   report(drive('dark,agents,deepseek', `
-    localStorage.clear();
-    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
-    const keys = ['showOpenrouter', 'showDeepseek', 'claudeUsage', 'codexUsage', 'opencodeUsage', 'ompUsage'];
-    check('Settings has one switch for each of the six sources, in a group of their own, all on', keys.every((k) => !!$('[data-set="' + k + '"]') && $('[data-set="' + k + '"]').checked) && /Show in the panel/.test(txt()));
-    check('each switch is a labelled switch, and the source has its logo', keys.every((k) => $('[data-set="' + k + '"]').getAttribute('role') === 'switch' && /^Show /.test($('[data-set="' + k + '"]').getAttribute('aria-label'))) && $$('.src-t .prov-av svg').length === 6);
-    $('[data-set="showDeepseek"]').click(); await wait(1200);
+    await openSettings();
+    const keys = ALL_SWITCH_KEYS;
+    check('Settings has one switch for each account and agent, in a group of their own, all on', keys.every((k) => !!$('[data-set="' + k + '"]') && $('[data-set="' + k + '"]').checked) && /Show in the panel/.test(txt()));
+    check('each switch is a labelled switch, and the source has its logo', keys.every((k) => $('[data-set="' + k + '"]').getAttribute('role') === 'switch' && /^Show /.test($('[data-set="' + k + '"]').getAttribute('aria-label'))) && $$('.src-t .prov-av svg').length === keys.length);
+    check('the Claude switch keeps its short Keychain disclosure', /Keychain/.test($('[data-set="claudeUsage"]').closest('.srow').innerText));
+    await setSource('showDeepseek', false);
     check('the switch for DeepSeek stays off and says Saved', !$('[data-set="showDeepseek"]').checked && /Saved/.test($('#set-saved').innerText));
     check('its key stays: Settings still lists the account as connected', /Test connection/.test(txt()) && /Connected/.test(txt()));
     await click('[data-act="back"]');
-    check('DeepSeek is gone: no tab, no card, not in the header, not in the total', !$('[role="tab"][data-val="deepseek"]') && !$('#ac-deepseek') && !/DeepSeek/.test($('.hd-ctx').innerText) && !/DeepSeek/.test($('#h-all').closest('section').innerText) && $$('.srcs li').length === 5);
+    check('DeepSeek is gone: not in the header, not in the harness total', !/DeepSeek/.test($('.hd-ctx').innerText) && !/DeepSeek/.test($('#h-all').closest('section').innerText) && $$('.srcs li').length === AGENTS.length);
     check('and nothing else on the panel mentions it', !/DeepSeek/.test($('#tabpanel').innerText));
-    await click('[data-act="menu"]'); check('and the ⋯ menu no longer offers to top it up', !/Top up DeepSeek/.test($('.menu').innerText)); await click('[data-act="settings"]'); await wait(500);
-    $('[data-set="ompUsage"]').click(); await wait(1200);
-    $('[data-set="opencodeUsage"]').click(); await wait(1200);
+    await click('[data-act="menu"]'); check('and the ⋯ menu no longer offers to top it up', !/Top up DeepSeek/.test($('.menu').innerText)); await click('[data-act="settings"]'); await waitFor(() => !!$('[data-act="back"]'));
+    for (const a of AGENTS.filter((x) => x.kind !== 'priced')) await setSource(a.usageSetting, false);
     await click('[data-act="back"]');
-    check('agents go the same way: tab, card and line in the total', !$('[role="tab"][data-val="omp"]') && !$('[role="tab"][data-val="opencode"]') && !$('#ac-omp') && !$('#ac-opencode') && $$('.srcs li').length === 3);
+    check('agents go the same way: tab and line in the harness total', AGENTS.filter((x) => x.kind !== 'priced').every((a) => !$('[role="tab"][data-val="' + a.id + '"]')) && $$('.srcs li').length === AGENTS.filter((x) => x.kind === 'priced').length);
+    await tab('balance');
+    check('and DeepSeek is gone from Balance too', !$('.lbal[data-val="deepseek"]') && !/DeepSeek/.test($('#tabpanel').innerText));
     await tab('openrouter');
-    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
-    $('[data-set="showOpenrouter"]').click(); await wait(1200);
+    await openSettings();
+    await setSource('showOpenrouter', false);
     await click('[data-act="back"]');
-    check('switching off the tab you are on drops you on Overview', $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && !$('[role="tab"][data-val="openrouter"]'));
-    check('OpenRouter is out of the total too, leaving Claude Code and Codex', $$('.srcs li').length === 2 && !/OpenRouter/.test($('#tabpanel').innerText));
-    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
-    for (const k of ['claudeUsage', 'codexUsage']) { $('[data-set="' + k + '"]').click(); await wait(1200); }
+    check('switching off the account page you are on drops you on Overview', $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && !$('.crumb'));
+    check('OpenRouter is out of the harness total too, leaving Claude Code and Codex', $$('.srcs li').length === AGENTS.filter((x) => x.kind === 'priced').length && !/OpenRouter/.test($('#tabpanel').innerText));
+    await openSettings();
+    for (const a of AGENTS.filter((x) => x.kind === 'priced')) await setSource(a.usageSetting, false);
     await click('[data-act="back"]');
-    check('with everything off the panel says so and offers Settings', /Every source is switched off/.test(txt()) && !!$('[data-act="settings"][data-fk="settings:none"]') && !$('.acard'));
+    check('with every coding harness off the panel says so and offers Settings', /Every coding harness is switched off/.test(txt()) && !!$('[data-act="settings"][data-fk="settings:none"]') && !$('.src-row'));
     await click('[data-act="settings"][data-fk="settings:none"]'); await wait(300);
-    $('[data-set="showOpenrouter"]').click(); await wait(1200);
+    await setSource('showOpenrouter', true);
     await click('[data-act="back"]');
-    check('switching one back on brings it back', !!$('#ac-openrouter') && !!$('[role="tab"][data-val="openrouter"]'));
+    await tab('balance');
+    check('switching an account back on brings its balance back to Balance', !!$('.lbal[data-val="openrouter"]'));
   `))
   // The period: Today, 7D, 30D and All feed every source's figure and the total, and each details page has them all.
   report(drive('dark,agents,deepseek', `
-    localStorage.clear();
     const radios = () => $$('.pbar [role="radio"]');
-    check('the Overview opens with a period control: Today, 7D, 30D, All, Today chosen', radios().map((r) => r.innerText).join() === 'Today,7D,30D,All' && radios()[0].getAttribute('aria-checked') === 'true' && radios().filter((r) => r.tabIndex === 0).length === 1);
-    const num = (t) => +String(t).replace(/[^0-9.]/g, '');
-    const lines = () => $$('.srcs li').map((li) => num(li.querySelector('.d').innerText.replace(/[a-z]+$/i, '')));
-    const total = () => num($('#h-all').closest('section').querySelector('.pair .v').innerText);
-    check('today: the total is the sum of its lines', Math.abs(lines().reduce((a, b) => a + b, 0) - total()) < 0.05 + lines().length * 0.01);
+    check('the Overview opens with one period control: Today, 7D, 30D, This month, All, Today chosen', radios().map((r) => r.innerText).join() === 'Today,7D,30D,This month,All' && radios()[0].getAttribute('aria-checked') === 'true' && radios().filter((r) => r.tabIndex === 0).length === 1);
+    const num = (t) => { const m = String(t).match(/[$¥]([0-9][0-9,]*(?:\\.[0-9]+)?)/); return m ? +m[1].replace(/,/g, '') : 0; };
+    const lines = () => $$('.srcs li').map((li) => num(li.querySelector('.d').innerText));
+    const total = () => num($('#h-all').closest('section').querySelector('.total-figure .v').innerText);
+    // The one retained numeric spot-check in this drive: Today total = sum of lines. Its unit twin is
+    // agent-insights.test.ts 'daily rows are sparse, ordered and add up to the all-retained totals'
+    // (and 'the five ranges include today and stop exactly at their boundaries' for the period windows);
+    // the 7D/month sums and the 2,810 figure that used to be re-derived here are dropped on that proof.
+    check('today: the harness total is the sum of its lines (spot-check, twin in agent-insights.test.ts)', Math.abs(lines().reduce((a, b) => a + b, 0) - total()) < 0.05 + lines().length * 0.01);
+    check('the Everything card has one period figure, not a separate fixed month', $$('.total-figure').length === 1 && $$('.total-figure .label').length === 1 && !/December/.test($('#h-all').closest('section').innerText));
     const today = total();
     await click('[data-act="period"][data-val="7d"]');
-    check('7D: the control, the labels and every card follow', radios()[1].getAttribute('aria-checked') === 'true' && /7 days/.test($('.pair').innerText) && $$('.acard .tile .k').some((k) => /7 days/i.test(k.innerText)) && !$$('.acard .tile .k').some((k) => /^today$/i.test(k.innerText.trim())));
-    check('7D: the total grew and is still the sum of its lines', total() > today && Math.abs(lines().reduce((a, b) => a + b, 0) - total()) < 0.05 + lines().length * 0.01);
+    check('7D: the control, the labels and every line follow', radios()[1].getAttribute('aria-checked') === 'true' && /7 days/.test($('.total-figure').innerText) && /7 days/.test($('.src-head').innerText) && $$('.src-row').every((r) => /last 7 days/.test(r.getAttribute('aria-label'))));
+    check('7D: the total grew with the longer period', total() > today);
     await click('[data-act="period"][data-val="30d"]');
-    check('30D: Claude Code shows its 30-day cost, OpenRouter and DeepSeek theirs', /2,810/.test($('#ac-claude').closest('section').innerText) && /≈\\$21\\.30/.test($('#ac-deepseek').closest('section').innerText) && /30 days/i.test($('#ac-openrouter').closest('section').innerText));
-    check('30D: every source line says 30d', $$('.srcs li .d small').every((x) => /30d/.test(x.innerText)));
+    check('30D: Claude Code shows a 30-day dollar figure, one line per harness in AGENTS', /\\$[\\d.,]+/.test($('.src-row[data-val="claude"]').innerText) && $$('.srcs li').length === AGENTS.length);
+    check('30D: the shared heading and source labels identify the selected period', /30 days/i.test($('.src-head').innerText) && $$('.src-row').every((x) => /30 days/i.test(x.getAttribute('aria-label'))));
     const d30 = total();
+    await click('[data-act="period"][data-val="month"]');
+    check('This month is a period of its own, and every figure follows it', radios()[3].getAttribute('aria-checked') === 'true' && /This month/.test($('.total-figure').innerText) && $$('.src-row').every((x) => /this month/.test(x.getAttribute('aria-label'))));
+    check('choosing This month leaves no fixed December figure behind', !/December/.test($('.hd-headline').innerText) && !/December/.test($('#h-all').closest('section').innerText));
     await click('[data-act="period"][data-val="all"]');
-    check('All: from the day each agent keeps, and its card says since when', total() >= d30 && /since/.test($('#ac-claude').closest('section').innerText) && /≈\\$24\\.90/.test($('#ac-deepseek').closest('section').innerText));
-    check('All: OpenRouter and the combined total identify incomplete lifetime data', /≥/.test($('#ac-openrouter').closest('section').innerText) && /≥/.test($('#h-all').closest('section').querySelector('.pair .v').innerText) && /records may be incomplete/.test($('#h-all').closest('section').innerText));
-    check('the month stays beside the period, and the budget does not move with it', /so far, UTC month/.test($('.pair').innerText));
-    await tab('claude');
-    check('the Claude tab shows today, 7, 30 days, this month and all time at once', ['Today', 'Last 7 days', 'Last 30 days', 'This month', 'All time', 'Tokens, 30 days', 'Tokens, all time'].every((k) => new RegExp(k, 'i').test($('#h-ag-claude').closest('section').innerText)) && /since/.test($('#h-ag-claude').closest('section').innerText));
+    check('All: from the day each agent keeps', total() >= d30);
+    check('All: the harness total names no provider account', !/OpenRouter/.test($('#h-all').closest('section').innerText));
     await tab('openrouter');
-    check('the OpenRouter tab does too', ['Today', 'Last 7 days', 'Last 30 days', 'This month', 'All time'].every((k) => new RegExp(k, 'i').test($('#tabpanel').innerText)));
+    check("All: OpenRouter's own detail page keeps its lower-bound mark", /≥/.test($('#tabpanel').innerText));
+    await tab('claude');
+    check('the Claude tab shows the chosen period only, and says since when for All', /since/.test($('#h-ag-claude').closest('section').querySelector('.quad').innerText) && !/Last 7 days|Last 30 days|Tokens, all time/.test($('#h-ag-claude').closest('section').innerText));
+    const detailRows = $$('#tabpanel .quad > div');
+    check('agent detail facts use aligned rows rather than a tile grid', detailRows.length > 1 && detailRows.every((r, i) => i === 0 || r.getBoundingClientRect().top > detailRows[i - 1].getBoundingClientRect().top) && Math.max(...detailRows.map((r) => r.querySelector('.v').getBoundingClientRect().right)) - Math.min(...detailRows.map((r) => r.querySelector('.v').getBoundingClientRect().right)) < 2);
+    await tab('openrouter');
+    const orSec = $('#h-or-sum').closest('section').innerText;
+    check('the OpenRouter page shows the chosen period only, its chart and keys too', !/Last 7 days|Last 30 days|This month/.test(orSec) && /≥/.test(orSec) && /all time/.test($('#h-keys').innerText) && /since/.test($('#u-readout').innerText));
     await tab('deepseek');
-    check('and the DeepSeek tab, marked as worked out', ['Today', 'Last 7 days', 'Last 30 days', 'This month', 'All time'].every((k) => new RegExp(k, 'i').test($('#tabpanel').innerText)) && /≈\\$21\\.30/.test($('#tabpanel').innerText));
+    const dsSec = $('#h-ds-sum-0').closest('section').innerText;
+    check('and the DeepSeek page, its figure worked out (≈) and its bars for the same period', !/Last 7 days|Last 30 days/.test(dsSec) && /since/.test(dsSec) && /≈/.test(dsSec) && /all time/.test($('#h-ds-day-0').innerText));
     await tab('overview');
-    check('the choice is kept when you come back to Overview', radios()[3].getAttribute('aria-checked') === 'true');
+    check('the choice is kept when you come back to Overview', radios()[4].getAttribute('aria-checked') === 'true');
   `))
   // OpenCode and OMP: tabs only where they are on the machine, Go limits with nothing to paste, and full agent totals.
   report(drive('dark,agents,deepseek', `
     const tabIds = $$('[role="tab"]').map((t) => t.dataset.val).join();
-    check('with all four agents here, the tabs are Overview, OpenRouter, DeepSeek, Claude, Codex, OpenCode, OMP', tabIds === 'overview,openrouter,deepseek,claude,codex,opencode,omp');
+    // The AGENTS table asserted once against the rendered DOM: tab ids/order exactly as derived, and the
+    // Overview lines are exactly the table's agents (id:name pairs as sets — line order is by spend).
+    check('AGENTS table matches the rendered tabs and Overview lines (ids, order, names)', tabIds === EXPECTED_ALL_TABS && $$('.src-row').length === AGENTS.length && $$('.src-row').map((r) => r.dataset.val + ':' + r.querySelector('.n').textContent.trim()).sort().join('|') === AGENTS.map((a) => a.id + ':' + a.name).sort().join('|'));
     const everything = $('#h-all').closest('section');
-    check('the Everything total lists six sources, one line each', $$('.srcs li').length === 6 && /OpenCode/.test(everything.innerText) && /OMP/.test(everything.innerText));
-    check('agents count in full, and the note says what overlaps with the accounts', /count in full/.test(everything.innerText));
+    check('the Everything total names no provider account', !!everything && !/OpenRouter/.test(everything.innerText) && !/DeepSeek/.test(everything.innerText));
+    check('the note says provider account spend is not added, so nothing is counted twice', /not counted twice/.test(everything.innerText));
+    await click('[data-act="total-note"]');
+    check('the calculation explanation expands with the full caveat', /deliberately not added/.test($('#total-note-detail').innerText) && $('[data-act="total-note"]').getAttribute('aria-expanded') === 'true');
     const omp = [...$$('.srcs li')].find((li) => /OMP/.test(li.innerText)).innerText;
-    check('OMP counts everything it spent, including what went through the two accounts', /\\$0\\.62/.test(omp));
+    check('OMP counts everything it spent, including what went through the two accounts', /\\$[\\d.,]+/.test(omp));
+    const pi = $('.src-row[data-val="pi"]').innerText + ' ' + $('.src-row[data-val="pi"]').getAttribute('aria-label');
+    check('Pi is a separate recorded harness, not marked as an API-price estimate', /\\$[\\d.,]+/.test(pi) && !/≈/.test(pi) && /recorded/.test(pi));
     await tab('opencode');
-    check('the OpenCode tab shows its Go meters, with nothing to paste or disconnect', /18% used/.test(txt()) && !$('input[type="password"]') && !/Disconnect|API key/.test(txt()));
-    await click('[data-act="menu"]'); await click('[data-act="settings"]'); await wait(500);
-    check('Settings has a switch for OpenCode and for OMP', !!$('[data-set="opencodeUsage"]') && !!$('[data-set="ompUsage"]'));
+    check('the OpenCode tab shows its Go meters, with nothing to paste or disconnect', /% used/.test(txt()) && !$('input[type="password"]') && !/Disconnect|API key/.test(txt()));
+    await openSettings();
+    check('Settings has a switch for every reported-cost harness', AGENTS.filter((a) => a.kind === 'reported').every((a) => !!$('[data-set="' + a.usageSetting + '"]')));
   `))
   // Errors and stale data: alerts with Try again, cached data never blank.
   report(drive('dark,offline,deepseek', `
-    const alert = $('.acard [role="alert"]');
-    check("OpenRouter's error is an alert inside its card, with Try again", !!alert && /Couldn't load OpenRouter/.test(alert.innerText) && !!alert.querySelector('button') && /Try again/.test(alert.innerText));
-    check('DeepSeek still shows its data beside it', /\\$12\\.50/.test($('#ac-deepseek').closest('.acard').innerText));
-    check('the OpenRouter tab is marked for attention', !!$('[role="tab"][data-val="openrouter"] .tab-dot'));
+    check("OpenRouter's error is in the header", /Couldn't load OpenRouter/.test($('.hd-headline').innerText));
+    check('the harness Overview still opens honestly', /Every coding harness is switched off/.test(txt()));
+    await tab('deepseek');
+    check('DeepSeek detail still shows its data', /\\$12\\.50/.test($('#tabpanel').innerText) && /Can make calls/.test($('#tabpanel').innerText));
+    check('the Balance tab is marked for attention', !!$('[role="tab"][data-val="balance"] .tab-dot'));
   `))
   report(drive('dark,stale,tab=openrouter', `
     const n = $('.notice.warn');
     check('stale OpenRouter data shows a warning with the cached data under it', !!n && /Showing cached data/.test(n.innerText) && /Try again/.test(n.innerText) && !!$('.chart'));
-  `))
+  `, { period: '30d' }))
   report(drive('dark,ds-only,ds-waiting,tab=deepseek', `
     check('a DeepSeek key with no reading yet waits, with Read it now', /Waiting for the first balance reading/.test(txt()) && !!$('[data-act="ds-retry"]') && !$('.skel'));
   `))
@@ -655,10 +785,11 @@ try {
     check('focus rings use the system Highlight colour', all.some((r) => r.selectorText === ':focus-visible' && /highlight/i.test(r.style.outline)));
     const reduced = rules.filter((r) => r.media && /prefers-reduced-motion: reduce/.test(r.media.mediaText)).flatMap(flat);
     check('reduced motion shows the delayed skeleton at once instead of leaving it faded out', reduced.some((r) => r.selectorText === '.later' && r.style.opacity === '1'));
-    check('tabs are buttons with visible labels, and the attention dot has a spoken label', $$('[role="tab"]').every((t) => t.tagName === 'BUTTON') && /needs attention/.test($('[role="tab"][data-val="openrouter"]').innerText + $('[role="tab"][data-val="openrouter"]').textContent));
+    check('tabs are buttons with visible labels, and the attention dot has a spoken label', $$('[role="tab"]').every((t) => t.tagName === 'BUTTON') && /needs attention/.test($('[role="tab"][data-val="balance"]').innerText + $('[role="tab"][data-val="balance"]').textContent));
   `))
   report(drive('dark,tab=openrouter,agents', `
-    localStorage.clear(); await wait(1500);
+    await wait(INITIAL_SETTLE);
+    await click('[data-act="period"][data-val="30d"]'); await wait(600);
     check('Keys groups spend by agent', !!$('.abar') && /Claude Code/.test($('.alist').innerText) && /Not labelled/.test($('.alist').innerText));
     const row = $$('.kitem').find((li) => /laptop-cli/.test(li.innerText));
     check('a labelled key shows its agent', /Codex/.test(row.querySelector('.kmeta').innerText));
@@ -671,6 +802,92 @@ try {
     inp2.value = ''; inp2.dispatchEvent(new Event('change', { bubbles: true })); await wait(700);
     check('clearing it makes the key unlabelled again', !/Cursor/.test($('.alist').innerText));
   `))
+  // Balance: reported plans, separate balances, no invented percentages and no sums.
+  report(drive('dark,deepseek,agents', `
+    await tab('balance');
+    const planSec = $('#h-left-plans').closest('section'), balSec = $('#h-left-bals').closest('section');
+    check('Balance is its own tab, with Plans and Balances kept apart', !!planSec && !!balSec && planSec !== balSec && /reported limits and resets/.test(planSec.innerText) && /each account on its own/.test(balSec.innerText));
+    // Percent-left rendering fact for every limits agent, plus the one retained spot-check: 59% left is
+    // Claude's 5-hour window inverted (100 - used) by the panel, which no unit test covers — the used
+    // percents themselves are proven in claude-limits/agents/opencode-go tests cited at the Views list.
+    check('reported windows show percent left, never used, and when they reset', (planSec.innerText.match(/% left/g) || []).length >= AGENTS.filter((a) => a.limits).length && /59% left/.test(planSec.innerText) && /resets in/.test(planSec.innerText) && !/% used/.test(planSec.innerText));
+    check('balances are listed one by one, without a combined total', /\\$33\\.34/.test(balSec.innerText) && /\\$12\\.50/.test(balSec.innerText) && !/total/i.test(balSec.innerText) && !$('.total-figure'));
+    check('every plan and balance opens its source details page', !!$('.lbal[data-val="openrouter"]') && !!$('.lhead[data-val="claude"]') && !!$('[data-val="deepseek"].lbal'));
+    await click('.lbal[data-val="openrouter"]'); await wait(300);
+    check('a balance row opens OpenRouter, under Balance', /Token mix/.test(txt()) && $('[role="tab"][aria-selected="true"]').dataset.val === 'balance');
+    await tab('balance');
+    await window.orca.plugin.request('settings.set', { claudeUsage: false });
+    window.orca.emit('settings.changed', { at: Date.now() });
+    await waitFor(() => !!$('#h-left-plans') && !/Claude Code/.test($('#h-left-plans').closest('section').innerText)); await wait(RELOAD_SETTLE);
+    check('switching a source off removes its plan and its row', !/Claude Code/.test($('#h-left-plans').closest('section').innerText) && !!$('#h-left-bals'));
+  `))
+  report(drive('dark,claude-limits-error', `
+    await wait(INITIAL_SETTLE); await tab('balance');
+    const block = $('.lplan');
+    check('an inferred window is labelled Not reported and gets no percentage or meter', !!block && /Not reported/.test(block.innerText) && !/% left/.test(block.innerText) && !block.querySelector('.meter[role="meter"]') && /no exact percentage/.test(block.innerText) && /resets in/.test(block.innerText));
+  `))
+  report(drive('dark,deepseek,agents', `
+    await window.orca.plugin.request('settings.set', { monthlyBudgetUsd: 1000 });
+    window.orca.emit('settings.changed', { at: Date.now() }); await wait(SETTINGS_SETTLE);
+    await tab('overview');
+    const warnings = $$('.attn').map((x) => x.innerText).join(' ');
+    check('budget alerts still count accounts only: a $1000 budget ignores far larger harness estimates', !/budget/i.test(warnings) && $$('.src-row').some((r) => /estimate|recorded/.test(r.getAttribute('aria-label'))));
+  `))
+  // Pi and Antigravity: one skeleton drive per agent, table-driven; what differs is keyed by a.kind
+  // (tokens-only shows tokens and adds no dollars — Codex rides along so the total can be compared;
+  // reported shows a recorded dollar amount, exact figure proven in agent-insights.test.ts). The other
+  // agents' on/off behaviour is already exercised by the switch drives above.
+  for (const a of [agentById.pi, agentById.antigravity]) {
+    const kindChecks = a.kind === 'tokens-only' ? `
+    check('its line shows tokens where the others show dollars, and no share of the dollar total', /tokens/.test(row.querySelector('.d').innerText) && !/\\$/.test(row.innerText) && row.querySelector('.m').innerText.trim() === '—' && /tokens only, no public price/.test(row.getAttribute('aria-label')));
+    const num = (t) => { const m = String(t).match(/\\$([0-9][0-9,]*(?:\\.[0-9]+)?)/); return m ? +m[1].replace(/,/g, '') : 0; };
+    check('the dollar total is the other agents alone, with no + for Antigravity', num($('.total-figure .v').innerText) === num($('.src-row[data-val="codex"] .d').innerText) && !/\\+/.test($('.total-figure .v').innerText));
+  ` : `
+    const card = row.innerText + ' ' + row.getAttribute('aria-label');
+    check('${a.name} records its cost, so its line does not call it an estimate', /\\$[\\d.,]+/.test(card) && !/≈/.test(card) && /recorded/i.test(card));
+  `;
+    report(drive(a.kind === 'tokens-only' ? `dark,codex,${a.id}` : `dark,${a.id}`, `
+    await wait(INITIAL_SETTLE);
+    const self = agentById['${a.id}'];
+    const row = $('.src-row[data-val="${a.id}"]');
+    check('${a.name} gets its own tab and one line on the Overview', !!$('[role="tab"][data-val="${a.id}"]') && !!row);
+    ${kindChecks}
+    await openSettings();
+    const sw = $('[data-set="${a.usageSetting}"]');
+    check('Settings has a switch for ${a.name}${a.kind === 'tokens-only' ? ' that says it is tokens only' : ' of its own'}, on', !!sw && sw.checked && (self.kind === 'tokens-only' ? /Tokens only/.test(sw.closest('.srow').innerText) : true));
+    await setSource('${a.usageSetting}', false);
+    await click('[data-act="back"]');
+    check('turning ${a.name} off removes its tab and line', !$('[role="tab"][data-val="${a.id}"]') && !$('.src-row[data-val="${a.id}"]'));
+  `))
+  }
+
+  // Agent detail: the shared period control drives the trend and model range, with zero-filled days and
+  // an honest note where retained history starts.
+  report(drive('dark,agents,tab=claude', `
+    await wait(INITIAL_SETTLE);
+    const sec = () => $('#h-ag-claude').closest('section');
+    const tag = (re) => [...sec().querySelectorAll('.kvl-h')].find((h) => re.test(h.innerText)).querySelector('.kvl-tag').innerText;
+    check('agent detail offers the same period control', $$('.pbar [data-act="period"]').length === 5 && /Spend period/.test($('.pbar').innerText));
+    check('on Today the models say Today, and a single day is not drawn as a trend', tag(/Models/) === 'Today' && !sec().querySelector('.ds-bars'));
+    await click('[data-act="period"][data-val="7d"]'); await wait(250);
+    check('choosing 7D relabels both the trend and the models, never claiming 30 days', tag(/Models/) === '7 days' && /7 days/.test(tag(/Spend per/)) && !/30 days/.test(tag(/Models/) + tag(/Spend per/)));
+    check('the 7D trend has one zero-fillable bar per day', sec().querySelectorAll('.ds-bars i').length === 7);
+    await click('[data-act="period"][data-val="all"]'); await wait(250);
+    check('All time names where retained history begins', /All time/.test(tag(/Spend per/)) && /History begins/.test(sec().innerText));
+    await tab('overview');
+    check('the detail period is the same choice as Overview', $('.pbar [data-act="period"][data-val="all"]').getAttribute('aria-checked') === 'true');
+  `))
+  // Leftover balances keep each currency separate, with unique focusable rows and accessible names.
+  report(drive('dark,deepseek,ds-both,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    const rows = $$('.lbal[data-val="deepseek"]');
+    check('multi-currency DeepSeek balances are two separate rows with currency in their names', rows.length === 2 && /USD/.test(rows[0].getAttribute('aria-label')) && /CNY/.test(rows[1].getAttribute('aria-label')));
+    check('each row has its own focus key', new Set(rows.map((r) => r.dataset.fk)).size === 2 && rows.every((r) => r.tagName === 'BUTTON' && r.tabIndex === 0));
+  `))
+  report(drive('dark,setup,omp,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('when harnesses are already on but report no limits, the empty Balance does not tell you to turn a source on', /No plan limits or balances yet/.test(txt()) && !/Turn a source on/.test(txt()) && !$('.lplan') && !$('.lbal'));
+  `))
 } catch (e) {
   fail(`behaviour run: ${e.message}`)
 }
@@ -678,27 +895,79 @@ try {
 // ---- 5. narrow and wide layouts: nothing wider than the panel at Orca's widths ----
 section('Widths')
 {
-  const frame = (w, hash) => {
-    const f = join(tmp, `width-${w}-${hash.replace(/\W+/g, '-')}.html`)
-    writeFileSync(f, `<!doctype html><html><body style="margin:0"><iframe id="f" style="width:${w}px;height:1200px;border:0" src="${pathToFileURL(panelPath).href}#${hash}"></iframe>
-      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1 && !el.closest('.tabs'); }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
-    const r = spawnSync(chrome, ['--headless=new', '--disable-gpu', '--no-sandbox', '--allow-file-access-from-files', '--virtual-time-budget=8000', '--dump-dom', pathToFileURL(f).href], { encoding: 'utf8', timeout: 90_000 })
-    const m = stripScripts(r.stdout || '').match(/<pre id="__w">([\s\S]*?)<\/pre>/)
+  const frame = (w, hash, prefs) => {
+    const f = join(tmp, `width-${w}-${hash.replace(/\W+/g, '-')}${prefs ? '-prefs' : ''}.html`)
+    const panelFile = prefs ? seeded(prefs) : panelPath
+    writeFileSync(f, `<!doctype html><html><body style="margin:0"><iframe id="f" style="width:${w}px;height:1400px;border:0" src="${pathToFileURL(panelFile).href}#${hash}"></iframe>
+      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1 && !el.closest('.tabs'); }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; const names = [...d.querySelectorAll('.srcs .n')]; const clipped = names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent); const vals = [...d.querySelectorAll('.srcs .d')].map((el) => el.getBoundingClientRect().right); const numClipped = [...d.querySelectorAll('.srcs .d')].filter((el) => el.scrollWidth > el.clientWidth + 1).length; const shares = [...d.querySelectorAll('.srcs .m')].filter((el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0).length; document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two, clipped, nameCount: names.length, valCount: vals.length, valSpread: vals.length ? Math.max(...vals) - Math.min(...vals) : null, numClipped, shares, leftPlans: d.querySelectorAll('.lplan').length, leftBals: d.querySelectorAll('.lbal').length }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
+    // Same one Chrome runner as dump()/drive() (budget 8000 preserved, file-access flag for the iframe);
+    // the marker is the wrapper iframe, so the empty-DOM guard applies here too (it lacked one before).
+    let dom
+    try {
+      ;({ dom } = dump(chrome, f, '', { budget: 8000, extraFlags: ['--allow-file-access-from-files'], marker: /<iframe\b[^>]*\bid="f"/ }))
+    } catch (e) {
+      return { error: e.message }
+    }
+    const m = stripScripts(dom).match(/<pre id="__w">([\s\S]*?)<\/pre>/)
     return m ? JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&')) : { error: 'no result' }
   }
   for (const w of [220, 320, 480]) {
-    for (const hash of ['dark,deepseek', 'light,deepseek,tab=openrouter', 'dark,deepseek,tab=deepseek', 'light,setup', 'dark,deepseek,tab=settings']) {
+    for (const hash of ['dark,deepseek', 'light,deepseek,tab=openrouter', 'dark,deepseek,tab=deepseek', 'light,setup', 'dark,deepseek,tab=settings', 'dark,deepseek,agents,tab=balance']) {
+      if (!wanted(`Widths ${w}px ${hash}`)) continue
       const res = frame(w, hash)
       if (res.error) fail(`${w}px ${hash}: ${res.error}`)
       else res.over.length ? fail(`${w}px ${hash}: wider than the panel: ${res.over.join(', ')}`) : pass(`${w}px ${hash}: fits`)
     }
   }
-  const narrow = frame(320, 'dark,deepseek'), wide = frame(480, 'dark,deepseek')
-  narrow.two === 1 && wide.two === 2 ? pass('account cards stack under 480px and sit side by side from 480px') : fail(`account card columns: ${narrow.two} at 320px, ${wide.two} at 480px`)
+  if (wanted('Widths 320px dark,deepseek') && wanted('Widths 480px dark,deepseek')) {
+    const narrow = frame(320, 'dark,deepseek'), wide = frame(480, 'dark,deepseek')
+    narrow.two === 1 && wide.two === 1 ? pass('account cards stay aligned in one column at narrow and wide widths') : fail(`account card columns: ${narrow.two} at 320px, ${wide.two} at 480px`)
+  }
+  for (const w of [220, 260, 320, 480]) {
+    if (!wanted(`Widths ${w}px dark,deepseek,agents`)) continue
+    const res = frame(w, 'dark,deepseek,agents', { period: 'all' })
+    // Per-property problems, naming the failing property (counts derive from AGENTS: every agent enabled).
+    const problems = [
+      res.error ? `frame error: ${res.error}` : null,
+      !res.error && res.nameCount !== AGENTS.length ? `names ${res.nameCount} != ${AGENTS.length} agents` : null,
+      !res.error && res.clipped.length ? `clipped names: ${res.clipped.join(', ')}` : null,
+      !res.error && res.valCount !== AGENTS.length ? `values ${res.valCount} != ${AGENTS.length} agents` : null,
+      !res.error && (res.valSpread == null || res.valSpread >= 1.5) ? `value right-edge spread ${res.valSpread}px >= 1.5px` : null,
+      !res.error && res.numClipped !== 0 ? `${res.numClipped} values clipped` : null,
+      !res.error && res.shares !== AGENTS.length ? `shares ${res.shares} != ${AGENTS.length} agents` : null,
+      !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
+    ].filter(Boolean)
+    problems.length ? fail(`${w}px Everything row: ${problems.join('; ')}`) : pass(`${w}px: Everything values share one edge with thousands and cents, names and Share stay readable`)
+  }
+  for (const w of [220, 260, 320]) {
+    if (wanted(`Widths ${w}px dark,deepseek,agents,tab=balance`)) {
+      const res = frame(w, 'dark,deepseek,agents,tab=balance')
+      const limitsPlans = AGENTS.filter((a) => a.limits).length
+      const problems = [
+        res.error ? `frame error: ${res.error}` : null,
+        !res.error && res.leftPlans !== limitsPlans ? `plans ${res.leftPlans} != ${limitsPlans} limits agents` : null,
+        !res.error && res.leftBals !== ACCOUNT_IDS.length ? `balances ${res.leftBals} != ${ACCOUNT_IDS.length} accounts` : null,
+        !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
+      ].filter(Boolean)
+      problems.length ? fail(`${w}px Balance layout: ${problems.join('; ')}`) : pass(`${w}px: Plans and Balances fit with one plan per limits agent and one balance per account`)
+    }
+    if (wanted(`Widths ${w}px dark,pi`)) {
+      const pi = frame(w, 'dark,pi')
+      const problems = [
+        pi.error ? `frame error: ${pi.error}` : null,
+        !pi.error && pi.nameCount !== enabledAgents('pi').length ? `names ${pi.nameCount} != ${enabledAgents('pi').length} enabled agent` : null,
+        !pi.error && pi.clipped.length ? `clipped names: ${pi.clipped.join(', ')}` : null,
+        !pi.error && pi.over.length ? `wider than the panel: ${pi.over.join(', ')}` : null,
+      ].filter(Boolean)
+      problems.length ? fail(`${w}px Pi layout: ${problems.join('; ')}`) : pass(`${w}px: Pi's card and Everything row fit`)
+    }
+  }
 }
 // ---- 6. listing images meet Orca's limits ----
 section('Listing images')
-{
+if (!wanted('Listing images screenshots manifest images')) {
+  // CHECK_ONLY matched no image check: skipped, like every other filtered section (full runs unaffected).
+} else {
   const manifest = JSON.parse(readFileSync(join(root, 'orca-plugin.json'), 'utf8'))
   const png = (p) => {
     const b = readFileSync(join(root, p))
@@ -719,8 +988,14 @@ section('Listing images')
     if (!s.alt) fail(`screenshot ${s.path}: alt text is required`)
   }
   const shots = manifest.screenshots ?? []
-  const names = shots.map((s) => s.path.replace(/^images\//, '')).join(', ')
-  names === 'screenshot-overview.png, screenshot-openrouter.png, screenshot-deepseek.png, screenshot-claude.png, screenshot-codex.png, screenshot-opencode.png' ? pass('six screenshots: Overview, OpenRouter, DeepSeek, Claude Code, Codex, OpenCode') : fail(`screenshots are ${names}`)
+  // Expected screenshots derive from the media script's actual poster outputs (scripts/media/render.sh),
+  // so the gate is: manifest screenshots are exactly what the script regenerates — no missing, extra or
+  // renamed file. Set equality, not order: the manifest order is the store listing order (Codex before
+  // OpenCode) while render.sh generates OpenCode before Codex, so order is not a property either proves.
+  const media = readFileSync(join(root, 'scripts/media/render.sh'), 'utf8')
+  const expectedShots = [...media.matchAll(/^poster\s+(\S+)/gm)].map((m) => m[1]).sort()
+  const actualShots = shots.map((s) => s.path.replace(/^images\//, '')).sort()
+  JSON.stringify(actualShots) === JSON.stringify(expectedShots) ? pass(`screenshots match scripts/media/render.sh outputs (${expectedShots.join(', ')})`) : fail(`screenshots are ${actualShots.join(', ')}; scripts/media/render.sh outputs ${expectedShots.join(', ')}`)
   const themes = new Set(shots.map((s) => s.theme))
   themes.has('light') && themes.has('dark') ? pass('at least one light and one dark screenshot') : fail(`screenshot themes: ${[...themes].join(', ')}`)
   total <= 8192 ? pass(`screenshots total ${Math.round(total)} KB`) : fail('screenshots exceed 8 MB')

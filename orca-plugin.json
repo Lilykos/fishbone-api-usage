@@ -3,7 +3,7 @@
   "id": "fishbone-api-usage",
   "name": "fishbone API Usage",
   "version": "1.1.0",
-  "description": "OpenRouter, DeepSeek, Claude Code, Codex, OpenCode and OMP side by side in Orca's sidebar: balances, spend, and your real limits, with one total of everything. Spend history, models and keys for OpenRouter; DeepSeek's spend is worked out from its balance; the coding agents are read from the files they keep on your machine. Read-only; keys stay in Orca's encrypted secret store.",
+  "description": "Coding-harness spend and provider balances in Orca's sidebar: Claude Code, Codex, OpenCode, OMP, Pi and Antigravity usage, plus OpenRouter and DeepSeek balances and available plan limits. Estimates and recorded costs are identified. Keys stay in Orca's encrypted secret store.",
   "author": {
     "name": "Lilykos",
     "url": "https://github.com/Lilykos"
@@ -21,7 +21,7 @@
       "path": "images/screenshot-overview.png",
       "theme": "dark",
       "caption": "Every source, one total",
-      "alt": "Overview, dark: today's and this month's spend in the header, the Everything total by source, then a card for each of the six sources."
+      "alt": "Overview, dark: today's and this month's spend in the header, the Everything total by source, then one line for each source."
     },
     {
       "path": "images/screenshot-openrouter.png",
@@ -197,6 +197,20 @@
         "key": "ompUsage",
         "title": "Show OMP",
         "description": "Estimates what OMP costs from the session files it keeps on this machine (token counts, models, times and the cost it wrote down, never message text). Nothing leaves your machine.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "piUsage",
+        "title": "Show Pi",
+        "description": "Reads the cost Pi records in the session files it keeps on this machine (token counts, models, times and the recorded cost, never message text). Pi is counted on its own, apart from OMP. Nothing leaves your machine.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "antigravityUsage",
+        "title": "Show Antigravity",
+        "description": "Counts the tokens Antigravity's CLI uses, from the conversation databases it keeps on this machine (token counts, models and times, never message text). Its models have no public price, so it shows tokens, not a cost. Nothing leaves your machine.",
         "type": "boolean",
         "default": true
       },

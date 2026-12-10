@@ -16,16 +16,16 @@
 
 </div>
 
-fishbone API Usage shows your spend side by side: the money left on your OpenRouter and DeepSeek accounts and how long it lasts, and what Claude Code, Codex, OpenCode and OMP cost, with where their limits stand. The total includes each agent in full, so spend through those accounts may appear twice.
+fishbone API Usage shows spend by coding agent, one line each, and under Balance what remains on your provider accounts and plans. The harness total counts each agent in full; OpenRouter and DeepSeek account spend is available in their details and is not added to that total.
 
-<img src="images/screenshot-overview.png" alt="Overview: the Everything total by source, then a card for OpenRouter, DeepSeek, Claude Code, Codex, OpenCode and OMP">
+<img src="images/screenshot-overview.png" alt="Overview: the Everything total by source, then one line for each source: OpenRouter, DeepSeek, Claude Code, Codex, OpenCode, OMP, Pi and Antigravity">
 
 ## Install
 
 Needs Orca 1.4.274 or later.
 
 1. Run `orca plugin install Lilykos/fishbone-api-usage` and approve what it can access.
-2. Open the panel and connect an account. Either one is enough; you can add the other later.
+2. Open the panel. Local coding agents work without an API account; connect either account if you want its balance and details.
    - OpenRouter needs a **management key** (OpenRouter Settings › Management Keys).
    - DeepSeek needs an **API key**.
 
@@ -54,13 +54,14 @@ OpenRouter's all-time figure is a lower bound: it uses the larger of retained ac
 
 ## Coding agents
 
-Claude Code, Codex, OpenCode and OMP each get a tab (only if they are on your machine) and a card on the Overview. All are on by default. Settings opens with a switch for each of the six sources: one that is off is gone from the panel and from every total, budget and alert. A period control (Today, 7D, 30D, All) sets the spend every source shows on the Overview.
+Claude Code, Codex, OpenCode, OMP, Pi and Antigravity each get a tab (only if they are on your machine) and a line on the Overview. All are on by default. Settings has a switch for each source: one that is off is gone from the panel and from every total, budget and alert. A period control (Today, 7D, 30D, This month, All) sets the spend shown for each harness.
 
-- **What it cost.** Claude Code and Codex are the tokens priced at API list prices, from the session files they keep (`~/.claude`, `~/.codex`): "what the same usage would cost on the API", not your subscription bill, marked ≈. OpenCode (its database, `~/.local/share/opencode`) and OMP (`~/.omp/agent/sessions`) write the cost of every message themselves, so those figures are as recorded.
+- **What it cost.** Claude Code and Codex are the tokens priced at API list prices, from the session files they keep (`~/.claude`, `~/.codex`): "what the same usage would cost on the API", not your subscription bill, marked ≈. OpenCode (its database, `~/.local/share/opencode`), OMP (`~/.omp/agent/sessions`) and Pi (`~/.pi/agent/sessions`) record costs themselves; Pi and OMP are counted separately.
+- **Antigravity: tokens, not dollars.** Antigravity's CLI keeps each conversation in its own database (`~/.gemini/antigravity-cli/conversations`). The plugin reads those read-only and takes only each response's model, time and token counts, never message text. Its models have no public price, so Antigravity shows tokens per day and per model and adds nothing to the dollar total. It reports no limits, so it has none under Balance.
 - **Your plan and your real limits.** Codex writes its 5-hour and weekly limits and plan into its session files, so those are exact. For Claude the plugin asks Anthropic, the way Orca's own usage bar does, using the sign-in Claude Code already keeps on your machine (the macOS Keychain item `Claude Code-credentials`, which macOS may ask you to allow, or `~/.claude/.credentials.json`) for one read-only request to `api.anthropic.com/api/oauth/usage`. That sign-in also names your plan. It is used for that request and dropped: never saved, logged, shown or sent anywhere else, and never renewed here. If Anthropic can't be asked, the panel says why and shows a 5-hour window worked out from your messages (≈).
 - **OpenCode Go.** With a Go subscription, the OpenCode tab shows your 5-hour, weekly and monthly limits with percent used and reset times, from OpenCode's documented usage endpoint (`opencode.ai/inference/go/v1/usage`). Nothing to paste: it uses the sign-in OpenCode already keeps on this machine (in its database, or `auth.json`) for that one request, the way Orca's own usage bar does for Claude. The sign-in is never saved, logged, shown or renewed.
-- **Spend by agent.** OpenCode and OMP show their combined spend through OpenRouter and DeepSeek. The Everything total counts each agent in full; some of that spend may also appear in account figures.
-- **One total.** The Overview adds every source into a single "Everything" figure at the top, each on its own line, and the header repeats it on every tab. The banner's alerts and your budget stay about your two accounts.
+- **Spend by agent.** The Everything total counts each harness in full. It excludes account spend, which can overlap with what agents record through OpenRouter and DeepSeek.
+- **Balance.** One tab groups account balances and available plan limits without adding balances to estimated usage. OpenRouter's and DeepSeek's own pages (charts, models, keys) open from their rows there; they are not tabs of their own. Alerts and budgets stay about your accounts.
 
 Only token counts, models, times and recorded costs are read, never message text, and only daily totals are kept. Turning an agent off forgets everything read for it. The first read of a long history takes about a minute; after that only new lines are read.
 
@@ -72,13 +73,13 @@ Only token counts, models, times and recorded costs are read, never message text
 
 ## Features
 
-- One headline: what everything cost today and this month, and anything that needs you (an account running out, offline or refused). What is left on each account is on its card.
-- A card per account with balance, today, this month and days left, each marked reported or worked out.
+- Harness spend for the selected period, with recorded costs and API-price estimates identified.
+- A Balance tab with account balances, runway and available plan limits; each account's full page opens from it.
 - OpenRouter: spend or tokens by day, the models behind each day, and your keys with their limits.
 - DeepSeek: spend per day, the balance trend, and whether it can make calls.
 - Alerts for low balances and budgets.
-- Claude Code, Codex, OpenCode and OMP: cost, plan and your real limits and resets, from the files they keep and, for Claude and OpenCode Go, from the provider.
-- One "Everything" total across every source, with agents counted in full and potential account overlap noted.
+- Claude Code, Codex, OpenCode, OMP and Pi: per-harness cost and usage, with available plan limits and resets. Antigravity: tokens per day and per model.
+- One "Everything" total across coding harnesses, excluding account spend that may overlap.
 
 ## Privacy
 
@@ -86,4 +87,4 @@ Keys stay in Orca's encrypted secret store and never reach the panel. The plugin
 
 ## Credits and licence
 
-The OpenRouter, DeepSeek, Claude Code, Codex and OpenCode logos are from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT, [licence](branding/logos/LOBEHUB-ICONS-LICENSE.txt)); the OMP mark is a simple π drawn for this plugin. The marks belong to their owners and are used only to identify those services here; this plugin is not made by or affiliated with any of them. The wordmark is set in [Antonio](https://github.com/googlefonts/antonioFont) by The Antonio Project Authors, under the [SIL Open Font License 1.1](branding/fishbone/ANTONIO-OFL.txt). The plugin is [MIT](LICENSE) licensed.
+The OpenRouter, DeepSeek, Claude Code, Codex and OpenCode logos are from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT, [licence](branding/logos/LOBEHUB-ICONS-LICENSE.txt)); the OMP mark is a simple π and the Antigravity mark a simple arch, both drawn for this plugin. The marks belong to their owners and are used only to identify those services here; this plugin is not made by or affiliated with any of them. The wordmark is set in [Antonio](https://github.com/googlefonts/antonioFont) by The Antonio Project Authors, under the [SIL Open Font License 1.1](branding/fishbone/ANTONIO-OFL.txt). The plugin is [MIT](LICENSE) licensed.
