@@ -31,7 +31,7 @@ export interface HttpRequest {
 }
 
 /** Retry-After in seconds; undefined when absent or not a number of seconds. */
-export function parseRetryAfterMs(header: string | null): number | undefined {
+function parseRetryAfterMs(header: string | null): number | undefined {
   if (header === null) return undefined
   const seconds = Number(header.trim())
   if (!Number.isFinite(seconds) || seconds < 0) return undefined

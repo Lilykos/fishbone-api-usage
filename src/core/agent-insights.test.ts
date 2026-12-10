@@ -133,6 +133,30 @@ test('estimated harnesses price known models, group variants and keep unknown to
   assert.equal(v.unpriced, 0)
 })
 
+test('a tokens-only harness is never priced by model name, so its models order by tokens', () => {
+  const days: AgentDays = {
+    '2026-12-05': {
+      // A priceable name must not leak dollars into a tokens-only harness (claude-opus-4-5 lists at $5/M input).
+      'claude-opus-4-5': row({ input: 1e6 }),
+      'antigravity-model-1527': row({ input: 2e6 }),
+    },
+  }
+  const r = harnessInsights(days, 'antigravity', NOW)
+  const t = r.periods.today
+  assert.equal(t.cost, 0)
+  assert.equal(t.unpriced, 3e6)
+  assert.equal(t.tokens, 3e6)
+  assert.deepEqual(t.models.map((m) => m.model), ['antigravity-model-1527', 'claude-opus-4-5'])
+  for (const m of t.models) {
+    assert.equal(m.cost, null, 'a tokens-only model has no cost, like an unpriced one')
+    assert.equal(m.unpriced, m.tokens)
+  }
+  assert.equal(r.periods.all.cost, 0)
+  assert.equal(r.periods.all.unpriced, 3e6)
+  assert.equal(r.daily[0].cost, 0)
+  assert.equal(r.daily[0].unpriced, 3e6)
+})
+
 test('daily rows are sparse, ordered and add up to the all-retained totals', () => {
   const days: AgentDays = {
     '2026-12-05': { 'claude-sonnet-5-5': row(million) },

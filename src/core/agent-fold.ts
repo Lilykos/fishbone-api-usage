@@ -4,11 +4,12 @@
 // The figures use the stored days' semantics. OpenCode, OMP and Pi write down the cost of each message, so their
 // recorded cost is used as it stands. Claude and Codex have no recorded cost, so their tokens are priced at the
 // API list price; tokens of a model with no list price stay visible as `unpriced` and are left out of `cost`.
+// A tokens-only harness (Antigravity) is never priced at all: every token is unpriced and its models order by tokens.
 // Days are UTC days. A day after `today` never counts, and every range includes today.
 //
 // Every cost is accumulated from the same per-row price, never by repricing aggregated tokens: with small
 // per-day costs the two round differently over many days (see rowCost and addRow).
-import { REPORTED, type AgentKind } from './agent-registry'
+import { AGENTS, REPORTED, type AgentKind } from './agent-registry'
 import { PRICES, type Price } from './prices'
 import { utcDay } from './dates'
 import { round4 } from './util'
@@ -73,9 +74,12 @@ const isoDay = /^\d{4}-\d{2}-\d{2}$/
 const emptyTotals = (): InsightTotals => ({ cost: 0, tokens: 0, unpriced: 0, via: 0 })
 
 /** The cost of one stored day/model row, and how many of its tokens no price covered. */
-function rowCost(reported: boolean, model: string, row: DayModel): { cost: number; unpriced: number } {
+function rowCost(reported: boolean, tokensOnly: boolean, model: string, row: DayModel): { cost: number; unpriced: number } {
   const tokens = sumTokens(row)
   if (reported) return { cost: row.c ?? 0, unpriced: 0 }
+  // A tokens-only harness (Antigravity) is never priced, even when a model name happens to list a price:
+  // its tokens are all unpriced, so model order falls to tokens alone.
+  if (tokensOnly) return { cost: 0, unpriced: tokens }
   const price = priceOf(model)
   return price ? { cost: costOf(row, price), unpriced: 0 } : { cost: 0, unpriced: tokens }
 }
@@ -105,10 +109,11 @@ interface PeriodAcc {
 }
 
 /** Turn one period's accumulators into its wire shape: rounded totals, sorted models and their shares. */
-function finishPeriod(from: string, to: string, acc: PeriodAcc, reported: boolean): PeriodInsight {
+function finishPeriod(from: string, to: string, acc: PeriodAcc, reported: boolean, tokensOnly: boolean): PeriodInsight {
   const rows: InsightModel[] = [...acc.models].map(([model, a]) => {
     if (reported) return { model, cost: round4(a.c), tokens: sumTokens(a), unpriced: 0, via: round4(a.v), share: 0 }
-    return { model, cost: priceOf(model) ? round4(a.c) : null, tokens: sumTokens(a), unpriced: a.u, via: 0, share: 0 }
+    // Tokens-only models report a null cost like unpriced ones, whatever the price list knows their name by.
+    return { model, cost: !tokensOnly && priceOf(model) ? round4(a.c) : null, tokens: sumTokens(a), unpriced: a.u, via: 0, share: 0 }
   })
   const priced = rows.reduce((sum, r) => sum + (r.cost ?? 0), 0) || 1
   for (const r of rows) r.share = r.cost == null ? 0 : r.cost / priced
@@ -137,6 +142,7 @@ function finishPeriod(from: string, to: string, acc: PeriodAcc, reported: boolea
 export function foldAgentDays(days: AgentDays, kind: AgentKind, now: number): HarnessInsights {
   const today = utcDay(now)
   const reported = REPORTED.includes(kind)
+  const tokensOnly = AGENTS.some((a) => a.id === kind && a.kind === 'tokens-only')
 
   // One accumulator for every range, plus one for every retained day. A day is bucketed into each range whose
   // start it is on or after, so the rows are read once regardless of how many ranges the caller asks about.
@@ -152,7 +158,7 @@ export function foldAgentDays(days: AgentDays, kind: AgentKind, now: number): Ha
     const dayTotals = byDate.get(date) ?? emptyTotals()
     const inPeriod = starts.filter(([, from]) => from === null || date >= from).map(([key]) => key)
     for (const [model, row] of Object.entries(models)) {
-      const { cost, unpriced } = rowCost(reported, model, row)
+      const { cost, unpriced } = rowCost(reported, tokensOnly, model, row)
       const via = reported ? row.v ?? 0 : 0
       const tokens = sumTokens(row)
       dayTotals.cost += cost
@@ -193,7 +199,7 @@ export function foldAgentDays(days: AgentDays, kind: AgentKind, now: number): Ha
     trackedThrough,
     days: daily.length,
     periods: Object.fromEntries(
-      INSIGHT_PERIODS.map((key) => [key, finishPeriod(fromOf(key), today, periods[key], reported)]),
+      INSIGHT_PERIODS.map((key) => [key, finishPeriod(fromOf(key), today, periods[key], reported, tokensOnly)]),
     ) as Record<InsightPeriod, PeriodInsight>,
     daily,
   }

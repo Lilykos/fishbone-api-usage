@@ -10,12 +10,12 @@
 //    day/model totals for old events must be preserved.
 import { assert, test } from 'orca/testing'
 // @ts-ignore node typings are not shipped with Orca's test kit
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { join } from 'node:path'
 import { agentRoots, scanAgents } from './agent-scan'
-import { RECENT_WINDOW_MS, addEvent, agentView, claudeWindow, emptyState, packState, unpackState, type AgentKind, type AgentState, type UsageEvent } from '../core/agents'
-import { DAY, NOW, claudeLine, codexTurn, makeAntigravityDb, makeOpenCodeDb, openSqlite, piLine, withHome, type HomePaths } from '../../tests/helpers'
+import { RECENT_WINDOW_MS, addEvent, agentView, claudeWindow, emptyState, forgetAgent, hash32, packState, pathKey, unpackState, type AgentKind, type AgentState, type UsageEvent } from '../core/agents'
+import { DAY, NOW, claudeLine, codexTurn, makeAntigravityDb, makeOpenCodeDb, openSqlite, piLine, withHome, type HomePaths, type HomeScope } from '../../tests/helpers'
 
 type Roots = ReturnType<typeof agentRoots>
 
@@ -137,6 +137,2235 @@ test('a day the database no longer returns is preserved by the one-time rebuild'
     await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
     assert.equal(agentView(st, 'opencode', NOW).all.cost, 1, 'a day with no source rows must be kept')
     assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].c, 0.4)
+  })
+})
+
+/** Moves a database file and any `-wal`/`-shm` sidecars beside it to `to` (plus the same suffix). */
+function moveDbFile(from: string, to: string): void {
+  for (const suffix of ['', '-wal', '-shm']) {
+    if (existsSync(from + suffix)) renameSync(from + suffix, to + suffix)
+  }
+}
+
+/**
+ * A second OpenCode database in the same folder as `opencode.db`, holding one finished message. The builder
+ * always creates a file named `opencode.db`, so the second database is built in a scratch subfolder and its
+ * file renamed to `opencode-nightly.db` (still matching the scanner's `opencode*.db` pattern).
+ * Returns the nightly database path, or null when SQLite is unavailable.
+ */
+async function makeNightlyDb(opencodeDir: string, id: string, at: string, cost: number): Promise<string | null> {
+  const scratch = join(opencodeDir, 'nightly-tmp')
+  mkdirSync(scratch, { recursive: true })
+  const db = await makeOpenCodeDb(scratch, [{ id, at, cost }])
+  if (!db) return null
+  db.close()
+  const nightly = join(opencodeDir, 'opencode-nightly.db')
+  moveDbFile(join(scratch, 'opencode.db'), nightly)
+  return nightly
+}
+
+/**
+ * A second OpenCode database holding the given rows: same-id copies of a message with different creation or
+ * update times, for the stale-copy probes. Returns the nightly database path, or null when SQLite is unavailable.
+ */
+async function makeNightlyDbRows(opencodeDir: string, rows: Parameters<typeof makeOpenCodeDb>[1]): Promise<string | null> {
+  const scratch = join(opencodeDir, 'nightly-rows-tmp')
+  mkdirSync(scratch, { recursive: true })
+  const db = await makeOpenCodeDb(scratch, rows)
+  if (!db) return null
+  db.close()
+  const nightly = join(opencodeDir, 'opencode-nightly.db')
+  moveDbFile(join(scratch, 'opencode.db'), nightly)
+  return nightly
+}
+
+/**
+ * A third OpenCode database (`opencode-third.db`, matching the scanner's pattern) holding the given rows,
+ * for a newer copy that only appears at upgrade alongside the stable loser. Returns its path, or null when
+ * SQLite is unavailable.
+ */
+async function makeThirdDbRows(opencodeDir: string, rows: Parameters<typeof makeOpenCodeDb>[1]): Promise<string | null> {
+  const scratch = join(opencodeDir, 'third-rows-tmp')
+  mkdirSync(scratch, { recursive: true })
+  const db = await makeOpenCodeDb(scratch, rows)
+  if (!db) return null
+  db.close()
+  const third = join(opencodeDir, 'opencode-third.db')
+  moveDbFile(join(scratch, 'opencode.db'), third)
+  return third
+}
+
+/**
+ * A fourth OpenCode database (`opencode-fourth.db`) holding the given rows, so a fixture can show three
+ * present copies of one message id at upgrade (stable, third and the winner's database) while a fourth
+ * database carrying an unrelated row of the saved aggregate is away. Returns its path, or null when
+ * SQLite is unavailable.
+ */
+async function makeFourthDbRows(opencodeDir: string, rows: Parameters<typeof makeOpenCodeDb>[1]): Promise<string | null> {
+  const scratch = join(opencodeDir, 'fourth-rows-tmp')
+  mkdirSync(scratch, { recursive: true })
+  const db = await makeOpenCodeDb(scratch, rows)
+  if (!db) return null
+  db.close()
+  const fourth = join(opencodeDir, 'opencode-fourth.db')
+  moveDbFile(join(scratch, 'opencode.db'), fourth)
+  return fourth
+}
+
+/**
+ * An OpenCode database under an exact file name in the folder, holding the given rows. The rounding-drift
+ * fixtures name their databases `opencode-aaa.db` / `opencode-zzz.db` so the sorted scan order can be
+ * swapped between the public-era scan and the upgrade scan simply by renaming the files.
+ */
+async function makeNamedDbRows(opencodeDir: string, filename: string, rows: Parameters<typeof makeOpenCodeDb>[1]): Promise<string | null> {
+  const scratch = join(opencodeDir, filename + '-build-tmp')
+  mkdirSync(scratch, { recursive: true })
+  const db = await makeOpenCodeDb(scratch, rows)
+  if (!db) return null
+  db.close()
+  const target = join(opencodeDir, filename)
+  moveDbFile(join(scratch, 'opencode.db'), target)
+  return target
+}
+
+/** Swaps the contents of two named database files in the folder (via a temporary name). */
+function swapDbFiles(opencodeDir: string, a: string, b: string): void {
+  const pa = join(opencodeDir, a)
+  const pb = join(opencodeDir, b)
+  const tmp = join(opencodeDir, 'opencode-swap-tmp.db')
+  moveDbFile(pa, tmp)
+  moveDbFile(pb, pa)
+  moveDbFile(tmp, pb)
+}
+
+test('OpenCode spend from a database that disappears is retained, and its return does not double count', async () => {
+  await withHome(async (h) => {
+    const stable = await makeOpenCodeDb(h.paths.opencode, [{ id: 'a-stable', at: '2026-12-05T08:00:00Z', cost: 0.4 }])
+    if (!stable) return
+    stable.close()
+    const nightly = await makeNightlyDb(h.paths.opencode, 'b-nightly', '2026-12-05T09:00:00Z', 0.6)
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 1)
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    // The nightly database vanishes (renamed away, sidecars and all): its $0.60 must stay recorded.
+    moveDbFile(nightly, nightly + '.away')
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 1, 'a missing database must not erase its recorded spend')
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 1, 'the retained spend must survive repeat rescans')
+
+    // The database returns with the same message: upserting it must not count it a second time.
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 1, 'a returning database must not double count')
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+  })
+})
+
+test('OpenCode spend from a deleted row in a surviving database is retained', async () => {
+  await withHome(async (h) => {
+    const db = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'a', at: '2026-12-05T08:00:00Z', cost: 0.4 },
+      { id: 'b', at: '2026-12-05T09:00:00Z', cost: 0.6 },
+    ])
+    if (!db) return
+    db.close()
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 1)
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    const db2 = await openSqlite(join(h.paths.opencode, 'opencode.db'))
+    if (!db2) return
+    db2.prepare("DELETE FROM session_message WHERE id = 'a'").run()
+    db2.close()
+
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 1, 'a deleted row must not erase its recorded spend')
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 1, 'the retained spend must survive repeat rescans')
+  })
+})
+
+/**
+ * The state as the version before per-message retention saved it: the same day aggregates and cursors, but
+ * no retention fields. Built by round-tripping through pack/unpack so the shape is exactly what an older
+ * persisted state unpacks to.
+ */
+function preRetentionState(st: AgentState): AgentState {
+  const old = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
+  delete old.opencodeMessages
+  delete old.opencodeRemainder
+  delete old.opencodeSeedCursors
+  delete old.opencodeCountedSeen
+  const back = unpackState([JSON.stringify(old)])
+  assert.ok(back)
+  return back!
+}
+
+/**
+ * The state as the public `agents` branch (5832237) saved it: the same day aggregates and cursors, but no
+ * retention fields and the replay-repair flag never set, since that version knew neither. Round-tripped through
+ * pack/unpack shape so the scan sees exactly the fields such a state unpacks to.
+ */
+function publicBranchState(st: AgentState): AgentState {
+  const old = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
+  delete old.opencodeMessages
+  delete old.opencodeRemainder
+  delete old.opencodeMigrated
+  delete old.opencodeSeedCursors
+  delete old.opencodeCountedSeen
+  const back = unpackState([JSON.stringify(old)])
+  assert.ok(back)
+  return back!
+}
+
+test('a pre-retention OpenCode state keeps its totals when the databases are intact, and seeds retention', async () => {
+  await withHome(async (h) => {
+    const db = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'a', at: '2026-12-05T08:00:00Z', cost: 0.4 },
+      { id: 'b', at: '2026-12-05T09:00:00Z', cost: 0.6 },
+    ])
+    if (!db) return
+    db.close()
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 1)
+
+    // First scan under the retention code, from a state saved without it: totals must not move.
+    const migrated = preRetentionState(st)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1, 'migration with intact databases must keep the retained totals')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    // The intact migration seeded per-message retention: deleting a row afterwards still cannot erase it.
+    const db2 = await openSqlite(join(h.paths.opencode, 'opencode.db'))
+    if (!db2) return
+    db2.prepare("DELETE FROM session_message WHERE id = 'a'").run()
+    db2.close()
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1, 'retention seeded at migration must retain later deletions')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+  })
+})
+
+test('a pre-retention OpenCode state never drops below its saved aggregate when a database is already absent at migration', async () => {
+  await withHome(async (h) => {
+    const stable = await makeOpenCodeDb(h.paths.opencode, [{ id: 'a-stable', at: '2026-12-05T08:00:00Z', cost: 0.4 }])
+    if (!stable) return
+    stable.close()
+    const nightly = await makeNightlyDb(h.paths.opencode, 'b-nightly', '2026-12-05T09:00:00Z', 0.6)
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 1)
+
+    // Upgrade time: the nightly database is already gone, and the saved state has no retention. The day
+    // aggregate must not shrink below $1.00 -- the absent portion is carried as a per-day remainder.
+    moveDbFile(nightly, nightly + '.away')
+    const migrated = preRetentionState(st)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1, 'the pre-upgrade aggregate is the floor when rows are absent')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1, 'the remainder must survive repeat rescans')
+
+    // The database returns: its message is seen for the first time as a retained id, so it consumes the
+    // remainder portion it represents instead of being added on top of it.
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1, 'a message returning after migration must consume its remainder, not double count')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+  })
+})
+
+test('OpenCode retention survives a pack/unpack round trip, and an old state unpacks without it', () => {
+  const st = emptyState()
+  st.opencodeMessages = { a: { date: '2026-12-05', model: 'kimi-k3', tokens: { input: 1000, cacheRead: 500, cacheWrite5m: 0, cacheWrite1h: 0, output: 120 }, cost: 0.4, via: true } }
+  st.opencodeRemainder = { '2026-12-05': { 'kimi-k3': { input: 1000, cacheRead: 500, cacheWrite5m: 0, cacheWrite1h: 0, output: 120, n: 1, c: 0.6 } } }
+  const back = unpackState(packState(st))
+  assert.ok(back)
+  assert.deepEqual(back!.opencodeMessages, st.opencodeMessages)
+  assert.deepEqual(back!.opencodeRemainder, st.opencodeRemainder)
+
+  const old = preRetentionState(st)
+  assert.equal(old.opencodeMessages, undefined)
+  assert.equal(old.opencodeRemainder, undefined)
+})
+
+test('round 7: a round-6 bare DB-key snapshot unpacks to cursors from its files, and malformed cursor entries drop', () => {
+  // States saved by the round-6 code carry `opencodeSeedDbs`, a bare key list. Unpack derives each listed
+  // database's cursor from the `files` entry saved beside it and drops the legacy field, so such a dev-only
+  // state neither crashes nor loses eligibility wholesale; a listed key with no file entry gets no cursor.
+  const st = emptyState()
+  const key = pathKey('/some/opencode.db')
+  st.files[key] = { k: 'opencode', o: 12345 }
+  const legacy = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
+  legacy.opencodeSeedDbs = [key, 'missing-key']
+  const back = unpackState([JSON.stringify(legacy)])
+  assert.ok(back)
+  assert.deepEqual(back!.opencodeSeedCursors, { [key]: 12345 }, 'the cursor is derived from the same-state files entry')
+  assert.equal((back! as AgentState & { opencodeSeedDbs?: unknown }).opencodeSeedDbs, undefined, 'the legacy key list is dropped after migration')
+
+  // A malformed cursor entry is dropped on its own: that database has no eligible loser copies, the rest keep theirs.
+  const malformed = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
+  malformed.opencodeSeedCursors = { [key]: 12345, other: 'not-a-number', negative: -1 }
+  const cleaned = unpackState([JSON.stringify(malformed)])
+  assert.ok(cleaned)
+  assert.deepEqual(cleaned!.opencodeSeedCursors, { [key]: 12345 }, 'only the valid cursor entry survives unpack')
+})
+
+test('a stale older copy of an OpenCode message does not overwrite the newer retained version', async () => {
+  await withHome(async (h) => {
+    // The same message id and creation time in two databases: stable is the older copy ($0.40), nightly the
+    // newer one ($0.60, later time_updated). The newer copy must win and keep winning.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T08:00:01Z', cost: 0.4 },
+    ])
+    if (!stable) return
+    stable.close()
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T08:00:10Z', cost: 0.6 },
+    ])
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.6, 'the newer copy wins when both databases are present')
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+
+    // Nightly vanishes: the older stable copy is now the only visible row, but it must not overwrite the
+    // retained newer version -- on this rescan or the next.
+    moveDbFile(nightly, nightly + '.away')
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.6, 'an older copy must not overwrite the retained newer version')
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.6, 'the retained newer version must survive repeat rescans')
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.6, 'the returning newer copy keeps the same total')
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+  })
+})
+
+test('a stale cross-day copy does not move a retained OpenCode message to its day on a later rescan', async () => {
+  await withHome(async (h) => {
+    // The newer copy timestamps the shared message Dec 3 ($0.60, later time_updated); the older copy
+    // timestamps it Dec 4 ($0.40, earlier time_updated) in the stable database.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-04T08:01:00Z', cost: 0.4 },
+    ])
+    if (!stable) return
+    stable.close()
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-04T09:00:00Z', cost: 0.6 },
+    ])
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.6, 'the newer cross-day copy wins at first seed')
+    assert.equal(st.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(st.days.opencode['2026-12-04'], undefined, 'the older copy day holds nothing at first seed')
+
+    // A new $0.20 Dec 5 message lands in the newer copy's database.
+    const nightlyDb = await openSqlite(nightly)
+    if (!nightlyDb) return
+    const created = Date.parse('2026-12-05T08:00:00Z')
+    nightlyDb
+      .prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        'c-new',
+        's1',
+        'assistant',
+        2,
+        created,
+        created + 1000,
+        JSON.stringify({
+          model: { id: 'kimi-k3', providerID: 'opencode-go' },
+          tokens: { input: 1000, output: 100, reasoning: 20, cache: { read: 500, write: 0 } },
+          cost: 0.2,
+          time: { completed: created + 900 },
+          content: 'SECRET TEXT',
+        }),
+      )
+    nightlyDb.close()
+
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.8, 'the new message adds to the retained newer copy')
+    assert.equal(st.days.opencode['2026-12-03']['kimi-k3'].c, 0.6, 'the copied message stays on Dec 3')
+    assert.equal(st.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].c, 0.2)
+    assert.equal(st.days.opencode['2026-12-04'], undefined, 'no phantom total lands on the older copy day')
+
+    // A rescan with no database changes replays the stable cursor row (Dec 4). That losing candidate must
+    // neither replace the retained Dec 3 version nor move it, and Dec 4 must stay empty.
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.8, 'an unchanged rescan must not drop to the older copy')
+    assert.equal(st.days.opencode['2026-12-03']['kimi-k3'].c, 0.6, 'the copied message is still on Dec 3 after the rescan')
+    assert.equal(st.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].c, 0.2)
+    assert.equal(st.days.opencode['2026-12-04'], undefined, 'the older copy day stays empty after the rescan')
+  })
+})
+
+test('a newer OpenCode update with a lower cost replaces the retained contribution', async () => {
+  await withHome(async (h) => {
+    const db = await makeOpenCodeDb(h.paths.opencode, [{ id: 'a', at: '2026-12-05T08:00:00Z', cost: 0.6 }])
+    if (!db) return
+    db.close()
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.6)
+
+    // OpenCode recalculates the same message downwards and bumps its time_updated: the newer, cheaper
+    // version must replace the retained one, not be held back by it.
+    const db2 = await openSqlite(join(h.paths.opencode, 'opencode.db'))
+    if (!db2) return
+    db2.prepare("UPDATE session_message SET time_updated = ?, data = json_set(data, '$.cost', 0.1) WHERE id = 'a'").run(Date.parse('2026-12-05T08:00:05Z'))
+    db2.close()
+
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.1, 'a newer update with lower cost must replace the retained contribution')
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.1, 'the reduced cost must survive repeat rescans')
+  })
+})
+
+test('an upgrade from a public-branch state keeps spend from a database absent at upgrade', async () => {
+  await withHome(async (h) => {
+    const stable = await makeOpenCodeDb(h.paths.opencode, [{ id: 'a-stable', at: '2026-12-05T08:00:00Z', cost: 0.4 }])
+    if (!stable) return
+    stable.close()
+    const nightly = await makeNightlyDb(h.paths.opencode, 'b-nightly', '2026-12-05T09:00:00Z', 0.6)
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 1)
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    // Upgrade from the public branch: the saved state has the $1.00/2 aggregate and cursors but no
+    // retention fields and no migration flag, and the nightly database is already absent. The migration
+    // must carry the absent share as a remainder instead of rebuilding the day from the visible rows alone.
+    moveDbFile(nightly, nightly + '.away')
+    const migrated = publicBranchState(st)
+    assert.equal(migrated.opencodeMigrated, undefined)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1, 'a database absent at upgrade must not lose its saved spend')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+    assert.equal(migrated.opencodeMigrated, 1, 'the migration flag is still set after the rebuild')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1, 'the migrated remainder must survive repeat rescans')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    // The database returns: its message consumes the remainder it represents, with no double count.
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1, 'a database returning after upgrade must not double count')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+  })
+})
+
+test('upgrade does not double count a message whose older cross-day copy the public scanner counted', async () => {
+  await withHome(async (h) => {
+    // Public-era shape: only the older copy is visible, so the saved aggregate counts it ($0.40 Dec 4). The
+    // newer copy ($0.60 Dec 3, strictly later updated) is in the nightly database that sorts first but was
+    // not the copy the public scanner picked.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-04T10:00:01Z', cost: 0.4 },
+    ])
+    if (!stable) return
+    stable.close()
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.4)
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+
+    // Upgrade from the public branch: no retention fields, no migration flag, pack/unpack round-tripped.
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeMigrated, undefined)
+    assert.equal(migrated.opencodeMessages, undefined)
+    assert.equal(migrated.opencodeRemainder, undefined)
+
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-04T10:00:02Z', cost: 0.6 },
+    ])
+    if (!nightly) return
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.6, 'the older counted copy must not survive as a remainder beside the winner')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-04'], undefined, 'no $0.40 remainder lands on the losing copy day')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.6, 'the upgrade result must be stable on replay')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-04'], undefined)
+  })
+})
+
+test('upgrade does not double count a cross-day loser beside an independent message on the losing day', async () => {
+  await withHome(async (h) => {
+    // Public-era shape: the older copy ($0.40 Dec 4) plus an independent $0.20 Dec 4 message: $0.60/2 saved.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-04T10:00:01Z', cost: 0.4 },
+      { id: 'other', at: '2026-12-04T08:30:00Z', cost: 0.2 },
+    ])
+    if (!stable) return
+    stable.close()
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.6)
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].n, 2)
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeMigrated, undefined)
+    assert.equal(migrated.opencodeMessages, undefined)
+    assert.equal(migrated.opencodeRemainder, undefined)
+
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-04T10:00:02Z', cost: 0.6 },
+    ])
+    if (!nightly) return
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.8, 'only the winner and the independent message remain')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.2)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.8, 'the upgrade result must be stable on replay')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+  })
+})
+
+test('upgrade does not leave a stale-model remainder for the losing copy of a same-day message', async () => {
+  await withHome(async (h) => {
+    // Public-era shape: the older Dec 5 copy under model stale-kimi ($0.40) is the one counted.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T08:00:01Z', cost: 0.4, model: 'stale-kimi' },
+    ])
+    if (!stable) return
+    stable.close()
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.4)
+    assert.equal(st.days.opencode['2026-12-05']['stale-kimi'].n, 1)
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeMigrated, undefined)
+    assert.equal(migrated.opencodeMessages, undefined)
+    assert.equal(migrated.opencodeRemainder, undefined)
+
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T08:00:10Z', cost: 0.6, model: 'kimi-k3' },
+    ])
+    if (!nightly) return
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.6, 'the stale-model copy must not survive as a remainder')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-05']['stale-kimi'], undefined, 'no stale-model remainder bucket remains')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.6, 'the upgrade result must be stable on replay')
+    assert.equal(migrated.days.opencode['2026-12-05']['stale-kimi'], undefined)
+  })
+})
+
+test('migration seeding of an unchanged message at the rounding boundary seeds no phantom remainder', async () => {
+  await withHome(async (h) => {
+    // Raw cost $0.00005 via OpenRouter rounds up to $0.0001 in the saved aggregate (cost and via alike).
+    const db = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'a', at: '2026-12-05T08:00:00Z', cost: 0.00005, provider: 'openrouter' },
+    ])
+    if (!db) return
+    db.close()
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    const saved = st.days.opencode['2026-12-05']['kimi-k3']
+    assert.equal(saved.c, 0.0001, 'the public saved cost is the rounded raw cost')
+    assert.equal(saved.v, 0.0001, 'the public saved via cost is the rounded raw cost')
+    assert.equal(saved.n, 1)
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeMigrated, undefined)
+    assert.equal(migrated.opencodeMessages, undefined)
+    assert.equal(migrated.opencodeRemainder, undefined)
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    const row = migrated.days.opencode['2026-12-05']['kimi-k3']
+    assert.equal(row.c, 0.0001, 'an unchanged visible message must seed a zero cost remainder')
+    assert.equal(row.v, 0.0001, 'an unchanged visible message must seed a zero via remainder')
+    assert.equal(row.n, 1)
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-05'] ?? {}, {}, 'the seeded remainder is empty in every field')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    const again = migrated.days.opencode['2026-12-05']['kimi-k3']
+    assert.equal(again.c, 0.0001, 'the rounded total must be stable on replay')
+    assert.equal(again.v, 0.0001)
+    assert.equal(again.n, 1)
+  })
+})
+
+test('upgrade keeps an absent same-day message beside a same-bucket newer copy of another message', async () => {
+  await withHome(async (h) => {
+    // Public-era shape: stable dup copy $0.40 plus an absent-at-upgrade nightly unique $0.30, same day and
+    // model, saved as $0.70/2. The saved aggregate counted exactly one copy of the dup id.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T08:00:01Z', cost: 0.4 },
+    ])
+    if (!stable) return
+    stable.close()
+    const nightly = await makeNightlyDb(h.paths.opencode, 'nightly-only', '2026-12-05T09:00:00Z', 0.3)
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.7)
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeMigrated, undefined)
+    assert.equal(migrated.opencodeMessages, undefined)
+    assert.equal(migrated.opencodeRemainder, undefined)
+
+    // Upgrade: nightly is away, and a third database holds a newer dup copy ($0.40, same day/model bucket,
+    // strictly newer updated). Subtracting both winner and same-bucket loser from the one saved copy would
+    // erase the absent nightly $0.30; the winner alone accounts for the saved dup share.
+    moveDbFile(nightly, nightly + '.away')
+    const third = await makeThirdDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T08:00:10Z', cost: 0.4 },
+    ])
+    if (!third) return
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.7, 'winner $0.40 plus the absent $0.30 remainder must survive upgrade')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].c, 0.7)
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.7, 'the same-bucket upgrade result must be stable on rescan')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    // Nightly returns with its $0.30 unique message: it consumes the remainder, with no double count.
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.7, 'a returning absent message must consume its remainder, not double count')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+  })
+})
+
+test('upgrade same-bucket seeding with a pricier winner undercounts only by the winner-loser difference', async () => {
+  await withHome(async (h) => {
+    // Bound: the saved $0.70/2 counted the stable loser ($0.40, same bucket) plus the absent nightly $0.30,
+    // not the newer winner ($0.60). Subtracting only the winner leaves a $0.10 remainder, so the total is
+    // $0.70/2 -- an undercount of |winner - loser| = $0.20 against the true $0.90 (winner $0.60 + absent
+    // $0.30), and never below the winner alone. Subtracting the same-bucket loser too would erase the
+    // remainder entirely and drop to the winner alone.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T08:00:01Z', cost: 0.4 },
+    ])
+    if (!stable) return
+    stable.close()
+    const nightly = await makeNightlyDb(h.paths.opencode, 'nightly-only', '2026-12-05T09:00:00Z', 0.3)
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.7)
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeMigrated, undefined)
+    assert.equal(migrated.opencodeMessages, undefined)
+    assert.equal(migrated.opencodeRemainder, undefined)
+
+    moveDbFile(nightly, nightly + '.away')
+    const third = await makeThirdDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T08:00:10Z', cost: 0.6 },
+    ])
+    if (!third) return
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.7, 'winner $0.60 plus a $0.10 remainder: bounded undercount by |winner-loser|, never below the winner')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].c, 0.7)
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.7, 'the bounded same-bucket result must be stable on rescan')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+  })
+})
+
+test('upgrade subtracts at most one loser copy per id and bucket, so an unrelated same-bucket row survives', async () => {
+  await withHome(async (h) => {
+    // A37: the public state saved Dec 4 $0.70/2 = this dup-id copy ($0.40, counted by public) + an unrelated
+    // $0.30 Dec 4 row in the nightly database, both Dec 4 same model. At upgrade the unrelated row's database
+    // is absent, a third database shows another $0.40 Dec 4 copy of the dup id and a fourth the newer
+    // $0.60 Dec 3 winner. The saved aggregate counted the dup id once, so Dec 4 may be debited only one
+    // loser copy: remainder $0.30 beside the winner, $0.90/2 in all.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-04T10:00:01Z', cost: 0.4 },
+    ])
+    if (!stable) return
+    stable.close()
+    const nightly = await makeNightlyDb(h.paths.opencode, 'unrelated', '2026-12-04T08:30:00Z', 0.3)
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.7)
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].n, 2)
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeMigrated, undefined)
+    assert.equal(migrated.opencodeMessages, undefined)
+    assert.equal(migrated.opencodeRemainder, undefined)
+
+    moveDbFile(nightly, nightly + '.away')
+    const third = await makeThirdDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-04T10:00:05Z', cost: 0.4 },
+    ])
+    if (!third) return
+    const fourth = await makeFourthDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-04T10:00:10Z', cost: 0.6 },
+    ])
+    if (!fourth) return
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'winner $0.60 Dec 3 plus the unrelated $0.30 Dec 4 remainder must survive upgrade')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.3)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the one-copy-debit upgrade result must be stable on rescan')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+
+    // The unrelated row's database returns: its message consumes the remainder it represents.
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'a returning unrelated row must consume its remainder, not double count')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+  })
+})
+
+test('a day seeded lazily after its database returns does not keep the loser copy beside the retained winner', async () => {
+  await withHome(async (h) => {
+    // A38: the public state has a $0.40 Dec 4 copy in nightly and $0.50/2 of Dec 5 anchors (copies in both
+    // databases, so each database's cursor sits on the Dec 5 anchors). The repair scan with nightly away
+    // seeds Dec 5 but leaves Dec 4 wholly missing and therefore unseeded.
+    const anchors = [
+      { id: 'anchor-a', at: '2026-12-05T08:00:00Z', cost: 0.2 },
+      { id: 'anchor-b', at: '2026-12-05T08:30:00Z', cost: 0.3 },
+    ]
+    const stable = await makeOpenCodeDb(h.paths.opencode, anchors)
+    if (!stable) return
+    stable.close()
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-04T10:00:01Z', cost: 0.4 },
+      ...anchors,
+    ])
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.9)
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeMigrated, undefined)
+
+    moveDbFile(nightly, nightly + '.away')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the repair scan keeps the wholly missing Dec 4 aggregate')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-05'] !== undefined, true, 'Dec 5 seeded at repair')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04'], undefined, 'Dec 4 stays unseeded while its database is away')
+
+    // A newer $0.60 Dec 3 copy of the Dec 4 message lands in the stable database (updated past its cursor);
+    // a scan with nightly still away retains the winner on Dec 3 while Dec 4 remains unseeded.
+    const stableDb = await openSqlite(join(h.paths.opencode, 'opencode.db'))
+    if (!stableDb) return
+    const winnerCreated = Date.parse('2026-12-03T08:00:00Z')
+    stableDb
+      .prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        'shared',
+        's1',
+        'assistant',
+        99,
+        winnerCreated,
+        Date.parse('2026-12-05T09:00:00Z'),
+        JSON.stringify({
+          model: { id: 'kimi-k3', providerID: 'opencode-go' },
+          tokens: { input: 1000, output: 100, reasoning: 20, cache: { read: 500, write: 0 } },
+          cost: 0.6,
+          time: { completed: winnerCreated + 900 },
+          content: 'SECRET TEXT',
+        }),
+      )
+    stableDb.close()
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6, 'the Dec 3 winner is retained while nightly is away')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04'], undefined, 'Dec 4 is still unseeded')
+
+    // Nightly returns. Its cursor (the Dec 5 anchors) initially hides the Dec 4 row from the incremental
+    // scan, so Dec 4 is not dirty -- but the full-scan seeding collection still sees the eligible loser
+    // copy for the winner retained in the previous scan, and round 9 seeds Dec 4 on it in this same scan
+    // (saved $0.40 minus loser $0.40 leaves an empty remainder) instead of leaving the duplicate until
+    // the updated bump below dirties the day. The old intermediate unseeded step was observational only;
+    // the final totals below are unchanged.
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.1, 'Dec 4 seeds at the return scan, so the final $1.10 total holds immediately instead of an intermediate duplicate')
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'], {}, 'Dec 4 seeded with an empty remainder at the return scan')
+
+    // Advance the stale Dec 4 copy's update past the nightly cursor but below the winner's, then scan:
+    // Dec 4 is already seeded (above), so the loser must stay subtracted exactly as at repair seeding --
+    // saved $0.40 minus loser $0.40 leaves no remainder beside the Dec 3 winner.
+    const nightlyDb = await openSqlite(nightly)
+    if (!nightlyDb) return
+    nightlyDb.prepare('UPDATE session_message SET time_updated = ? WHERE id = ?').run(Date.parse('2026-12-05T08:45:00Z'), 'shared')
+    nightlyDb.close()
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.1, 'winner $0.60 Dec 3 plus the $0.50 Dec 5 anchors, with no Dec 4 duplicate')
+    assert.equal(migrated.days.opencode['2026-12-04'], undefined, 'no $0.40 remainder stays on the losing copy day')
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'Dec 4 seeded with an empty remainder (saved minus loser)')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 2)
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.1, 'the late-seeded result must be stable on rescan')
+    assert.equal(agentView(migrated, 'opencode', NOW).all.tokens, 3 * (1000 + 500 + 120), 'exactly three messages are counted')
+  })
+})
+
+test('round 9: a loser copy restored after its winner was retained seeds the loser day and debits once', async () => {
+  await withHome(async (h) => {
+    // Round 9, the retained-earlier geometry: the public state counted the $0.40 Dec 4 loser copy of ID
+    // shared (in opencode-aaa.db, whose later-updated Dec 5 anchor pins its cursor past the loser) plus an
+    // unrelated $0.30 Dec 4 row in nightly: Dec 4 saved $0.70/2. At upgrade both public databases are away
+    // and a third database shows the newer $0.60 Dec 3 winner: the winner retains and seeds Dec 3 while
+    // Dec 4 stays unseeded. When opencode-aaa.db then returns UNCHANGED (no updated bump, and its cursor
+    // hides the loser from the incremental scan, so Dec 4 is not dirty), the eligible loser copy for the
+    // already-retained winner must seed Dec 4 in that same scan: saved $0.70 minus the loser $0.40 leaves
+    // the unrelated absent $0.30 as remainder. Before this fix Dec 4 stayed unseeded and the loser amount
+    // stayed duplicated beside the winner indefinitely.
+    const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+      { id: 'anchor-a', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.2 },
+    ])
+    if (!aaa) return
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'real-absent', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.3 },
+    ])
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.9)
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].c, 0.7, 'the public Dec 4 aggregate is the loser copy plus the unrelated row')
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].n, 2)
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeMigrated, undefined)
+
+    // Upgrade scan: both public databases away, only the winner's database present. The winner retains on
+    // Dec 3 and Dec 4 stays unseeded with its saved aggregate untouched (the transient duplicate while the
+    // loser databases are away is unavoidable and not what this ticket is about).
+    moveDbFile(aaa, aaa + '.away')
+    moveDbFile(nightly, nightly + '.away')
+    const third = await makeThirdDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:05Z', cost: 0.6 },
+    ])
+    if (!third) return
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6, 'the winner is retained while the loser databases are away')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04'], undefined, 'Dec 4 stays unseeded while its databases are away')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.7)
+
+    // The loser database returns unchanged: its cursor sits on the later-updated anchor, so the incremental
+    // scan dirties only Dec 5 and Dec 4 itself is never dirty. The eligible loser copy for the retained
+    // winner must seed Dec 4 now, debiting exactly the loser amount.
+    moveDbFile(aaa + '.away', aaa)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    const remainderAfterReturn = migrated.opencodeRemainder
+    assert.equal(remainderAfterReturn?.['2026-12-04']?.['kimi-k3']?.c, 0.3, 'Dec 4 seeds on the restored eligible loser: saved $0.70 minus loser $0.40 leaves the unrelated $0.30')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.3)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].c, 0.2, 'the returning anchor seeds its own day')
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.1, 'winner $0.60 plus anchor $0.20 plus the unrelated $0.30 remainder, with no duplicated loser')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.1, 'the late-seeded result must be stable on rescan')
+    const remainderAfterRescan = migrated.opencodeRemainder
+    assert.equal(remainderAfterRescan?.['2026-12-04']?.['kimi-k3']?.c, 0.3, 'the one loser debit must not be taken twice')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+  })
+})
+
+/**
+ * The A39 rounding-order scenario in one scan order: six unchanged visible rows in one Dec 5 bucket, three
+ * per database, all via OpenRouter so cost and via fold identically. `aaaIsStable` picks which database's
+ * rows the public-era scan folded first (the `opencode-aaa.db` file); the files are then swapped so the
+ * upgrade scan folds the groups in the other order. Returns the upgraded state and the public saved cost.
+ */
+async function roundingOrderScenario(h: HomeScope, aaaIsStable: boolean): Promise<{ migrated: AgentState; saved: number }> {
+  const stableRows = [
+    { id: 's1', at: '2026-12-05T08:00:00Z', cost: 0.00025, provider: 'openrouter' },
+    { id: 's2', at: '2026-12-05T08:10:00Z', cost: 0.00415, provider: 'openrouter' },
+    { id: 's3', at: '2026-12-05T08:20:00Z', cost: 0.00705, provider: 'openrouter' },
+  ]
+  const nightlyRows = [
+    { id: 'n1', at: '2026-12-05T08:30:00Z', cost: 0.00175, provider: 'openrouter' },
+    { id: 'n2', at: '2026-12-05T08:40:00Z', cost: 0.00635, provider: 'openrouter' },
+    { id: 'n3', at: '2026-12-05T08:50:00Z', cost: 0.00445, provider: 'openrouter' },
+  ]
+  const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', aaaIsStable ? stableRows : nightlyRows)
+  assert.ok(aaa)
+  const zzz = await makeNamedDbRows(h.paths.opencode, 'opencode-zzz.db', aaaIsStable ? nightlyRows : stableRows)
+  assert.ok(zzz)
+
+  const st = emptyState()
+  await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+  const saved = st.days.opencode['2026-12-05']['kimi-k3'].c ?? -1
+  assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].n, 6)
+
+  const restored = unpackState(packState(publicBranchState(st)))
+  assert.ok(restored)
+  const migrated = restored!
+  assert.equal(migrated.opencodeMigrated, undefined)
+  assert.equal(migrated.opencodeMessages, undefined)
+  assert.equal(migrated.opencodeRemainder, undefined)
+
+  // The upgrade scans the other group first simply because the sorted file names now swap contents.
+  swapDbFiles(h.paths.opencode, 'opencode-aaa.db', 'opencode-zzz.db')
+  await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+  return { migrated, saved }
+}
+
+test('upgrade preserves the saved total exactly when the database scan order reverses the rounding fold', async () => {
+  await withHome(async (h) => {
+    // A39: the public-era fold (nightly group first, then stable) saved $0.0241 in cost and via; the upgrade
+    // folds stable first, whose sequential round4 fold of the same six raw costs is $0.0243. The seeded
+    // subtraction is the rebuild's own fold, so the remainder is the signed difference (-$0.0002) and the
+    // rebuilt total is the saved total exactly, on this and every later scan.
+    const { migrated, saved } = await roundingOrderScenario(h, false)
+    assert.equal(saved, 0.0241, 'the public-era saved cost is the nightly-first fold')
+    const row = migrated.days.opencode['2026-12-05']['kimi-k3']
+    assert.equal(row.n, 6)
+    assert.equal(row.c, 0.0241, 'an unchanged visible set must total the saved cost exactly, whatever the scan order')
+    assert.equal(row.v, 0.0241, 'the via total must likewise be the saved via cost exactly')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-05']?.['kimi-k3']?.c, -0.0002, 'the remainder carries the signed rounding difference')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-05']?.['kimi-k3']?.v, -0.0002)
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    const again = migrated.days.opencode['2026-12-05']['kimi-k3']
+    assert.equal(again.c, 0.0241, 'the signed-remainder total must be stable on replay')
+    assert.equal(again.v, 0.0241)
+    assert.equal(again.n, 6)
+  })
+})
+
+test('upgrade preserves the saved total exactly when the reversed rounding fold is the smaller one', async () => {
+  await withHome(async (h) => {
+    // The other A39 direction: the public-era fold (stable first) saved $0.0243; the upgrade folds nightly
+    // first ($0.0241) and the seeded remainder is the positive $0.0002 difference, again totalling the save.
+    const { migrated, saved } = await roundingOrderScenario(h, true)
+    assert.equal(saved, 0.0243, 'the public-era saved cost is the stable-first fold')
+    const row = migrated.days.opencode['2026-12-05']['kimi-k3']
+    assert.equal(row.n, 6)
+    assert.equal(row.c, 0.0243, 'the rebuilt total must be the saved cost exactly in this direction too')
+    assert.equal(row.v, 0.0243)
+    assert.equal(migrated.opencodeRemainder?.['2026-12-05']?.['kimi-k3']?.c, 0.0002, 'the remainder carries the positive rounding difference')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].c, 0.0243, 'the total must be stable on replay')
+  })
+})
+
+test('round 6 L1: a loser copy in a new third database does not debit the absent row remainder', async () => {
+  await withHome(async (h) => {
+    // Round-five blocker 1a: the public state counted ID shared Dec 3 $0.60 in stable (the winner, counted)
+    // and ID real-absent Dec 4 $0.30 in nightly (counted). Nightly is away at upgrade: Dec 3 seeds and Dec 4
+    // stays unseeded and $0.90/2 survives. A NEW third database then appears holding only ID shared Dec 4
+    // $0.40 (updated earlier than the winner): that copy never existed during public accounting, so it must
+    // not debit the Dec 4 remainder. The DB-known snapshot captured at the upgrade scan entry is exactly
+    // {stable, nightly}; loser copies outside it are never debited, winner retention is unaffected.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.6 },
+    ])
+    if (!stable) return
+    stable.close()
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'real-absent', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.3 },
+    ])
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.9)
+    assert.equal(st.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeSeedCursors, undefined, 'a public-branch state has no DB snapshot cursors yet')
+
+    // Upgrade scan with nightly away: Dec 3 seeds, Dec 4 wholly missing at repair stays unseeded, $0.90/2.
+    moveDbFile(nightly, nightly + '.away')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the upgrade scan keeps $0.90/2 with nightly away')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-03'] !== undefined, true, 'Dec 3 seeded at upgrade')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04'], undefined, 'Dec 4 stays unseeded while nightly is away')
+    assert.deepEqual(
+      migrated.opencodeSeedCursors,
+      {
+        [pathKey(join(h.paths.opencode, 'opencode.db'))]: Date.parse('2026-12-05T09:00:03Z'),
+        [pathKey(nightly)]: Date.parse('2026-12-05T09:00:02Z'),
+      },
+      'the snapshot cursors are the public packed cursors of the DB keys present in state.files at the upgrade scan entry',
+    )
+    const roundTripped = unpackState(packState(migrated))
+    assert.ok(roundTripped)
+    assert.deepEqual(roundTripped!.opencodeSeedCursors, migrated.opencodeSeedCursors, 'the snapshot cursors survive a pack/unpack round trip')
+
+    // The new third database appears with only the backdated Dec 4 loser copy of the retained winner.
+    const third = await makeThirdDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+    ])
+    if (!third) return
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the third-database loser must not debit the Dec 4 remainder')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.3, 'the Dec 4 remainder $0.30 stays intact')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+    const remainderAfterThird = migrated.opencodeRemainder
+    assert.equal(remainderAfterThird?.['2026-12-04']?.['kimi-k3']?.c, 0.3, 'Dec 4 seeds with its full remainder, no loser debit')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the L1 total must be stable on replay')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+
+    // Nightly returns: its message consumes the remainder it represents, no double count and no residue.
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'nightly returning must keep exactly $0.90/2')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'the Dec 4 remainder empties when its row returns')
+  })
+})
+
+test('round 6 L2 (P10iii): an uncounted middle-database loser does not debit the unrelated absent bucket', async () => {
+  await withHome(async (h) => {
+    // Round-five blocker 2 (P10iii): the public state counted, via the first sorted DB (opencode-aaa.db),
+    // ID shared Dec 4 $0.40, and an independent $0.30 on Dec 5 in nightly: $0.70/2. The middle database
+    // holds an uncounted Dec 5 $0.50 copy of the same id. Construction note: mirroring how Codex's fixture
+    // guarantees that copy was never counted, the middle database is added at upgrade here -- it is not in
+    // the public state -- so its DB key is outside the upgrade-entry snapshot and its copy can never debit.
+    // The aaa copy IS in the snapshot: its Dec 4 debit is the one counted copy, so Dec 4 empties while the
+    // unrelated Dec 5 $0.30 survives beside the Dec 3 $0.60 winner ($0.90/2, no negative residue).
+    const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+    ])
+    if (!aaa) return
+    const nightly = await makeNamedDbRows(h.paths.opencode, 'opencode-nightly.db', [
+      { id: 'nightly-only', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.3 },
+    ])
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.7)
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].c, 0.4)
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].c, 0.3)
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeSeedCursors, undefined)
+
+    // Upgrade: nightly away, the uncounted middle copy and the Dec 3 winner appear.
+    moveDbFile(nightly, nightly + '.away')
+    const middle = await makeNamedDbRows(h.paths.opencode, 'opencode-middle.db', [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.5 },
+    ])
+    if (!middle) return
+    const winner = await makeNamedDbRows(h.paths.opencode, 'opencode-winner.db', [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:04Z', cost: 0.6 },
+    ])
+    if (!winner) return
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'winner $0.60 Dec 3 plus the unrelated $0.30 Dec 5 remainder must survive')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-04'], undefined, 'the eligible aaa loser debits the counted Dec 4 copy exactly')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].c, 0.3, 'the ineligible middle loser must not debit Dec 5')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+    assert.deepEqual(
+      migrated.opencodeSeedCursors,
+      {
+        [pathKey(aaa)]: Date.parse('2026-12-05T09:00:01Z'),
+        [pathKey(nightly)]: Date.parse('2026-12-05T09:00:03Z'),
+      },
+      'the snapshot holds only the public DB cursors, not the middle or winner databases',
+    )
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the L2 total must be stable on replay')
+
+    // Nightly returns: the independent row consumes its remainder; no -$0.0001 residue in cost or via.
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'nightly returning must keep exactly $0.90/2')
+    assert.equal(agentView(migrated, 'opencode', NOW).all.via, 0)
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-05'] ?? {}, {}, 'the Dec 5 remainder empties with no negative residue')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].v ?? 0, 0, 'no negative via residue remains in the rebuilt row')
+  })
+})
+
+test('round 6 cursor variant: seeding considers a winner below the public cursor on an unsaved day', async () => {
+  await withHome(async (h) => {
+    // Additional round-five cursor variant (F2 shape): the public state counted the $0.40 Dec 4 loser copy
+    // (nightly) plus an independent $0.20 Dec 4 anchor in the winner's database (stable): $0.60/2 all on
+    // Dec 4. The anchor's update is LATER than the $0.60 Dec 3 winner's, so the stable (public) cursor sits
+    // ahead of the winner. Both databases are present at upgrade, but the incremental query
+    // (time_updated >= cursor) and the dirty-day window ({Dec 4}) never see the winner day. While a saved
+    // day is unseeded the seeding candidate collection must consider ALL rows, so the winner is retained on
+    // its unsaved Dec 3 and the total becomes $0.80/2 split ($0.60 Dec 3 + $0.20 Dec 4).
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+    ])
+    if (!nightly) return
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'anchor', at: '2026-12-04T08:30:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.2 },
+    ])
+    if (!stable) return
+    stable.close()
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.6)
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].n, 2, 'the public aggregate is the loser plus the anchor, all on Dec 4')
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeMigrated, undefined)
+
+    // The winner copy lands in the stable database backdated below its cursor (the anchor's later update).
+    const stableDb = await openSqlite(join(h.paths.opencode, 'opencode.db'))
+    if (!stableDb) return
+    const winnerCreated = Date.parse('2026-12-03T08:00:00Z')
+    stableDb
+      .prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        'shared',
+        's1',
+        'assistant',
+        99,
+        winnerCreated,
+        Date.parse('2026-12-05T09:00:02Z'),
+        JSON.stringify({
+          model: { id: 'kimi-k3', providerID: 'opencode-go' },
+          tokens: { input: 1000, output: 100, reasoning: 20, cache: { read: 500, write: 0 } },
+          cost: 0.6,
+          time: { completed: winnerCreated + 900 },
+          content: 'SECRET TEXT',
+        }),
+      )
+    stableDb.close()
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.8, 'the full-scan seeding must retain the below-cursor winner and debit the counted loser')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6, 'the winner lands on its unsaved Dec 3')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.2, 'Dec 4 keeps only the anchor')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+    assert.equal(agentView(migrated, 'opencode', NOW).all.tokens, 2 * (1000 + 500 + 120), 'exactly the winner and the anchor are counted')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.8, 'the split total must be stable on replay')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.2)
+  })
+})
+
+test('round 6 P10(i): a loser-only bucket that rebuilds all-zero is dropped from the day map', async () => {
+  await withHome(async (h) => {
+    // Round-five P10(i), closest equivalent construction: the public state counted a stale-model copy on
+    // Dec 3 saved as $0.0001/1 (via OpenRouter, raw $0.00005). At upgrade that same known-database copy is
+    // the visible stale loser with raw cost raised to $0.0002, and a newer $0.60 winner sits on Dec 5 under
+    // the real model. Seeding the Dec 3 bucket subtracts the loser from the saved grid unit, leaving a
+    // negative money remainder that clamps to an all-zero row at rebuild: that row (and its phantom day)
+    // must be dropped, so trackedSince is the earliest REAL retained day. A genuine zero-cost retained row
+    // on Dec 4 (tokens > 0) must be kept.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.00005, provider: 'openrouter', model: 'stale-kimi' },
+    ])
+    if (!stable) return
+    stable.close()
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(st.days.opencode['2026-12-03']['stale-kimi'].c, 0.0001)
+    assert.equal(st.days.opencode['2026-12-03']['stale-kimi'].v, 0.0001)
+    assert.equal(st.days.opencode['2026-12-03']['stale-kimi'].n, 1)
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+
+    // The visible stale copy now carries raw $0.0002 (still older than the winner), in its known database.
+    const stableDb = await openSqlite(join(h.paths.opencode, 'opencode.db'))
+    if (!stableDb) return
+    stableDb.prepare("UPDATE session_message SET time_updated = ?, data = json_set(data, '$.cost', 0.0002) WHERE id = 'shared'").run(Date.parse('2026-12-05T09:00:02Z'))
+    stableDb.close()
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.6 },
+      { id: 'free', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:04Z', cost: 0, model: 'free-model' },
+    ])
+    if (!nightly) return
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.6, 'only the winner dollar remains')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-03'], undefined, 'the phantom loser-only day must be dropped')
+    assert.ok(!JSON.stringify(migrated.days.opencode).includes('stale-kimi'), 'no all-zero stale-model row remains in the day map')
+    assert.deepEqual(Object.keys(migrated.days.opencode).sort(), ['2026-12-04', '2026-12-05'], 'only real retained days remain')
+    assert.equal(migrated.days.opencode['2026-12-04']['free-model'].n, 1, 'a legitimate zero-cost retained row is kept')
+    assert.ok(migrated.days.opencode['2026-12-04']['free-model'].input > 0, 'the zero-cost row carries real tokens')
+    assert.equal(agentView(migrated, 'opencode', NOW).trackedSince, '2026-12-04', 'trackedSince is the earliest real retained day, not the phantom day')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.6, 'the dropped-zero-row result must be stable on replay')
+    assert.equal(migrated.days.opencode['2026-12-03'], undefined)
+    assert.equal(agentView(migrated, 'opencode', NOW).trackedSince, '2026-12-04')
+  })
+})
+
+test('round 7 Blocking 1: a known-database loser finished after public accounting does not debit', async () => {
+  await withHome(async (h) => {
+    // Codex round-6 Blocking 1, faithful 5832237-equivalent construction: aaa holds the counted shared copy
+    // Dec 4 $0.40 (updated Dec 5 09:00:01), nightly an independent Dec 5 $0.30 (updated 09:00:03), and middle
+    // a Dec 5 $0.50 copy of the same id (updated 09:00:02) that is UNFINISHED during public accounting. The
+    // current scanner standing in for the public one saves $0.70/2 (Dec 4 $0.40 + Dec 5 $0.30) and packs the
+    // cursors :01/:02/:03 -- the unfinished middle row still advances its cursor to its updated :02. The
+    // middle copy then finishes AFTER public accounting: its completed lands after that packed cursor while
+    // time_updated stays :02. It was never counted, so at upgrade it must not debit the Dec 5 bucket, even
+    // though its database was known. The aaa copy (completed Dec 4, well under its cursor) was counted and
+    // stays eligible: its debit empties Dec 4 exactly.
+    const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+    ])
+    if (!aaa) return
+    const middle = await makeNamedDbRows(h.paths.opencode, 'opencode-middle.db', [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.5, done: false },
+    ])
+    if (!middle) return
+    const nightly = await makeNamedDbRows(h.paths.opencode, 'opencode-nightly.db', [
+      { id: 'nightly-only', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.3 },
+    ])
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.7, 'the public-era saved total is aaa Dec 4 plus nightly Dec 5')
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].c, 0.4)
+    assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].c, 0.3)
+    assert.equal(st.files[pathKey(middle)].o, Date.parse('2026-12-05T09:00:02Z'), 'the middle cursor is packed at its updated time even though it was unfinished')
+
+    // The middle copy finishes after public accounting: completed moves past its packed cursor (:02) while
+    // time_updated stays :02.
+    const middleDb = await openSqlite(middle)
+    if (!middleDb) return
+    middleDb.prepare("UPDATE session_message SET data = json_set(data, '$.time.completed', ?) WHERE id = 'shared'").run(Date.parse('2026-12-05T09:00:05Z'))
+    middleDb.close()
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+    assert.equal(migrated.opencodeMigrated, undefined)
+    assert.equal(migrated.opencodeSeedCursors, undefined, 'a public-branch state has no snapshot cursors yet')
+
+    // Upgrade: nightly away, and a winner database appears with the newest Dec 3 $0.60 copy of the id.
+    moveDbFile(nightly, nightly + '.away')
+    const winner = await makeNamedDbRows(h.paths.opencode, 'opencode-winner.db', [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:04Z', cost: 0.6 },
+    ])
+    if (!winner) return
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'winner $0.60 Dec 3 plus the preserved Dec 5 $0.30; the finished-later middle copy must not debit Dec 5')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-04'], undefined, 'the eligible aaa loser (completed at or under its cursor) debits the counted Dec 4 copy exactly')
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'Dec 4 seeded with an empty remainder (saved minus the aaa loser)')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].c, 0.3, 'the Dec 5 $0.30 survives: the middle copy completed after its snapshot cursor')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+    assert.equal(migrated.opencodeSeedCursors?.[pathKey(aaa)], Date.parse('2026-12-05T09:00:01Z'), 'the snapshot cursor for aaa is its public packed cursor')
+    assert.equal(migrated.opencodeSeedCursors?.[pathKey(middle)], Date.parse('2026-12-05T09:00:02Z'), 'the snapshot cursor for middle is its public packed cursor')
+    assert.equal(migrated.opencodeSeedCursors?.[pathKey(nightly)], Date.parse('2026-12-05T09:00:03Z'), 'the snapshot cursor for nightly is its public packed cursor')
+    assert.equal(migrated.opencodeSeedCursors?.[pathKey(winner)], undefined, 'the winner database added at upgrade is outside the snapshot')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the Blocking-1 result must be stable on replay')
+
+    // Nightly returns: its independent row consumes the preserved remainder exactly, with no residue.
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'nightly returning must keep exactly $0.90/2')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-05'] ?? {}, {}, 'the Dec 5 remainder empties exactly, with no -$0.0001 residue')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].v ?? 0, 0, 'no negative via residue remains in the rebuilt row')
+  })
+})
+
+test('round 7 Blocking 2: seeding runs after restoration even when only unfinished cursor rows are dirty', async () => {
+  await withHome(async (h) => {
+    // Codex round-6 Blocking 2: aaa holds the counted shared Dec 4 $0.40 (updated Dec 5 09:00:01) and bbb an
+    // independent Dec 4 $0.20 (updated 09:00:03), so the public-era saved total is $0.60/2 all on Dec 4 (the
+    // 5832237-equivalent sequence: only the counted copies are present at the public-era scan). Each database
+    // also has a later UNFINISHED Dec 5 row (updated 09:00:04 / 09:00:05) that advances its public cursor.
+    // The bbb Dec 3 $0.60 winner copy (updated 09:00:02, below the bbb cursor) is inserted after the
+    // public-era scan, mirroring the copy the public first-wins scanner skipped in favour of aaa.
+    const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+      { id: 'aaa-unfinished', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:04Z', cost: 0, done: false },
+    ])
+    if (!aaa) return
+    const bbb = await makeNamedDbRows(h.paths.opencode, 'opencode-bbb.db', [
+      { id: 'indep', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.2 },
+      { id: 'bbb-unfinished', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:05Z', cost: 0, done: false },
+    ])
+    if (!bbb) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.6, 'the public-era saved total is $0.60/2 all on Dec 4')
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].n, 2)
+    assert.equal(st.files[pathKey(aaa)].o, Date.parse('2026-12-05T09:00:04Z'), 'the aaa cursor sits on its unfinished row')
+    assert.equal(st.files[pathKey(bbb)].o, Date.parse('2026-12-05T09:00:05Z'), 'the bbb cursor sits on its unfinished row')
+
+    const bbbDb = await openSqlite(bbb)
+    if (!bbbDb) return
+    const winnerCreated = Date.parse('2026-12-03T08:00:00Z')
+    bbbDb
+      .prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        'shared',
+        's1',
+        'assistant',
+        99,
+        winnerCreated,
+        Date.parse('2026-12-05T09:00:02Z'),
+        JSON.stringify({
+          model: { id: 'kimi-k3', providerID: 'opencode-go' },
+          tokens: { input: 1000, output: 100, reasoning: 20, cache: { read: 500, write: 0 } },
+          cost: 0.6,
+          time: { completed: winnerCreated + 900 },
+          content: 'SECRET TEXT',
+        }),
+      )
+    bbbDb.close()
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+
+    // Upgrade with both databases away: Dec 4 stays unseeded, the repair flag is set, totals preserved.
+    moveDbFile(aaa, aaa + '.away')
+    moveDbFile(bbb, bbb + '.away')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.6, 'the upgrade scan with both databases away preserves $0.60/2')
+    assert.equal(migrated.opencodeMigrated, 1, 'the repair flag is set at upgrade')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04'], undefined, 'Dec 4 stays unseeded while both databases are away')
+
+    // Restore both databases unchanged. Their cursors sit on the unfinished rows, so the incremental scan
+    // adds no dirty day; seeding must still run on this first restored scan and split $0.80/2 by day.
+    moveDbFile(aaa + '.away', aaa)
+    moveDbFile(bbb + '.away', bbb)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.8, 'the first restored scan seeds immediately: $0.60 Dec 3 winner plus $0.20 Dec 4 indep, no bump needed')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.2)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'Dec 4 seeds with an empty remainder (saved minus indep minus the eligible aaa loser)')
+    assert.equal(migrated.files[pathKey(aaa)].o, Date.parse('2026-12-05T09:00:04Z'), 'cursor commit is unchanged: the aaa cursor stays on its unfinished row')
+    assert.equal(migrated.files[pathKey(bbb)].o, Date.parse('2026-12-05T09:00:05Z'), 'the bbb cursor stays on its unfinished row')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.8, 'the Blocking-2 result must be stable on replay')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.2)
+  })
+})
+
+/**
+ * Round-8 middle-loser scenario shared by the Blocking 1 and completed-validity fixtures: aaa holds the counted
+ * shared copy Dec 4 $0.40 (updated Dec 5 09:00:01, completed 900 ms after its Dec 4 creation), nightly an
+ * independent Dec 5 $0.30 (updated 09:00:03), and middle a Dec 5 $0.50 copy of the same id (updated 09:00:02)
+ * that is unfinished during the public-era scan, so the saved aggregate is $0.70/2 split $0.40 Dec 4 + $0.30
+ * Dec 5 and the middle cursor is packed at :02. After that accounting the middle copy's completion is replaced
+ * with `middleCompleted` (its `time_updated` stays :02); at upgrade nightly is away and a winner database
+ * appears with the newest Dec 3 $0.60 copy (updated 09:00:04). Only the aaa copy may debit: it is the earliest
+ * eligible loser in sorted database order and the one copy the saved aggregate counted for the id. Dec 5's
+ * $0.30 is an unrelated absent row and must survive, and nightly's return must leave exactly $0.90/2. A
+ * legitimately finished copy with the small positive completed time (created + 900 ms, the aaa and Blocking 1
+ * middle copies) stays eligible, which the emptied Dec 4 bucket below proves.
+ */
+async function round8MiddleLoserScenario(h: HomeScope, middleCompleted: number | string | false): Promise<void> {
+  const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+    { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+  ])
+  if (!aaa) return
+  const middle = await makeNamedDbRows(h.paths.opencode, 'opencode-middle.db', [
+    { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.5, done: false },
+  ])
+  if (!middle) return
+  const nightly = await makeNamedDbRows(h.paths.opencode, 'opencode-nightly.db', [
+    { id: 'nightly-only', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.3 },
+  ])
+  if (!nightly) return
+
+  const st = emptyState()
+  await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+  assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.7, 'the public-era saved total is aaa Dec 4 plus nightly Dec 5')
+  assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].c, 0.4)
+  assert.equal(st.days.opencode['2026-12-05']['kimi-k3'].c, 0.3)
+  assert.equal(st.files[pathKey(middle)].o, Date.parse('2026-12-05T09:00:02Z'), 'the middle cursor is packed at its updated time even though it was unfinished')
+
+  const middleDb = await openSqlite(middle)
+  if (!middleDb) return
+  if (middleCompleted === false) middleDb.prepare("UPDATE session_message SET data = json_set(data, '$.time.completed', json('false')) WHERE id = 'shared'").run()
+  else middleDb.prepare("UPDATE session_message SET data = json_set(data, '$.time.completed', ?) WHERE id = 'shared'").run(middleCompleted)
+  middleDb.close()
+
+  const restored = unpackState(packState(publicBranchState(st)))
+  assert.ok(restored)
+  const migrated = restored!
+  assert.equal(migrated.opencodeMigrated, undefined)
+  assert.equal(migrated.opencodeSeedCursors, undefined, 'a public-branch state has no snapshot cursors yet')
+
+  moveDbFile(nightly, nightly + '.away')
+  const winner = await makeNamedDbRows(h.paths.opencode, 'opencode-winner.db', [
+    { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:04Z', cost: 0.6 },
+  ])
+  if (!winner) return
+
+  await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+  assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'winner $0.60 Dec 3 plus the preserved Dec 5 $0.30; at most one eligible loser debit for the id')
+  assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+  assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+  assert.equal(migrated.days.opencode['2026-12-04'], undefined, 'the eligible aaa loser (completed 900 ms after creation, at or under its cursor) debits the counted Dec 4 copy exactly')
+  assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'Dec 4 seeded with an empty remainder (saved minus the aaa loser)')
+  assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].c, 0.3, 'the Dec 5 $0.30 survives: the middle copy must not also debit')
+  assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+  assert.equal(migrated.opencodeSeedCursors?.[pathKey(aaa)], Date.parse('2026-12-05T09:00:01Z'), 'the snapshot cursor for aaa is its public packed cursor')
+  assert.equal(migrated.opencodeSeedCursors?.[pathKey(middle)], Date.parse('2026-12-05T09:00:02Z'), 'the snapshot cursor for middle is its public packed cursor')
+  assert.equal(migrated.opencodeSeedCursors?.[pathKey(nightly)], Date.parse('2026-12-05T09:00:03Z'), 'the snapshot cursor for nightly is its public packed cursor')
+  assert.equal(migrated.opencodeSeedCursors?.[pathKey(winner)], undefined, 'the winner database added at upgrade is outside the snapshot')
+
+  await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+  assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the middle-loser result must be stable on replay')
+
+  moveDbFile(nightly + '.away', nightly)
+  await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+  assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'nightly returning must keep exactly $0.90/2')
+  assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+  assert.deepEqual(migrated.opencodeRemainder?.['2026-12-05'] ?? {}, {}, 'the Dec 5 remainder empties exactly, with no -$0.0001 residue')
+  assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].v ?? 0, 0, 'no negative via residue remains in the rebuilt row')
+}
+
+test('round 8 Blocking 1: an already-finished but uncounted middle copy does not also debit', async () => {
+  await withHome(async (h) => {
+    // Codex round-7 Blocking 1: both the aaa (Dec 4) and middle (Dec 5) copies finished at or under their
+    // snapshot cursors, yet the saved aggregate counted the id once, from aaa. Exactly one debit per seeded
+    // id across all buckets may happen, and it is the earliest database's copy. The middle copy's completion
+    // backdated to its creation + 900 ms (Dec 5, at or under its :02 cursor) stands in for the copy that was
+    // already finished and skipped by the public first-wins scan.
+    await round8MiddleLoserScenario(h, Date.parse('2026-12-05T08:00:00.900Z'))
+  })
+})
+
+test('round 8 completed validity: a JSON false completion does not debit', async () => {
+  await withHome(async (h) => {
+    // The middle copy finishes after public accounting with completion JSON false, which SQLite extracts as
+    // numeric 0. A zero completion is not a finished-at-public-time copy, so only the aaa debit may happen.
+    await round8MiddleLoserScenario(h, false)
+  })
+})
+
+test('round 8 completed validity: a numeric zero completion does not debit', async () => {
+  await withHome(async (h) => {
+    // The middle copy finishes after public accounting with completion numeric 0: likewise ineligible, while
+    // the aaa copy's small positive completed time (creation + 900 ms) remains the one legitimate debit.
+    await round8MiddleLoserScenario(h, 0)
+  })
+})
+
+test('round 8 completed validity: a numeric string completion does not debit', async () => {
+  await withHome(async (h) => {
+    // A numeric-string completion must not be coerced into eligibility: it stays ineligible, as it was when
+    // the Codex probes showed the string variant preserving the saved bucket.
+    await round8MiddleLoserScenario(h, String(Date.parse('2026-12-05T08:00:00.900Z')))
+  })
+})
+
+test('round 8 Blocking 2: a loser-only saved day seeds on restoration without a dirty bump', async () => {
+  await withHome(async (h) => {
+    // Codex round-7 Blocking 2: the public-era scan counted only the aaa shared copy ($0.40 Dec 4); each
+    // database's cursor sits on a later unfinished Dec 5 row (aaa 09:00:04, bbb 09:00:05). The bbb Dec 3
+    // $0.60 winner copy (updated 09:00:02, below the bbb cursor) is inserted after the public-era scan,
+    // standing in for the copy the public first-wins scanner skipped for aaa. Both databases are then away
+    // at upgrade, so neither Dec 3 nor Dec 4 seeds; on restoration the full scan collects the winner (Dec 3,
+    // unsaved) and the eligible aaa loser (Dec 4, saved, loser-only) in one pass, and the loser alone must
+    // seed Dec 4 -- no dirty day, no winner or retained entry lands on it.
+    const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+      { id: 'aaa-unfinished', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:04Z', cost: 0, done: false },
+    ])
+    if (!aaa) return
+    const bbb = await makeNamedDbRows(h.paths.opencode, 'opencode-bbb.db', [
+      { id: 'bbb-unfinished', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:05Z', cost: 0, done: false },
+    ])
+    if (!bbb) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.4, 'the public-era saved total is the counted aaa copy only')
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+    assert.equal(st.files[pathKey(aaa)].o, Date.parse('2026-12-05T09:00:04Z'), 'the aaa cursor sits on its unfinished row')
+    assert.equal(st.files[pathKey(bbb)].o, Date.parse('2026-12-05T09:00:05Z'), 'the bbb cursor sits on its unfinished row')
+
+    const bbbDb = await openSqlite(bbb)
+    if (!bbbDb) return
+    const winnerCreated = Date.parse('2026-12-03T08:00:00Z')
+    bbbDb
+      .prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        'shared',
+        's1',
+        'assistant',
+        99,
+        winnerCreated,
+        Date.parse('2026-12-05T09:00:02Z'),
+        JSON.stringify({
+          model: { id: 'kimi-k3', providerID: 'opencode-go' },
+          tokens: { input: 1000, output: 100, reasoning: 20, cache: { read: 500, write: 0 } },
+          cost: 0.6,
+          time: { completed: winnerCreated + 900 },
+          content: 'SECRET TEXT',
+        }),
+      )
+    bbbDb.close()
+
+    const restored = unpackState(packState(publicBranchState(st)))
+    assert.ok(restored)
+    const migrated = restored!
+
+    moveDbFile(aaa, aaa + '.away')
+    moveDbFile(bbb, bbb + '.away')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.4, 'the upgrade scan with both databases away preserves $0.40/1')
+    assert.equal(migrated.opencodeMigrated, 1, 'the repair flag is set at upgrade')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04'], undefined, 'Dec 4 stays unseeded while both databases are away')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-03'], undefined, 'Dec 3 was never visible, so it does not seed either')
+
+    moveDbFile(aaa + '.away', aaa)
+    moveDbFile(bbb + '.away', bbb)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.6, 'the first restored scan seeds Dec 3 via its winner and Dec 4 via the eligible loser alone: $0.60/1, no duplicate')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+    assert.equal(migrated.days.opencode['2026-12-04'], undefined, 'the counted Dec 4 copy is debited exactly by the aaa loser')
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'Dec 4 seeded via the loser trigger with a clamped empty remainder, so the full-scan phase terminates for it')
+    assert.equal(migrated.files[pathKey(aaa)].o, Date.parse('2026-12-05T09:00:04Z'), 'cursor commit is unchanged: the aaa cursor stays on its unfinished row')
+    assert.equal(migrated.files[pathKey(bbb)].o, Date.parse('2026-12-05T09:00:05Z'), 'the bbb cursor stays on its unfinished row')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.6, 'the loser-only late seed must be stable on replay')
+    assert.equal(migrated.days.opencode['2026-12-04'], undefined)
+  })
+})
+
+test('round 10 S1: a loser returning after its day seeded consumes the seeded remainder exactly once', async () => {
+  await withHome(async (h) => {
+    // Hole A (seeded-day variant): the public state counted the $0.40 Dec 4 loser copy of ID shared (in
+    // opencode-aaa.db, its later-updated Dec 5 anchor pinning the cursor past the loser) plus an unrelated
+    // $0.30 Dec 4 row in nightly and the $0.20 Dec 5 anchor: Dec 4 saved $0.70/2, total $0.90. At upgrade
+    // opencode-aaa.db is away and a third database shows the newer $0.60 Dec 3 winner: the winner retains
+    // while Dec 4 seeds from the visible nightly row alone, so its remainder still carries the loser amount
+    // as absent remainder. When the loser database then returns unchanged (its cursor hides the loser from
+    // the incremental scan, so Dec 4 is never dirty), the returning loser copy must consume that remainder
+    // exactly once: Dec 4 falls to the unrelated $0.30 and the total to $1.10, stable on rescan and on a
+    // further flap of the loser database. Before the ledger/reappearance fix the $0.40 stayed duplicated
+    // beside the winner indefinitely ($1.50).
+    const stable = await makeOpenCodeDb(h.paths.opencode, [{ id: 'anchor-a', at: '2026-12-05T08:00:00Z', cost: 0.2 }])
+    if (!stable) return
+    stable.close()
+    const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+      { id: 'anchor-a', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.2 },
+    ])
+    if (!aaa) return
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'real-absent', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.3 },
+    ])
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.9)
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].c, 0.7, 'the public Dec 4 aggregate is the loser copy plus the unrelated row')
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].n, 2)
+
+    const migrated = publicBranchState(st)
+    delete migrated.opencodeDebitedIds
+    assert.equal(migrated.opencodeMigrated, undefined)
+
+    // Upgrade scan: the loser database is away, nightly is present. The winner retains on Dec 3 and Dec 4
+    // seeds while the loser database is away, its remainder carrying the loser amount.
+    moveDbFile(aaa, aaa + '.away')
+    const third = await makeThirdDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:05Z', cost: 0.6 },
+    ])
+    if (!third) return
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6, 'the winner is retained while the loser database is away')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04']?.['kimi-k3']?.c, 0.4, 'Dec 4 seeded while the loser database was away: its remainder carries the loser amount')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.7)
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.5, 'the transient duplicate while the loser database is away is the seeded remainder itself')
+
+    // The loser database returns unchanged: no updated bump, Dec 4 never dirty. The reappearance
+    // consumption pass must debit the seeded Dec 4 remainder by exactly the loser amount, once.
+    moveDbFile(aaa + '.away', aaa)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.1, 'winner $0.60 plus anchor $0.20 plus the unrelated $0.30, with the seeded-day duplicate consumed')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.3)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'the consumed Dec 4 remainder is empty')
+    assert.ok(((migrated as AgentState).opencodeDebitedIds ?? []).includes('shared'), 'the consumption debit is recorded in the ledger')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.1, 'the consumed seeded-day result must be stable on rescan')
+
+    // A further flap of the loser database must not debit again: the ledger holds the id.
+    moveDbFile(aaa, aaa + '.away')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.1)
+    moveDbFile(aaa + '.away', aaa)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.1, 'a returning loser database must not debit a second time')
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'no second debit lands on the Dec 4 remainder')
+  })
+})
+
+test('round 10 S1b: a corrupt reappeared database neither debits nor strands the duplicate; fixing it lets the pass land once', async () => {
+  await withHome(async (h) => {
+    // The S1 seeded-day geometry, plus a snapshot-known opencode-zzz.db (valid and empty during public
+    // accounting, so the snapshot includes it at cursor 0). At the return scan zzz's bytes are garbage:
+    // its scan-phase read fails the whole OpenCode scan, so the consumption pass must not run at all
+    // (no partial debit), presence flags stay untouched, and once zzz is valid again the very next scan
+    // retries the pass and consumes the seeded remainder exactly once. If a pass ever DID throw midway
+    // (a later database failing after an earlier one debited), its finally rebuild keeps the debited
+    // day's aggregate consistent instead of leaving the duplicate stranded under a ledger mark.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [{ id: 'anchor-a', at: '2026-12-05T08:00:00Z', cost: 0.2 }])
+    if (!stable) return
+    stable.close()
+    const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+      { id: 'anchor-a', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.2 },
+    ])
+    if (!aaa) return
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [
+      { id: 'real-absent', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.3 },
+    ])
+    if (!nightly) return
+    const zzz = await makeNamedDbRows(h.paths.opencode, 'opencode-zzz.db', [])
+    if (!zzz) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.9)
+
+    const migrated = publicBranchState(st)
+    delete migrated.opencodeDebitedIds
+    assert.equal(migrated.opencodeMigrated, undefined)
+
+    moveDbFile(aaa, aaa + '.away')
+    moveDbFile(zzz, zzz + '.away')
+    const third = await makeThirdDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:05Z', cost: 0.6 },
+    ])
+    if (!third) return
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04']?.['kimi-k3']?.c, 0.4, 'Dec 4 seeded with the loser amount in its remainder')
+
+    // aaa returns valid, zzz returns as garbage. The scan fails on zzz before any consumption: no debit
+    // may land (ledger untouched for shared, Dec 4 aggregate and remainder unchanged).
+    moveDbFile(aaa + '.away', aaa)
+    writeFileSync(zzz, 'not a database')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.5, 'a failed scan must not partially debit')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.7)
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04']?.['kimi-k3']?.c, 0.4)
+    assert.ok(!((migrated as AgentState).opencodeDebitedIds ?? []).includes('shared'), 'no ledger mark from the failed scan')
+
+    // Repair zzz (valid empty database again): presence flags were untouched by the failed scan, so the
+    // next scan retries the whole pass and consumes the seeded remainder exactly once.
+    const zzzFixed = await makeNamedDbRows(h.paths.opencode, 'opencode-zzz.db', [])
+    if (!zzzFixed) return
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.1, 'the retried pass consumes the seeded duplicate exactly once')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.3)
+    assert.ok(((migrated as AgentState).opencodeDebitedIds ?? []).includes('shared'))
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.1, 'stable on rescan after the retry')
+  })
+})
+
+test('round 10 S2: a second loser database returning after the first debit does not debit again', async () => {
+  await withHome(async (h) => {
+    // Hole B (flapping double-debit): the public state counted ID shared Dec 4 $0.40 in opencode-aaa.db
+    // (L1) and an unrelated $0.30 Dec 5 row in nightly; the middle database's Dec 5 $0.50 copy (L2) was
+    // unfinished during public accounting (its cursor still packed). At upgrade nightly and middle are
+    // away and a winner database appears with the newest Dec 3 $0.60 copy: seeding debits L1 exactly
+    // (Dec 4 empties) while Dec 5 stays unseeded with its unrelated $0.30 intact. Then the first loser
+    // database goes away and the second returns with L2, whose bucket (Dec 5) holds that unrelated
+    // remainder: L2 must not debit, because the id's one debit is already recorded in the ledger.
+    // Before the ledger fix L2 seeded Dec 5 and erased the unrelated $0.30 (total $0.60).
+    const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+    ])
+    if (!aaa) return
+    const middle = await makeNamedDbRows(h.paths.opencode, 'opencode-middle.db', [
+      { id: 'shared', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.5, done: false },
+    ])
+    if (!middle) return
+    const nightly = await makeNamedDbRows(h.paths.opencode, 'opencode-nightly.db', [
+      { id: 'nightly-only', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.3 },
+    ])
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.7, 'the public-era saved total is the aaa Dec 4 copy plus the nightly Dec 5 row')
+    assert.equal(st.files[pathKey(middle)].o, Date.parse('2026-12-05T09:00:02Z'), 'the middle cursor is packed at its updated time even though it was unfinished')
+
+    // The middle copy finishes after public accounting, completed at or under its packed cursor.
+    const middleDb = await openSqlite(middle)
+    if (!middleDb) return
+    middleDb.prepare("UPDATE session_message SET data = json_set(data, '$.time.completed', ?) WHERE id = 'shared'").run(Date.parse('2026-12-05T08:00:00.900Z'))
+    middleDb.close()
+
+    const migrated = publicBranchState(st)
+    delete migrated.opencodeDebitedIds
+    assert.equal(migrated.opencodeMigrated, undefined)
+
+    // Upgrade: middle and nightly away, aaa present, the Dec 3 winner appears. L1 debits at seeding.
+    moveDbFile(middle, middle + '.away')
+    moveDbFile(nightly, nightly + '.away')
+    const winner = await makeNamedDbRows(h.paths.opencode, 'opencode-winner.db', [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:04Z', cost: 0.6 },
+    ])
+    if (!winner) return
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'winner $0.60 plus the preserved Dec 5 $0.30')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-04'], undefined, 'L1 debited the counted Dec 4 copy exactly at seeding')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-05'], undefined, 'Dec 5 stays unseeded while its databases are away')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].c, 0.3)
+
+    // The first loser database goes away; nothing changes.
+    moveDbFile(aaa, aaa + '.away')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9)
+    assert.equal(migrated.opencodeRemainder?.['2026-12-05'], undefined, 'Dec 5 is still unseeded')
+
+    // The second loser database returns with L2 in the Dec 5 bucket holding the unrelated remainder.
+    // The ledger must stop L2 from debiting it again.
+    moveDbFile(middle + '.away', middle)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'L2 must not debit a second time: the unrelated Dec 5 $0.30 stays intact')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].c, 0.3)
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+    const remainderAfterMiddleReturn = migrated.opencodeRemainder
+    assert.equal(remainderAfterMiddleReturn?.['2026-12-05']?.['kimi-k3']?.c, 0.3, 'Dec 5 seeds with its full unrelated remainder, no L2 debit')
+    assert.ok(((migrated as AgentState).opencodeDebitedIds ?? []).includes('shared'), 'the one L1 debit is recorded in the ledger')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the flapping result must be stable on rescan')
+
+    // Nightly returns: its independent row consumes the preserved remainder exactly.
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'nightly returning must keep exactly $0.90/2')
+    assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].n, 1)
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-05'] ?? {}, {}, 'the Dec 5 remainder empties when its row returns')
+  })
+})
+
+test('round 10 S3: forgetting OpenCode clears the ledger, and a later seeding debit is taken once', async () => {
+  await withHome(async (h) => {
+    // The A37 fixture driven to its debited upgrade result (winner $0.60 Dec 3, unrelated $0.30 Dec 4
+    // remainder, $0.90/2; the stable Dec 4 loser debit is the id's one debit). Forgetting OpenCode must
+    // clear the ledger alongside the retained messages and remainders. Restoring the saved Dec 4
+    // aggregate as an unseeded day (the lazy-seeding shape after a forget: days and retention were
+    // cleared, the snapshot cursors are kept by forget as before) must then debit legitimately once
+    // more -- if the ledger entry survived the forget, that debit would be suppressed and Dec 4 would
+    // keep the duplicated $0.40.
+    const stable = await makeOpenCodeDb(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-04T10:00:01Z', cost: 0.4 },
+    ])
+    if (!stable) return
+    stable.close()
+    const nightly = await makeNightlyDb(h.paths.opencode, 'unrelated', '2026-12-04T08:30:00Z', 0.3)
+    if (!nightly) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.7)
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].n, 2)
+
+    const migrated = publicBranchState(st)
+    delete migrated.opencodeDebitedIds
+    assert.equal(migrated.opencodeMigrated, undefined)
+
+    moveDbFile(nightly, nightly + '.away')
+    const third = await makeThirdDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-04T10:00:05Z', cost: 0.4 },
+    ])
+    if (!third) return
+    const fourth = await makeFourthDbRows(h.paths.opencode, [
+      { id: 'shared', at: '2026-12-03T08:00:00Z', updated: '2026-12-04T10:00:10Z', cost: 0.6 },
+    ])
+    if (!fourth) return
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the A37 upgrade result holds before the forget')
+    assert.ok(((migrated as AgentState).opencodeDebitedIds ?? []).includes('shared'), 'the seeding debit is recorded in the ledger')
+
+    assert.equal(forgetAgent(migrated, 'opencode'), true)
+    assert.deepEqual(migrated.opencodeDebitedIds, [], 'forget clears the debit ledger')
+    assert.deepEqual(migrated.opencodeMessages, {})
+    assert.deepEqual(migrated.opencodeRemainder, {})
+    assert.deepEqual(migrated.days.opencode, {})
+
+    // A saved aggregate for Dec 4 again, still unseeded, with the databases as at the A37 upgrade
+    // (nightly away): seeding must debit the stable loser once and repopulate the ledger.
+    migrated.days.opencode = { '2026-12-04': { 'kimi-k3': { input: 2000, cacheRead: 1000, cacheWrite5m: 0, cacheWrite1h: 0, output: 240, n: 2, c: 0.7 } } }
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the post-forget seeding debit is not suppressed: winner $0.60 plus the unrelated $0.30 remainder')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.3)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04']?.['kimi-k3']?.c, 0.3)
+    assert.ok(((migrated as AgentState).opencodeDebitedIds ?? []).includes('shared'), 'the ledger repopulates only via the legit post-forget seeding debit')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the post-forget result must be stable on rescan')
+
+    // The unrelated row's database returns: its message consumes the remainder it represents.
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'a returning unrelated row must consume its remainder, not double count')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+  })
+})
+
+test('round 10 S4: the debit ledger and DB presence flags round-trip, and malformed values drop safely', () => {
+  assert.deepEqual(emptyState().opencodeDebitedIds, [], 'a fresh state starts with an empty ledger')
+
+  const st = emptyState()
+  const keyA = pathKey('/some/opencode.db')
+  const keyB = pathKey('/some/opencode-nightly.db')
+  st.opencodeDebitedIds = ['shared', 'other']
+  st.opencodeCountedSeen = { [String(hash32('opencode:shared'))]: 491234, '42': 491235 }
+  st.files[keyA] = { k: 'opencode', o: 123, present: true }
+  st.files[keyB] = { k: 'opencode', o: 456, present: false }
+  const back = unpackState(packState(st))
+  assert.ok(back)
+  assert.deepEqual(back!.opencodeDebitedIds, st.opencodeDebitedIds, 'the ledger (exact id strings) survives a pack/unpack round trip')
+  assert.deepEqual(back!.opencodeCountedSeen, st.opencodeCountedSeen, 'the counted-Seen snapshot survives a pack/unpack round trip')
+  assert.equal(back!.files[keyA].present, true, 'a present=true flag survives the round trip')
+  assert.equal(back!.files[keyB].present, false, 'a present=false flag survives the round trip')
+
+  // A malformed ledger field is dropped whole, and a pre-ledger state unpacks with no ledger (treated empty).
+  const malformed = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
+  malformed.opencodeDebitedIds = 'not-an-array'
+  const cleaned = unpackState([JSON.stringify(malformed)])
+  assert.ok(cleaned)
+  assert.equal(cleaned!.opencodeDebitedIds, undefined, 'a malformed ledger field is dropped')
+
+  const entries = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
+  entries.opencodeDebitedIds = [42, 'shared', null, 7, 'other']
+  const filtered = unpackState([JSON.stringify(entries)])
+  assert.ok(filtered)
+  assert.deepEqual(filtered!.opencodeDebitedIds, ['shared', 'other'], 'only string ledger entries survive unpack; numeric hash-era entries drop as absent')
+
+  // The counted-Seen snapshot likewise: a malformed map drops whole, a malformed entry drops on its own.
+  const badCounted = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
+  badCounted.opencodeCountedSeen = 'not-a-map'
+  const countedCleaned = unpackState([JSON.stringify(badCounted)])
+  assert.ok(countedCleaned)
+  assert.equal(countedCleaned!.opencodeCountedSeen, undefined, 'a malformed counted-Seen field is dropped')
+
+  const countedEntries = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
+  countedEntries.opencodeCountedSeen = { good: 491234, bad: 'nope', negative: -1, nil: null }
+  const countedFiltered = unpackState([JSON.stringify(countedEntries)])
+  assert.ok(countedFiltered)
+  assert.deepEqual(countedFiltered!.opencodeCountedSeen, { good: 491234 }, 'only finite non-negative hour entries survive unpack')
+
+  const preLedger = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
+  delete preLedger.opencodeDebitedIds
+  const old = unpackState([JSON.stringify(preLedger)])
+  assert.ok(old)
+  assert.equal(old!.opencodeDebitedIds, undefined, 'a pre-ledger state has no ledger field')
+
+  // A malformed presence flag drops on its own; the file entry itself is kept.
+  const badPresent = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
+  ;(badPresent.files as Record<string, Record<string, unknown>>)[keyA].present = 'yes'
+  const presentBack = unpackState([JSON.stringify(badPresent)])
+  assert.ok(presentBack)
+  assert.equal(presentBack!.files[keyA].present, undefined, 'a non-boolean presence flag is dropped')
+  assert.equal(presentBack!.files[keyA].o, 123, 'the file entry itself survives')
+})
+
+/**
+ * Round 9: the `state.seen` evidence the 5832237 public scanner would have saved for the given counted
+ * copies -- `[hash32('opencode:' + id), hour bucket of its creation, ...]`, the first counted copy per id
+ * in sorted database order (that scanner called `seen.has(ev.key, ev.t)`). The current scanner standing in
+ * for it does not populate Seen for OpenCode, so a fixture that needs counted-copy evidence injects it here
+ * on the stripped public-branch state, exactly as a round-tripped public state would unpack.
+ */
+function injectCountedSeen(state: AgentState, counted: [string, string][]): void {
+  state.seen = counted.flatMap(([id, at]) => [hash32(`opencode:${id}`), Math.floor(Date.parse(at) / 3_600_000)])
+}
+
+/** Inserts one finished OpenCode v2 row into an existing database (session `s1`), below or above its cursor. */
+async function insertFinishedRow(dbPath: string, row: { id: string; at: string; updated: string; cost: number }): Promise<void> {
+  const db = await openSqlite(dbPath)
+  assert.ok(db)
+  const created = Date.parse(row.at)
+  db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+    row.id,
+    's1',
+    'assistant',
+    99,
+    created,
+    Date.parse(row.updated),
+    JSON.stringify({
+      model: { id: 'kimi-k3', providerID: 'opencode-go' },
+      tokens: { input: 1000, output: 100, reasoning: 20, cache: { read: 500, write: 0 } },
+      cost: row.cost,
+      time: { completed: created + 900 },
+      content: 'SECRET TEXT',
+    }),
+  )
+  db.close()
+}
+
+test('round 9 Fix 1: a restored winner below its database cursor upserts in the reappearance pass', async () => {
+  await withHome(async (h) => {
+    // Codex round-8 Blocking 1: aaa holds x Dec 3 $0.40 (updated Dec 5 09:00:01), a visible Dec 4 $0.20
+    // (updated 09:00:02) and an unfinished cursor row (updated 09:00:05); bbb holds x Dec 4 $0.60 (updated
+    // 09:00:03, below its unfinished cursor row at 09:00:06). Public accounting (aaa first, Seen first-wins)
+    // saved $0.60/2 split $0.40 Dec 3 + $0.20 Dec 4. Standing in for it with the current scanner, bbb starts
+    // without its x copy (the copy the public scanner skipped) and that copy is inserted afterwards, below
+    // the bbb cursor its unfinished row pinned.
+    const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+      { id: 'x', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+      { id: 'visible', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.2 },
+      { id: 'aaa-unfinished', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:05Z', cost: 0, done: false },
+    ])
+    if (!aaa) return
+    const bbb = await makeNamedDbRows(h.paths.opencode, 'opencode-bbb.db', [
+      { id: 'bbb-unfinished', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:06Z', cost: 0, done: false },
+    ])
+    if (!bbb) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.6, 'the public-era saved total is $0.60 split $0.40 Dec 3 + $0.20 Dec 4')
+    assert.equal(st.files[pathKey(bbb)].o, Date.parse('2026-12-05T09:00:06Z'), 'the bbb cursor sits on its unfinished row, ahead of the winner copy')
+
+    await insertFinishedRow(bbb, { id: 'x', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.6 })
+
+    const migrated = publicBranchState(st)
+    moveDbFile(bbb, bbb + '.away')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.6, 'upgrade with bbb away seeds both saved days and keeps $0.60/2')
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.4)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.2)
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-03'] ?? {}, {}, 'Dec 3 seeds with an empty remainder (saved minus the aaa x copy retained)')
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'Dec 4 seeds with an empty remainder (saved minus the visible row)')
+    assert.equal(migrated.opencodeMessages?.['x'].date, '2026-12-03')
+    assert.equal(migrated.opencodeMessages?.['x'].cost, 0.4)
+
+    // bbb returns unchanged: the incremental scan sees only its unfinished cursor row, so no dirty day and
+    // no rebuild. The reappearance pass finds the newer x copy and must upsert it (it beats the retained
+    // copy on `time_updated`), rebuilding both affected days -- expected $0.80/2 both on Dec 4 immediately.
+    moveDbFile(bbb + '.away', bbb)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.8, 'the restored winner lands on the first restored scan: $0.80/2')
+    assert.equal(migrated.days.opencode['2026-12-03'], undefined, 'Dec 3 empties once its retained copy is replaced by the Dec 4 winner')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.8)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 2)
+    assert.equal(migrated.opencodeMessages?.['x'].date, '2026-12-04')
+    assert.equal(migrated.opencodeMessages?.['x'].cost, 0.6)
+    assert.ok(!(((migrated as AgentState).opencodeDebitedIds ?? []) as unknown[]).includes('x'), 'a winner upsert is not a loser debit and marks no ledger entry')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.8, 'the restored-winner result must be stable on replay')
+
+    const replayed = unpackState(packState(migrated))
+    assert.ok(replayed)
+    await scanAgents(replayed!, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(replayed!, 'opencode', NOW).all.cost, 0.8, 'the restored-winner result must survive a pack/unpack round trip')
+    assert.equal(replayed!.opencodeMessages?.['x'].date, '2026-12-04')
+  })
+})
+
+test('round 9 Fix 1b: a below-cursor new id in a returning database is retained and consumes its seeded remainder share', async () => {
+  await withHome(async (h) => {
+    // The no-retained-entry half of Fix 1: aaa holds x Dec 3 $0.40 (updated 09:00:01) and visible Dec 4
+    // $0.20 (updated 09:00:02) with an unfinished cursor row (09:00:06); bbb holds an independent Dec 4
+    // $0.30 copy (updated 09:00:03) below its own unfinished cursor row (09:00:07). Public saved $0.90/3
+    // ($0.40 Dec 3, $0.50 Dec 4). At upgrade bbb is away, so Dec 4 seeds from the visible row alone and its
+    // remainder carries the $0.30 share of the then-absent id. When bbb returns unchanged the incremental
+    // scan never collects that id (its update sits below the bbb cursor) and no dirty day names it, so the
+    // reappearance pass must retain it -- consuming the remainder share it represents, not duplicating it.
+    const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+      { id: 'x', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
+      { id: 'visible', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.2 },
+      { id: 'aaa-unfinished', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:06Z', cost: 0, done: false },
+    ])
+    if (!aaa) return
+    const bbb = await makeNamedDbRows(h.paths.opencode, 'opencode-bbb.db', [
+      { id: 'night', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.3 },
+      { id: 'bbb-unfinished', at: '2026-12-05T08:00:00Z', updated: '2026-12-05T09:00:07Z', cost: 0, done: false },
+    ])
+    if (!bbb) return
+
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.9, 'the public-era saved total is $0.90/3')
+    assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].c, 0.5)
+    assert.equal(st.files[pathKey(bbb)].o, Date.parse('2026-12-05T09:00:07Z'), 'the bbb cursor sits on its unfinished row, ahead of the night copy')
+
+    const migrated = publicBranchState(st)
+    moveDbFile(bbb, bbb + '.away')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'upgrade with bbb away keeps $0.90/3 through the seeded Dec 4 remainder')
+    assert.equal(Object.prototype.hasOwnProperty.call(migrated.opencodeMessages ?? {}, 'night'), false, 'the absent id is not retained at upgrade')
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04']?.['kimi-k3']?.c, 0.3, 'Dec 4 seeded while bbb was away: its remainder carries the absent share')
+
+    moveDbFile(bbb + '.away', bbb)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'retaining the returning id must not duplicate the remainder share: still $0.90/3')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.5)
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 2)
+    const nightId = 'night'
+    assert.equal(migrated.opencodeMessages?.[nightId]?.cost, 0.3, 'the below-cursor new id is retained by the reappearance pass')
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'its remainder share is consumed exactly, with no residue')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the retained returning id must be stable on replay')
+  })
+})
+
+/**
+ * Codex round-8 Blocking 2 geometry, both variants: aaa holds x Dec 3 $0.60 (updated Dec 5 09:00:04, the
+ * newest copy), middle holds x Dec 4 $0.50 (updated 09:00:02) and nightly an unrelated Dec 4 $0.30 (updated
+ * 09:00:03). The public scanner counted x from aaa (sorted first; Seen hour = the Dec 3 creation hour) plus
+ * the nightly row: $0.90/2. The middle copy was never counted, so no loser debit may touch Dec 4 -- neither
+ * at all-visible seeding, nor while nightly is away erasing its preserved remainder, nor on nightly return.
+ */
+async function round9CountedWinnerScenario(h: HomeScope, nightlyAway: boolean): Promise<void> {
+  const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+    { id: 'x', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:04Z', cost: 0.6 },
+  ])
+  if (!aaa) return
+  const middle = await makeNamedDbRows(h.paths.opencode, 'opencode-middle.db', [
+    { id: 'x', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.5 },
+  ])
+  if (!middle) return
+  const nightly = await makeNamedDbRows(h.paths.opencode, 'opencode-nightly.db', [
+    { id: 'unrelated', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:03Z', cost: 0.3 },
+  ])
+  if (!nightly) return
+
+  const st = emptyState()
+  await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+  assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.9, 'the public-era saved total is the aaa winner plus the nightly row: $0.90/2')
+  assert.equal(st.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+  assert.equal(st.days.opencode['2026-12-04']['kimi-k3'].c, 0.3)
+
+  const migrated = publicBranchState(st)
+  // The Seen evidence the public scanner saved: it counted x from aaa (Dec 3 hour) and skipped middle.
+  injectCountedSeen(migrated, [
+    ['x', '2026-12-03T08:00:00Z'],
+    ['unrelated', '2026-12-04T08:00:00Z'],
+  ])
+  assert.equal(migrated.opencodeCountedSeen, undefined, 'no counted-Seen snapshot exists before the first retention scan captures it')
+
+  if (nightlyAway) moveDbFile(nightly, nightly + '.away')
+  await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+  assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'exactly $0.90 with no loser debit against the winner-counted id')
+  assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
+  assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].n, 1)
+  assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.3)
+  assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+  if (nightlyAway) {
+    assert.equal(migrated.opencodeRemainder?.['2026-12-04']?.['kimi-k3']?.c, 0.3, 'the Dec 4 remainder preserves the unrelated absent share while nightly is away')
+  } else {
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'all-visible Dec 4 seeds with no loser subtraction and no negative residue')
+  }
+  assert.deepEqual(migrated.opencodeRemainder?.['2026-12-03'] ?? {}, {}, 'Dec 3 seeds exactly from the counted winner')
+  assert.ok(!(((migrated as AgentState).opencodeDebitedIds ?? []) as unknown[]).includes('x'), 'a winner-counted id takes no loser debit')
+  assert.equal(
+    migrated.opencodeCountedSeen?.[String(hash32('opencode:x'))],
+    Math.floor(Date.parse('2026-12-03T08:00:00Z') / 3_600_000),
+    'the counted-Seen snapshot captures the public Seen hour for x at retention initialization',
+  )
+
+  await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+  assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the winner-counted result must be stable on replay')
+
+  if (nightlyAway) {
+    moveDbFile(nightly + '.away', nightly)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'nightly returning keeps exactly $0.90/2, with no residue from any debit')
+    assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].n, 1)
+    assert.deepEqual(migrated.opencodeRemainder?.['2026-12-04'] ?? {}, {}, 'the Dec 4 remainder empties exactly when its row returns')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the nightly-return result must be stable on replay')
+  }
+}
+
+test('round 9 Fix 2: the public-counted winner copy means the sole loser never debits (all visible)', async () => {
+  await withHome(async (h) => {
+    await round9CountedWinnerScenario(h, false)
+  })
+})
+
+test('round 9 Fix 2: the public-counted winner copy preserves the absent unrelated remainder (nightly away, then return)', async () => {
+  await withHome(async (h) => {
+    await round9CountedWinnerScenario(h, true)
+  })
+})
+
+test('round 9 Fix 3: two ids colliding in hash32 keep distinct ledger entries, so the second debit is not suppressed', async () => {
+  await withHome(async (h) => {
+    // Codex round-8 Blocking 3: these distinct ids collide under hash32('opencode:' + id).
+    const id1 = 'msg_7a94a5c7e077a87ac38d1d91'
+    const id2 = 'msg_45a69542b8ced3b9b45c69c4'
+    assert.equal(hash32(`opencode:${id1}`), 750580486)
+    assert.equal(hash32(`opencode:${id2}`), 750580486)
+
+    // Public era, in the sequence the report describes (the current scanner standing in for 5832237):
+    // aaa counts id1 on Dec 1 for $0.40; aaa goes away for a Dec 5 scan (its Seen entry expires -- this
+    // simulation carries no Seen entries, so the expired-entry fallback applies at upgrade); bbb then
+    // counts id2 on Dec 5 for $0.50. Public saved $0.90/2.
+    const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
+      { id: id1, at: '2026-12-01T08:00:00Z', cost: 0.4 },
+    ])
+    if (!aaa) return
+    const st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.4, 'public accounting first counts id1 from aaa on Dec 1')
+
+    moveDbFile(aaa, aaa + '.away')
+    await scanAgents(st, { now: Date.parse('2026-12-05T07:00:00Z'), roots: h.roots, kinds: ['opencode'] })
+    const bbb = await makeNamedDbRows(h.paths.opencode, 'opencode-bbb.db', [
+      { id: id2, at: '2026-12-05T08:00:00Z', cost: 0.5 },
+    ])
+    if (!bbb) return
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 0.9, 'public accounting records both charges: $0.90/2 (id1 Dec 1 $0.40 + id2 Dec 5 $0.50)')
+
+    // Newer copies of both ids appear after public accounting (both updated Dec 5): id1 $0.60 on Dec 2 and
+    // id2 $0.70 on Dec 3, in a database first seen at upgrade. aaa is restored and bbb (id2's counted copy)
+    // is away at upgrade.
+    moveDbFile(aaa + '.away', aaa)
+    moveDbFile(bbb, bbb + '.away')
+    const winner = await makeNamedDbRows(h.paths.opencode, 'opencode-winner.db', [
+      { id: id1, at: '2026-12-02T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.6 },
+      { id: id2, at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:02Z', cost: 0.7 },
+    ])
+    if (!winner) return
+
+    const migrated = publicBranchState(st)
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the stripped public state still saves $0.90/2')
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.8, 'at upgrade: both winners plus the preserved Dec 5 $0.50 while bbb is away ($1.80/3 transient)')
+    assert.equal(migrated.days.opencode['2026-12-02']['kimi-k3'].c, 0.6)
+    assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.7)
+    assert.equal(migrated.days.opencode['2026-12-01'], undefined, 'id1 debited its counted Dec 1 copy legitimately at seeding')
+    assert.ok((((migrated as AgentState).opencodeDebitedIds ?? []) as unknown[]).includes(id1), 'the id1 debit is ledger-marked by its exact id string')
+
+    // bbb returns unchanged: id2's counted Dec 5 loser copy debits its seeded day. The hash collision must
+    // not suppress it -- expected $1.30/2 (the two winners only), with both id strings in the ledger.
+    moveDbFile(bbb + '.away', bbb)
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.3, 'both counted losers debit: $1.30/2, not the collision-suppressed $1.80/3')
+    assert.equal(migrated.days.opencode['2026-12-05'], undefined, 'Dec 5 empties exactly once id2 debits')
+    assert.deepEqual((((migrated as AgentState).opencodeDebitedIds ?? []) as unknown[]).sort(), [id1, id2].sort(), 'the ledger holds both colliding ids as distinct strings')
+
+    await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 1.3, 'the collision-fix result must be stable on replay')
   })
 })
 

@@ -3440,8 +3440,10 @@ host().on('agents.changed', () => { if (agentsTimer) return; agentsTimer = setTi
 // Reset times count down: keep an agent's page fresh while it is open and has windows to count down (not while a field has focus).
 setInterval(() => {
   const a = document.activeElement;
-  const view = state.agents && state.agents.agents && state.agents.agents.find((x) => x.kind === state.tab);
-  if (state.agents && view && view.windows && view.windows.length && state.view === 'main' && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render();
+  const views = state.agents && state.agents.agents;
+  const view = views && views.find((x) => x.kind === state.tab);
+  const anyWindows = state.tab === 'balance' && views && views.some((x) => x.windows && x.windows.length);
+  if (state.agents && ((view && view.windows && view.windows.length) || anyWindows) && state.view === 'main' && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render();
 }, 60000);
 host().on('status.changed', (s) => {
   const before = JSON.stringify(linked());

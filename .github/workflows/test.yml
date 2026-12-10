@@ -23,7 +23,7 @@ jobs:
   # runner. So this job downloads the pinned Linux build (~200 MB), checks its published sha256, takes
   # those files from it, and runs the same command `orca plugin test` runs. Verified while adding this job
   # by running the .deb's own CLI (`node out/cli/index.js plugin test .`) against this tree: the suite
-  # passed (246 tests then, 250 with tests/prices.test.mjs) on node 22 with no display, no running Orca
+  # passed (246 tests then, 250 with tests/prices.test.mjs, 294 in the current tree) on node 22 with no display, no running Orca
   # app, no sign-in and no network, and again under `env -i`. Bumping Orca means bumping both the tag and
   # the sha256 (the release's asset digest).
   unit:

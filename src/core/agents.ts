@@ -19,6 +19,32 @@ interface CodexWindow { p: number; m: number; r: number }
 /** The newest rate-limit report found in a Codex session file: used percent, window length in minutes, reset time (s). */
 export interface CodexLimits { t: number; plan: string | null; primary: CodexWindow | null; secondary: CodexWindow | null }
 
+/**
+ * The last seen contribution of one OpenCode message: exactly the fields `opencodeEvent` aggregates through
+ * `addEvent` (its day, model, tokens, the cost OpenCode wrote down, and whether that cost went through an
+ * account). Retained by message id so a database or row that later disappears cannot erase recorded spend.
+ */
+export interface OpencodeRetainedMessage {
+  date: string
+  model: string
+  tokens: Tokens
+  cost: number
+  via: boolean
+  /**
+   * The source row's `time_updated` (ms) when this version was seen: a present copy replaces this entry only
+   * when it wins the preference ordering (finished over unfinished, then newest update), so an older copy in
+   * another database cannot overwrite a newer retained version. Absent in an entry saved before this field
+   * existed; the scan reads that as the oldest possible update.
+   */
+  updated?: number
+  /**
+   * Whether the source row had finished when this version was seen, the other half of that ordering. Only
+   * finished rows are ever retained, so an absent value (an entry saved before this field existed) reads as
+   * finished.
+   */
+  finished?: boolean
+}
+
 export interface FileState {
   k: AgentKind
   /** Bytes already read (always up to just after a newline). */
@@ -33,6 +59,15 @@ export interface FileState {
   t?: string
   /** Antigravity: the conversation database's size and modified time (with its WAL) when it was last read. */
   g?: string
+  /**
+   * OpenCode only: whether this database was in the previous scan's listing. Updated every OpenCode scan
+   * (true for listed databases, false for unlisted OpenCode entries) so a database that was absent at one
+   * scan and present at the next is a reappearance (see the scan's consumption pass). Absent in a state
+   * saved before presence tracking existed: read as unknown/not-present, so the first post-tracking scan
+   * treats listed snapshot databases as reappearances, which the consumption pass is safe against because
+   * that scan's seeding debits are already ledger-marked before it runs.
+   */
+  present?: boolean
 }
 
 export interface AgentState {
@@ -47,11 +82,71 @@ export interface AgentState {
   seenEpochs?: Partial<Record<AgentKind, number>>
   /** Set once the OpenCode aggregate has been rebuilt from its database after the cursor-replay fix. */
   opencodeMigrated?: 1
+  /**
+   * OpenCode: the last seen contribution of each message id, so a day rebuild can retain messages whose row or
+   * database is no longer present. Absent in a state saved before retention existed; the scan seeds it then.
+   */
+  opencodeMessages?: Record<string, OpencodeRetainedMessage>
+  /**
+   * OpenCode: per UTC day, the part of the saved day aggregate that no retained message accounts for (the
+   * pre-retention remainder). A day key present here -- even with no models -- means the day has been seeded.
+   * Absent in a state saved before retention existed.
+   */
+  opencodeRemainder?: Record<string, Record<string, DayModel>>
+  /**
+   * OpenCode: snapshot of the public-accounting cursors, by database key (pathKeys, as in `files`): each known
+   * database's packed cursor (`files[key].o`, its last seen `time_updated`) at the moment retention seeding
+   * first initialized for this state. Captured by the scan at the entry of the first OpenCode scan of a state
+   * that has no snapshot yet, from the opencode entries already in `files` at that moment -- before that scan
+   * creates entries for databases first seen in it -- and persisted here, never recaptured. A pre-snapshot
+   * state therefore captures exactly the public scanner's cursors at its first post-upgrade scan; a fresh
+   * state captures the (usually empty) entry set of its first scan. This replaces the round-6 key list with
+   * the cursor per key, because a known database alone is not sufficient eligibility: a copy in a snapshot
+   * database that was still unfinished during public accounting (finished later, at the same or an older
+   * update) was never counted. A loser copy may debit a seeded remainder only when its database is in this
+   * snapshot AND the copy had already finished then -- its `time_completed` at or under the snapshot cursor
+   * for that database (see the scan). A database with no entry here, or a malformed entry dropped at unpack,
+   * has no eligible copies. Absent in a state saved before this field existed.
+   */
+  opencodeSeedCursors?: Record<string, number>
+  /**
+   * OpenCode: a snapshot of the `seen` map (`ev.key` hash -> hour bucket, as a string-keyed record) captured
+   * by the scan at retention initialization -- the first OpenCode scan entry of a state with no snapshot yet,
+   * the same moment `opencodeSeedCursors` is captured -- and persisted here, never recaptured. The public
+   * scanner counted a message id's first copy in scan order and recorded `Seen.has(ev.key, ev.t)`, storing
+   * the hour bucket `floor(ev.t / HOUR)` of that counted copy in `state.seen`; those entries otherwise expire
+   * at every scan end (the 72-hour `Seen.flat` horizon), so a lazy late seeding days later would lose the
+   * evidence of which copy was counted. The snapshot keeps that evidence for the counted-copy debit rule in
+   * the scan: a loser copy may debit only if it is the Seen-counted copy (hour bucket matches) while the
+   * winner copy is not. A fresh state captures whatever `seen` exists at its first scan (usually empty, so
+   * no id has an entry and the fallback pick applies). Size is bounded by the `seen` map at capture -- a
+   * 72-hour window of hashes, i.e. at most the messages a machine counted in three days; compaction belongs
+   * to a later follow-up. Absent in a state saved before this field existed (captured at the next scan entry).
+   * `forgetAgent('opencode')` clears it to empty with the retained messages and remainders (a forgotten
+   * agent rebuilds its history from its present databases, whose remainders seed empty, so no counted-copy
+   * evidence is needed and the fallback applies).
+   */
+  opencodeCountedSeen?: Record<string, number>
+  /**
+   * OpenCode: the persisted debit ledger -- the exact message id strings whose one loser-copy debit against
+   * a remainder has already been taken, in any path (seeding-time subtraction, seeded-day consumption, or
+   * the reappearance consumption pass; see the scan). A loser debit for an id in this list never happens
+   * again, whatever databases come and go, because the saved aggregate counted exactly one copy of the id:
+   * a second debit in another bucket would erase an unrelated absent row sharing that bucket. An entry is
+   * recorded when the debit is applied, even when it clamps to zero (a clamped debit still counts as the
+   * id's one debit). Absent in a state saved before the ledger existed: treated as empty, and a malformed
+   * value is dropped at unpack the same way. Entries are the id strings themselves, not a 32-bit hash of
+   * them: two distinct ids can collide under `hash32` and would then suppress each other's debit forever.
+   * A numeric entry (a dev-only state saved by an earlier round of this work, which stored hashes) is
+   * dropped at unpack as absent -- no shipped retention state carries a numeric ledger.
+   * `forgetAgent('opencode')` clears it with the retained messages and remainders.
+   */
+  opencodeDebitedIds?: string[]
   files: Record<string, FileState>
   scannedAt: number | null
 }
 
-export const emptyState = (): AgentState => ({ v: 1, days: Object.fromEntries(AGENT_KINDS.map((k) => [k, {}])) as Record<AgentKind, AgentDays>, recent: [], limits: null, seen: [], seenEpochs: {}, opencodeMigrated: 1, files: {}, scannedAt: null })
+export const emptyState = (): AgentState => ({ v: 1, days: Object.fromEntries(AGENT_KINDS.map((k) => [k, {}])) as Record<AgentKind, AgentDays>, recent: [], limits: null, seen: [], seenEpochs: {}, opencodeMigrated: 1, opencodeMessages: {}, opencodeRemainder: {}, opencodeDebitedIds: [], files: {}, scannedAt: null })
 
 const HOUR = 3_600_000
 export const KEEP_DAYS = 120
@@ -106,6 +201,56 @@ export function unpackState(parts: string[]): AgentState | null {
     if (!o || o.v !== 1 || !o.days || !o.files) return null
     // A state saved before an agent existed has no days for it.
     for (const k of AGENT_KINDS) o.days[k] ??= {}
+    // A state saved before OpenCode retention existed has neither field: leave them absent (the scan treats
+    // absent as not yet seeded and seeds each rebuilt day then), and drop a malformed value the same way. An
+    // entry saved before `updated`/`finished` existed likewise keeps them absent; the scan reads a missing
+    // update as the oldest possible, so the next present copy replaces it instead of crashing on it.
+    if (o.opencodeMessages !== undefined && (typeof o.opencodeMessages !== 'object' || o.opencodeMessages === null || Array.isArray(o.opencodeMessages))) delete o.opencodeMessages
+    if (o.opencodeRemainder !== undefined && (typeof o.opencodeRemainder !== 'object' || o.opencodeRemainder === null || Array.isArray(o.opencodeRemainder))) delete o.opencodeRemainder
+    // The snapshot cursors likewise stay absent in a pre-snapshot state (the scan captures them at the next
+    // scan entry). A malformed map is dropped rather than trusted as an eligibility set, and a malformed
+    // entry is dropped on its own, so that database simply has no eligible loser copies.
+    if (o.opencodeSeedCursors !== undefined) {
+      const cursors: unknown = o.opencodeSeedCursors
+      if (typeof cursors !== 'object' || cursors === null || Array.isArray(cursors)) delete o.opencodeSeedCursors
+      else for (const [key, v] of Object.entries(cursors as Record<string, unknown>)) if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) delete (cursors as Record<string, unknown>)[key]
+    }
+    // The counted-Seen snapshot likewise stays absent in a pre-snapshot state (the scan captures it at the
+    // next scan entry). A malformed map is dropped rather than trusted as counted-copy evidence, and a
+    // malformed entry is dropped on its own, so that hash simply has no counted evidence and the scan's
+    // fallback pick applies for its id.
+    if (o.opencodeCountedSeen !== undefined) {
+      const counted: unknown = o.opencodeCountedSeen
+      if (typeof counted !== 'object' || counted === null || Array.isArray(counted)) delete o.opencodeCountedSeen
+      else for (const [key, v] of Object.entries(counted as Record<string, unknown>)) if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) delete (counted as Record<string, unknown>)[key]
+    }
+    // The debit ledger likewise stays absent in a pre-ledger state (the scan treats absent as empty). A
+    // malformed field is dropped whole rather than trusted as a debit record, and a non-string entry is
+    // dropped on its own (a numeric entry is a dev-only hash-era ledger record, treated as absent), so no
+    // phantom debit suppresses a legitimate one.
+    if (o.opencodeDebitedIds !== undefined) {
+      if (!Array.isArray(o.opencodeDebitedIds)) delete o.opencodeDebitedIds
+      else o.opencodeDebitedIds = o.opencodeDebitedIds.filter((v) => typeof v === 'string')
+    }
+    // Presence flags round-trip as saved; a non-boolean flag is unknown presence, dropped like an absent one.
+    if (o.files && typeof o.files === 'object') for (const f of Object.values(o.files)) if (f && typeof f === 'object' && f.present !== undefined && typeof f.present !== 'boolean') delete f.present
+    // A state saved by the round-6 code carries the snapshot as a bare key list (`opencodeSeedDbs`) instead of
+    // this cursor map. Those states are dev-only and unshipped, but they must not crash or lose eligibility
+    // wholesale: derive each listed database's cursor from the `files` entry saved beside it in the same
+    // state (the best remaining record of its public cursor), then drop the legacy field. A listed database
+    // with no usable file entry gets no cursor, so its copies stay ineligible.
+    const legacy = o as AgentState & { opencodeSeedDbs?: unknown }
+    if (legacy.opencodeSeedDbs !== undefined) {
+      if (o.opencodeSeedCursors === undefined && Array.isArray(legacy.opencodeSeedDbs) && legacy.opencodeSeedDbs.every((v) => typeof v === 'string')) {
+        const derived: Record<string, number> = {}
+        for (const key of legacy.opencodeSeedDbs as string[]) {
+          const cursor = o.files?.[key]?.o
+          if (typeof cursor === 'number' && Number.isFinite(cursor) && cursor >= 0) derived[key] = cursor
+        }
+        o.opencodeSeedCursors = derived
+      }
+      delete legacy.opencodeSeedDbs
+    }
     return o
   } catch {
     return null
@@ -314,7 +459,21 @@ export function forgetAgent(state: AgentState, kind: AgentKind): boolean {
   let had = Object.keys(state.days[kind]).length > 0
   state.days[kind] = {}
   for (const [path, f] of Object.entries(state.files)) if (f.k === kind) { delete state.files[path]; had = true }
-  if (kind === 'claude') {
+  if (kind === 'opencode') {
+    // The retained messages must go with the days, or the next rebuild would resurrect what was forgotten.
+    if (state.opencodeMessages && Object.keys(state.opencodeMessages).length) had = true
+    if (state.opencodeRemainder && Object.keys(state.opencodeRemainder).length) had = true
+    if (state.opencodeDebitedIds && state.opencodeDebitedIds.length) had = true
+    if (state.opencodeCountedSeen && Object.keys(state.opencodeCountedSeen).length) had = true
+    state.opencodeMessages = {}
+    state.opencodeRemainder = {}
+    // The ledger goes with them: a forgotten agent rebuilds from its present databases, and a debit entry
+    // left behind would suppress the one legitimate seeding debit of the rebuilt history.
+    state.opencodeDebitedIds = []
+    // The counted-Seen snapshot goes too (as an empty snapshot, so the next scan does not recapture the
+    // pre-forget `seen` map): the rebuilt history seeds empty remainders and needs no counted evidence.
+    state.opencodeCountedSeen = {}
+  } else if (kind === 'claude') {
     // The 5-hour window is Claude's. The remembered hashes are shared and expire in three days; only Claude's
     // generation below moves on, so the other harnesses keep deduping against the hashes they already have.
     if (state.recent.length) had = true
@@ -334,6 +493,13 @@ export function forgetAgent(state: AgentState, kind: AgentKind): boolean {
 export function prune(state: AgentState, now: number): void {
   const oldest = daysAgo(now, KEEP_DAYS)
   for (const kind of PRUNED_KINDS) for (const d of Object.keys(state.days[kind])) if (d < oldest) delete state.days[kind][d]
+  // Retained OpenCode messages and remainders follow the same horizon as the OpenCode days themselves.
+  // OpenCode days are never age-pruned today (pruneDays: false), so this is a no-op until the registry says
+  // otherwise; keying it to PRUNED_KINDS keeps the two horizons from drifting into a new, invented one.
+  if (PRUNED_KINDS.includes('opencode')) {
+    if (state.opencodeMessages) for (const [id, m] of Object.entries(state.opencodeMessages)) if (m.date < oldest) delete state.opencodeMessages[id]
+    if (state.opencodeRemainder) for (const d of Object.keys(state.opencodeRemainder)) if (d < oldest) delete state.opencodeRemainder[d]
+  }
   const cut = Math.floor(now / 60_000) - RECENT_MINUTES
   state.recent = state.recent.filter((r) => r[0] >= cut).sort((a, b) => a[0] - b[0])
 }
@@ -410,4 +576,3 @@ export function agentView(state: AgentState, kind: AgentKind, now: number, real?
     windows: kind === 'claude' ? (real ? claudeWindows(real, state.recent, now) : Object.keys(days).length ? [claudeWindow(state.recent, now)] : []) : kind === 'codex' ? codexWindows(state.limits, now) : extraWindows ?? [],
   }
 }
-
