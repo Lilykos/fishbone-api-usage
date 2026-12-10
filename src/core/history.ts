@@ -1,10 +1,10 @@
 // Pure helpers for the stored day history and the intraday balance snapshots. Inputs are never mutated.
 
 import type { DayRow } from '../protocol'
+import { DAY_MS, daysAgo } from './dates'
 
 export type Snapshot = { t: number; totalUsage: number; totalCredits: number }
 
-const DAY_MS = 24 * 60 * 60 * 1000
 const MINUTE_MS = 60 * 1000
 
 function compareRows(a: DayRow, b: DayRow): number {
@@ -48,6 +48,6 @@ export function addSnapshot(
 
 /** Drops rows older than `maxDays` UTC days before `now`, so stored history cannot grow forever. */
 export function pruneRows(rows: DayRow[], now: number, maxDays = 400): DayRow[] {
-  const cutoff = new Date(now - maxDays * DAY_MS).toISOString().slice(0, 10)
+  const cutoff = daysAgo(now, maxDays)
   return rows.filter((r) => r.date >= cutoff)
 }

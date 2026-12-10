@@ -1,14 +1,14 @@
 import { assert, test } from 'orca/testing'
-import { Seen, addEvent, agentView, claudeWindow, codexStep, codexWindows, costOf, emptyState, forgetAgent, hash32, packState, pathKey, unpackState, normalizeModel, parseClaude, priceOf, prune, type FileState } from './agents'
+import { Seen, addEvent, agentView, claudeWindow, codexStep, codexWindows, costOf, emptyState, forgetAgent, hash32, packState, pathKey, unpackState, normalizeModel, parseClaude, parsePi, priceOf, prune, seenEpoch, seenKey, sumTokens, type FileState } from './agents'
+import { harnessInsights } from './agent-insights'
+import { daysAgo } from './dates'
+import { NOW, claudeLine as sharedClaudeLine } from '../../tests/helpers'
 
-const NOW = Date.parse('2026-12-05T12:00:00Z')
 const H = 3_600_000
 
-const claudeLine = (over: Record<string, unknown> = {}, usage: Record<string, unknown> = {}) => ({
-  type: 'assistant', timestamp: '2026-12-05T10:20:00Z', requestId: 'req_1',
-  message: { id: 'msg_1', model: 'claude-sonnet-5-5', usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 1000, cache_creation_input_tokens: 300, cache_creation: { ephemeral_5m_input_tokens: 100, ephemeral_1h_input_tokens: 200 }, ...usage } },
-  ...over,
-})
+// This suite's Claude line: 10 input, 20 output, a 300-token cache write split 100/200, overridable per test.
+const claudeLine = (over: Parameters<typeof sharedClaudeLine>[0] = {}, usage?: Record<string, unknown>) =>
+  sharedClaudeLine({ input: 10, output: 20, cacheRead: 1000, cacheWrite5m: 100, cacheWrite1h: 200, requestId: 'req_1', ...over, ...(usage ? { usage } : {}) })
 
 test('model names are matched across dates, channels and variants', () => {
   assert.equal(normalizeModel('anthropic/claude-opus-5-5-20260101[1m]'), 'claude-opus-5-5')
@@ -134,6 +134,40 @@ test('the view adds up today, the month and the models, and says which tokens it
   assert.equal(agentView(emptyState(), 'codex', NOW).hasData, false)
 })
 
+test('agentView model costs are the per-row sums insights publishes, not a repriced aggregate', () => {
+  // Twelve days of 10 output tokens of a $5/M model: each day costs $0.00005, which costOf rounds to $0.0001.
+  // Pricing the 120-token aggregate instead would give $0.0006, so the two engines used to disagree.
+  const st = emptyState()
+  for (let i = 0; i < 12; i++) {
+    const date = daysAgo(NOW, i)
+    st.days.claude[date] = {
+      'gpt-6.1-terra': { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 10, n: 1 },
+      'claude-sonnet-5-5': { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 10, n: 1 },
+      'mystery-model': { input: 7, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 1 },
+    }
+  }
+  const v = agentView(st, 'claude', NOW)
+  const ins = harnessInsights(st.days.claude, 'claude', NOW)
+  // Before the one fold, terra's model cost here was 0.0006 against insights' 0.0012.
+  assert.equal(v.models.find((m) => m.model === 'gpt-6.1-terra')?.cost, 0.0012)
+  for (const m of v.models) {
+    const same = ins.periods.last30d.models.find((x) => x.model === m.model)
+    assert.equal(m.cost, same?.cost)
+    assert.equal(m.tokens, same?.tokens)
+    assert.equal(m.share, same?.share)
+  }
+  // The legacy spends and daily rows come from the same fold as the insights periods.
+  for (const [legacy, insight] of [['today', 'today'], ['last7d', 'last7d'], ['last30d', 'last30d'], ['month', 'month'], ['all', 'all']] as const) {
+    assert.deepEqual(v[legacy], { cost: ins.periods[insight].cost, tokens: ins.periods[insight].tokens, unpriced: ins.periods[insight].unpriced, via: ins.periods[insight].via })
+  }
+  const retained = new Map(ins.daily.map((d) => [d.date, d]))
+  for (const d of v.daily) {
+    const hit = retained.get(d.date)
+    assert.equal(d.cost, hit?.cost ?? 0)
+    assert.equal(d.tokens, hit?.tokens ?? 0)
+  }
+})
+
 test('pruning drops old days and minutes', () => {
   const st = emptyState()
   addEvent(st, 'claude', { t: NOW - 200 * 24 * H, date: '2026-05-19', model: 'claude-sonnet-5-5', tokens: { input: 1, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0 }, key: null })
@@ -162,10 +196,49 @@ test('forgetting one agent leaves the other as it was', () => {
   assert.deepEqual(Object.keys(st.files), ['/x.jsonl'])
   assert.equal(agentView(st, 'codex', NOW).today.cost, 1)
   assert.notEqual(st.limits, null)
+  // Forgetting Pi leaves Codex and its windows alone.
+  addEvent(st, 'pi', ev('gpt-5.6-terra'))
+  st.files['/p.jsonl'] = { k: 'pi', o: 30 }
+  assert.equal(forgetAgent(st, 'pi'), true)
+  assert.equal(agentView(st, 'pi', NOW).hasData, false)
+  assert.notEqual(st.limits, null)
   assert.equal(forgetAgent(st, 'codex'), true)
   assert.equal(st.limits, null)
   assert.deepEqual(st.files, {})
   assert.equal(forgetAgent(st, 'codex'), false)
+})
+
+test('forgetting a harness moves only its own dedup generation and keeps the shared hashes', () => {
+  const st = emptyState()
+  const hour = Math.floor(NOW / H)
+  st.seen = [123, hour, 456, hour]
+  const seenBefore = [...st.seen]
+  const ev = (model: string) => ({ t: NOW - H, date: '2026-12-05', model, tokens: { input: 1e6, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0 }, key: 7 })
+  addEvent(st, 'claude', ev('claude-sonnet-5-5'))
+  addEvent(st, 'omp', ev('gpt-5.6-terra'))
+  addEvent(st, 'opencode', ev('kimi-k3'))
+  st.files['/c.jsonl'] = { k: 'claude', o: 1 }
+  st.files['/o.jsonl'] = { k: 'omp', o: 1 }
+  st.files['/k.db'] = { k: 'opencode', o: 1 }
+  assert.equal(forgetAgent(st, 'claude'), true)
+  assert.deepEqual(st.seen, seenBefore, 'the hashes every other harness relies on are kept')
+  assert.equal(seenEpoch(st, 'claude'), 1)
+  assert.equal(seenEpoch(st, 'omp'), 0)
+  // Generation zero is the old key; only the forgotten harness gets a new identity.
+  assert.equal(seenKey('claude', 7, 0), 7)
+  assert.notEqual(seenKey('claude', 7, seenEpoch(st, 'claude')), 7)
+  assert.equal(seenKey('omp', 7, seenEpoch(st, 'omp')), 7)
+  assert.equal(forgetAgent(st, 'omp'), true)
+  assert.equal(forgetAgent(st, 'opencode'), true)
+  assert.deepEqual(st.seen, seenBefore)
+  assert.equal(seenEpoch(st, 'claude'), 1)
+  assert.equal(seenEpoch(st, 'omp'), 1)
+  assert.equal(seenEpoch(st, 'opencode'), 1)
+  assert.equal(seenEpoch(st, 'pi'), 0)
+  // A persisted state from before generations existed reads as generation zero, so its old hashes match.
+  const old = emptyState()
+  delete (old as unknown as Record<string, unknown>).seenEpochs
+  assert.equal(seenEpoch(old, 'pi'), 0)
 })
 
 test('a big state is saved in pieces that each fit in what Orca keeps, and comes back whole', () => {
@@ -185,4 +258,50 @@ test('file keys differ for different paths and stay short', () => {
   assert.notEqual(pathKey('/a/b/1.jsonl'), pathKey('/a/b/2.jsonl'))
   assert.equal(pathKey('/a/b/1.jsonl'), pathKey('/a/b/1.jsonl'))
   assert.ok(pathKey('/Users/someone/.claude/projects/p/abc.jsonl').length <= 16)
+})
+
+const piLine = (id = 'm1') => ({
+  type: 'message', id, timestamp: '2026-12-05T08:00:00Z',
+  message: { role: 'assistant', model: 'gpt-5.6-terra', provider: 'openrouter', usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: 0.25 } } },
+})
+
+test('Pi and OMP read the same transcript format but are separate harnesses, each counted in full', () => {
+  const piEvent = parsePi(piLine(), 'pi'), ompEvent = parsePi(piLine(), 'omp')
+  assert.equal(piEvent?.cost, 0.25)
+  // The same message id in each harness is not the same message: neither hides the other.
+  assert.notEqual(piEvent?.key, ompEvent?.key)
+  assert.equal(ompEvent?.key, parsePi(piLine())?.key, "OMP's key is unchanged from before Pi existed")
+  const st = emptyState()
+  addEvent(st, 'pi', piEvent!)
+  addEvent(st, 'omp', ompEvent!)
+  const pi = agentView(st, 'pi', NOW), omp = agentView(st, 'omp', NOW)
+  assert.equal(pi.name, 'Pi')
+  assert.equal(pi.today.cost, 0.25)
+  assert.equal(pi.today.via, 0.25)
+  assert.equal(omp.today.cost, 0.25)
+  assert.equal(pi.all.cost, omp.all.cost)
+})
+
+test('Pi reasoning is already inside output, so it is not counted twice', () => {
+  // The shape of the real Pi transcripts: totalTokens leaves reasoning out because output already has it.
+  const e = parsePi({
+    type: 'message', id: 'm1', timestamp: '2026-12-05T08:00:00Z',
+    message: { role: 'assistant', model: 'gpt-5.6-terra', provider: 'openai', usage: { input: 1000, output: 100, cacheRead: 200, cacheWrite: 0, reasoning: 40, totalTokens: 1300, cost: { total: 0.25 } } },
+  }, 'pi')
+  assert.equal(e?.tokens.output, 100)
+  assert.equal(sumTokens(e!.tokens), 1300)
+})
+
+test('a state saved before Pi existed gains an empty Pi map and keeps what it had', () => {
+  const st = emptyState()
+  addEvent(st, 'omp', { t: NOW - H, date: '2026-12-05', model: 'gpt-5.6-terra', tokens: { input: 10, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0 }, key: null, cost: 0.4, via: false })
+  // What an older version persisted: every day map but Pi's, and no dedup generations.
+  delete (st.days as unknown as Record<string, unknown>).pi
+  delete (st as unknown as Record<string, unknown>).seenEpochs
+  const back = unpackState(packState(st))
+  assert.deepEqual(back?.days.pi, {})
+  assert.equal(seenEpoch(back!, 'pi'), 0)
+  assert.equal(agentView(back!, 'omp', NOW).today.cost, 0.4)
+  assert.equal(agentView(back!, 'pi', NOW).hasData, false)
+  assert.equal(forgetAgent(back!, 'pi'), false)
 })

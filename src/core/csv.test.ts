@@ -15,7 +15,9 @@ test('daily CSV contains UTC bounds, selected BYOK basis and approximate today',
   assert.equal(out.mimeType, 'text/csv;charset=utf-8')
   assert.ok(out.data.includes('"2026-11-09","5","false"'))
   assert.ok(out.data.includes('"2026-11-10","1","true"'))
-  assert.ok(out.data.includes('"2026-11-03","2026-11-10","true"'))
+  // 7d is today and the 6 days before it, like the panel's period.
+  assert.ok(out.data.includes('"2026-11-04","2026-11-10","true"'))
+  assert.ok(reportCsv(report(), 'models', true).data.includes('"2026-11-04","2026-11-09","true"'))
   assert.ok(out.data.endsWith('\r\n'))
 })
 

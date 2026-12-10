@@ -1,9 +1,10 @@
 import { assert, test } from 'orca/testing'
 import { fetchGoUsage, goWindows, parseGoLogin, parseGoUsage } from './opencode-go'
+import { reply } from '../../tests/helpers'
 
+// A November instant: this suite's reply and resets are relative to it, so it is not the shared December NOW.
 const NOW = Date.parse('2026-11-21T12:00:00Z')
 const DOC = { usage: { rolling: { status: 'ok', percent: 30, resetsAt: '2026-11-21T15:00:00.000Z' }, weekly: { status: 'rate-limited', percent: 100, resetsAt: '2026-11-23T00:00:00.000Z' }, monthly: { status: 'ok', percent: 50, resetsAt: '2026-12-01T00:00:00.000Z' } } }
-const reply = (status: number, body: unknown): typeof fetch => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch
 
 test("OpenCode's documented reply gives the three meters with percent and reset", () => {
   const u = parseGoUsage(DOC, NOW)

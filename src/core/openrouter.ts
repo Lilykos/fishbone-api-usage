@@ -1,7 +1,9 @@
 // Thin, GET-only client for the OpenRouter management API. Raw objects are returned as-is;
 // mapping them to protocol types happens elsewhere. Errors never carry the API key.
 
-export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
+import { getJson } from './http'
+
+const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
 
 export type OpenRouterErrorCode =
   | 'unauthorized'
@@ -48,14 +50,6 @@ const KEYS_MAX_PAGES = 20
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-/** Retry-After in seconds; undefined when absent or not a number of seconds. */
-function parseRetryAfterMs(header: string | null): number | undefined {
-  if (header === null) return undefined
-  const seconds = Number(header.trim())
-  if (!Number.isFinite(seconds) || seconds < 0) return undefined
-  return Math.round(seconds * 1000)
-}
-
 function statusError(status: number, path: string, retryAfterMs?: number): OpenRouterError {
   const where = `OpenRouter ${path} responded ${status}`
   if (status === 401) return new OpenRouterError('unauthorized', status, `${where}: key rejected`, retryAfterMs)
@@ -65,7 +59,7 @@ function statusError(status: number, path: string, retryAfterMs?: number): OpenR
   return new OpenRouterError('bad_response', status, `${where}: unexpected status`, retryAfterMs)
 }
 
-export function badResponse(path: string): OpenRouterError {
+function badResponse(path: string): OpenRouterError {
   return new OpenRouterError('bad_response', 200, `OpenRouter ${path} returned an unexpected body`)
 }
 
@@ -82,27 +76,16 @@ export function createClient(opts: OpenRouterClientOptions): OpenRouterClient {
     let rateRetries = 0
     let serverRetries = 0
     for (;;) {
-      let res: Response
-      try {
-        res = await doFetch(url.toString(), {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${opts.key}`, Accept: 'application/json' },
-          signal: AbortSignal.timeout(TIMEOUT_MS)
-        })
-      } catch {
+      const res = await getJson({ url: url.toString(), key: opts.key, timeoutMs: TIMEOUT_MS, fetch: doFetch })
+
+      if (res.kind === 'json') return res.body as T
+      if (res.kind === 'network') {
         // Deliberately generic: the underlying error text is not surfaced.
         throw new OpenRouterError('network', 0, `Network error contacting OpenRouter ${path}`)
       }
+      if (res.kind === 'unreadable') throw badResponse(path)
 
-      if (res.ok) {
-        try {
-          return (await res.json()) as T
-        } catch {
-          throw badResponse(path)
-        }
-      }
-
-      const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'))
+      const retryAfterMs = res.retryAfterMs
       if (res.status === 429 && rateRetries < RATE_LIMIT_DELAYS_MS.length) {
         const delay = retryAfterMs ?? RATE_LIMIT_DELAYS_MS[rateRetries]
         // A long Retry-After would stall the shared refresh (and the panel) for that long: fail fast instead.

@@ -1,7 +1,9 @@
 // How much of an OpenCode Go subscription's limits is used, from OpenCode's documented usage endpoint:
 // GET https://opencode.ai/inference/go/v1/usage with the person's OpenCode sign-in (or a Go API key) as a bearer token. It answers with one meter for the
 // rolling 5-hour limit, the weekly one and the monthly one: percent used, and when each resets. It carries no plan or balance.
-import type { AgentWindow } from './agents'
+import type { AgentWindow } from '../protocol'
+import { getJson } from './http'
+import { obj } from './util'
 
 const USAGE_URL = 'https://opencode.ai/inference/go/v1/usage'
 
@@ -18,7 +20,6 @@ export interface GoMeter {
 export interface GoUsage { at: number; meters: GoMeter[] }
 export type GoResult = { ok: true; usage: GoUsage } | { ok: false; error: string; rejected: boolean }
 
-const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 const KNOWN: [string, string, number][] = [['rolling', '5-hour', 300], ['weekly', 'Weekly', 10080], ['monthly', 'Monthly', 43200]]
 
 /** The meters in the usage reply, or null when it has none. */
@@ -65,22 +66,15 @@ export function parseGoLogin(value: unknown): GoLogin | null {
 /** Asks for the meters. Never throws, and never puts the token in what it returns. */
 export async function fetchGoUsage(key: string, now: number, doFetch: typeof fetch = (i, init) => fetch(i, init)): Promise<GoResult> {
   const fail = (error: string, rejected = false): GoResult => ({ ok: false, error, rejected })
-  let res: Response
-  try {
-    res = await doFetch(USAGE_URL, { method: 'GET', headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' }, signal: AbortSignal.timeout(10_000) })
-  } catch {
-    return fail("Can't reach OpenCode. Check your internet connection.")
+  const res = await getJson({ url: USAGE_URL, key, timeoutMs: 10_000, fetch: doFetch })
+  if (res.kind === 'network') return fail("Can't reach OpenCode. Check your internet connection.")
+  if (res.kind === 'unreadable') return fail('OpenCode sent something this plugin could not read.')
+  if (res.kind === 'status') {
+    if (res.status === 401) return fail("OpenCode didn't accept your sign-in. Use OpenCode once so it renews, then try again.", true)
+    if (res.status === 403) return fail('This OpenCode account has no Go subscription.', true)
+    if (res.status === 429) return fail('OpenCode asked to slow down. It will try again later.')
+    return fail('OpenCode could not answer right now.')
   }
-  if (res.status === 401) return fail("OpenCode didn't accept your sign-in. Use OpenCode once so it renews, then try again.", true)
-  if (res.status === 403) return fail('This OpenCode account has no Go subscription.', true)
-  if (res.status === 429) return fail('OpenCode asked to slow down. It will try again later.')
-  if (!res.ok) return fail('OpenCode could not answer right now.')
-  let body: unknown
-  try {
-    body = await res.json()
-  } catch {
-    return fail('OpenCode sent something this plugin could not read.')
-  }
-  const usage = parseGoUsage(body, now)
+  const usage = parseGoUsage(res.body, now)
   return usage ? { ok: true, usage } : fail('OpenCode sent no limits for this account.')
 }

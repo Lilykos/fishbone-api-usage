@@ -1,5 +1,6 @@
 import { test, assert } from 'orca/testing'
 import { DeepSeekError, addSnapshots, balanceHistory, burnPerDay, daysFromSnapshots, dsStats, getBalance, maskKey, parseBalance, spentSince } from './deepseek'
+import { reply } from '../../tests/helpers'
 
 const H = 3_600_000
 const D = 24 * H
@@ -29,11 +30,10 @@ test('getBalance sends the key as a bearer token and maps failures', async () =>
   }) as typeof fetch
   assert.equal((await getBalance('sk-test', ok)).balances[0].total, 12.5)
   assert.equal(auth, 'Bearer sk-test')
-  const status = (s: number) => (async () => new Response('{}', { status: s })) as typeof fetch
   const codeOf = async (f: typeof fetch) => { try { await getBalance('sk', f) } catch (e) { return (e as DeepSeekError).code } return 'none' }
-  assert.equal(await codeOf(status(401)), 'unauthorized')
-  assert.equal(await codeOf(status(429)), 'rate_limited')
-  assert.equal(await codeOf(status(503)), 'server')
+  assert.equal(await codeOf(reply(401, {})), 'unauthorized')
+  assert.equal(await codeOf(reply(429, {})), 'rate_limited')
+  assert.equal(await codeOf(reply(503, {})), 'server')
   assert.equal(await codeOf((async () => { throw new TypeError('down') }) as typeof fetch), 'network')
 })
 
@@ -111,8 +111,12 @@ test('dsStats sums the week, the month and the top-ups, and projects the month a
   assert.equal(s.projectedMonth, 4.5 + 4) // four days left at 1 a day
   assert.equal(s.runsOutOn, '2026-12-08')
   assert.equal(s.trackedSince, '2026-11-01')
-  assert.equal(s.daily.length, 14)
+  // Every retained day, from the first record to today, so any period can be drawn from it.
+  assert.equal(s.daily.length, 26)
+  assert.deepEqual(s.daily[0], { date: '2026-11-01', spent: 3 })
   assert.deepEqual(s.daily.at(-1), { date: '2026-11-26', spent: 0.5 })
+  // A short history still gets the last 14 days, zero-filled.
+  assert.equal(dsStats({ USD: { '2026-11-25': { spent: 1, toppedUp: 0 } } }, 'USD', now, 12, 1, 12).daily.length, 14)
 })
 
 test('dsStats adds up 30 days and everything on record', () => {

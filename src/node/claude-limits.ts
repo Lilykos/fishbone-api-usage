@@ -14,13 +14,15 @@ import { homedir } from 'node:os'
 // @ts-ignore node typings are not shipped with Orca's types
 import { join, resolve } from 'node:path'
 import { parseCredentials, parseUsage, type ClaudeLimits } from '../core/claude-limits'
+import { getJson, type HttpResult } from '../core/http'
 
 declare const process: { env: Record<string, string | undefined>; platform: string }
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'
 const SERVICE = 'Claude Code-credentials'
 
-export interface LimitsDeps {
+/** Everything fetchClaudeLimits needs from the machine; only this module reads it. */
+interface LimitsDeps {
   now: number
   env?: Record<string, string | undefined>
   home?: string
@@ -31,7 +33,7 @@ export interface LimitsDeps {
   readFile?: (path: string) => Promise<string>
 }
 
-export type LimitsResult = { ok: true; limits: ClaudeLimits } | { ok: false; error: string }
+type LimitsResult = { ok: true; limits: ClaudeLimits } | { ok: false; error: string }
 
 const fail = (error: string): LimitsResult => ({ ok: false, error })
 
@@ -73,26 +75,28 @@ export async function fetchClaudeLimits(deps: LimitsDeps): Promise<LimitsResult>
   if (!cred) return fail(sawKeychain ? "Couldn't read Claude Code's sign-in. If macOS asked, choose Allow, then try again. Claude Code needs to be signed in with a Claude subscription." : "Couldn't find Claude Code's sign-in. It needs to be signed in with a Claude subscription.")
   if (cred.expiresAt !== null && cred.expiresAt <= deps.now) return fail('Claude Code\'s sign-in has run out. Use Claude Code once so it renews, then try again.')
   const plan = cred.plan
-  const doFetch = deps.fetch ?? ((i: string, init?: RequestInit) => fetch(i, init))
-  let res: Response
+  const doFetch = deps.fetch ?? ((i: RequestInfo | URL, init?: RequestInit) => fetch(i, init))
+  let res!: HttpResult
   try {
-    res = await doFetch(USAGE_URL, { headers: { Authorization: `Bearer ${cred.token}`, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'claude-code/2.1.0' }, signal: AbortSignal.timeout(10_000) })
-  } catch {
-    return fail("Couldn't reach Anthropic. Check your connection.")
+    res = await getJson({
+      url: USAGE_URL,
+      key: cred.token,
+      timeoutMs: 10_000,
+      headers: { 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'claude-code/2.1.0' },
+      fetch: doFetch,
+    })
   } finally {
     cred = null
   }
-  if (res.status === 401) return fail("Anthropic didn't accept Claude Code's sign-in. Use Claude Code once so it renews, then try again.")
-  if (res.status === 403) return fail("Claude Code's sign-in can't read usage. Sign in to Claude Code again.")
-  if (res.status === 429) return fail('Anthropic asked to slow down. It will try again later.')
-  if (!res.ok) return fail('Anthropic could not answer right now.')
-  let body: unknown
-  try {
-    body = await res.json()
-  } catch {
-    return fail('Anthropic sent something this plugin could not read.')
+  if (res.kind === 'network') return fail("Couldn't reach Anthropic. Check your connection.")
+  if (res.kind === 'unreadable') return fail('Anthropic sent something this plugin could not read.')
+  if (res.kind === 'status') {
+    if (res.status === 401) return fail("Anthropic didn't accept Claude Code's sign-in. Use Claude Code once so it renews, then try again.")
+    if (res.status === 403) return fail("Claude Code's sign-in can't read usage. Sign in to Claude Code again.")
+    if (res.status === 429) return fail('Anthropic asked to slow down. It will try again later.')
+    return fail('Anthropic could not answer right now.')
   }
-  const limits = parseUsage(body, deps.now)
+  const limits = parseUsage(res.body, deps.now)
   if (limits) limits.plan = plan
   return limits ? { ok: true, limits } : fail('This Claude account has no 5-hour or weekly limit to show. API-key billing has none.')
 }

@@ -1,4 +1,6 @@
 import type { CsvExport, ExportKind, Report } from '../protocol'
+import { addDays, utcDay } from './dates'
+import { rangeStart } from './report'
 
 // Quote every cell; prefix untrusted spreadsheet formulas even when they start with whitespace.
 function cell(value: string | number | boolean | null | undefined): string {
@@ -8,10 +10,12 @@ function cell(value: string | number | boolean | null | undefined): string {
 }
 
 export function reportCsv(report: Report, kind: ExportKind, includeByok: boolean): CsvExport {
-  const today = new Date(report.generatedAt).toISOString().slice(0, 10)
-  const day = (offset: number): string => new Date(Date.parse(today + 'T00:00:00Z') + offset * 86_400_000).toISOString().slice(0, 10)
-  const start = report.range === 'all' ? kind === 'keys' ? '' : report.heatmap[0]?.date ?? '' : day(report.range === '7d' ? -7 : -30)
-  const end = kind === 'daily' || kind === 'keys' && report.range === 'all' ? today : day(-1)
+  const today = utcDay(report.generatedAt)
+  const day = (offset: number): string => addDays(today, offset)
+  // The same days the panel's period covers. Daily rows and key spend include today; models are split by
+  // OpenRouter only once a day ends, so they stop at yesterday.
+  const start = rangeStart(report.range, today) ?? (kind === 'keys' ? '' : report.heatmap[0]?.date ?? '')
+  const end = kind === 'models' ? day(-1) : today
   const metadata = [new Date(report.generatedAt).toISOString(), report.range, start, end, includeByok]
   const header = ['generated_at_utc', 'range', 'range_start_utc', 'range_end_utc', 'include_byok']
   type Row = (string | number | boolean | null | undefined)[]

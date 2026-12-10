@@ -1,12 +1,11 @@
 // Claude's own 5-hour and weekly limits, as Anthropic reports them for a Claude subscription.
 // This file only reads what came back; fetching it is in src/node/claude-limits.ts.
-import type { AgentWindow } from './agents'
+import type { AgentWindow } from '../protocol'
+import { obj, round4 } from './util'
 
 /** One limit as Anthropic reports it. */
 export interface ClaudeLimit { label: string; minutes: number; /** Percent used, 0 to 100. */ p: number; /** When it resets, ms; null while nothing is counting. */ r: number | null }
 export interface ClaudeLimits { /** When it was read, ms. */ at: number; limits: ClaudeLimit[]; /** The plan on the Claude sign-in, e.g. "Max 20x"; null when it does not say. */ plan: string | null }
-
-const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 
 /** A reset time that is either epoch seconds, epoch milliseconds or an ISO date. */
 function resetMs(v: unknown): number | null {
@@ -71,7 +70,7 @@ export function claudeWindows(l: ClaudeLimits, recent: [number, number, number][
     let cost: number | null = null
     if (active && x.minutes === 300 && x.r !== null) {
       const start = x.r - x.minutes * 60_000
-      cost = Math.round(recent.reduce((sum, [minute, c]) => (minute * 60_000 >= start ? sum + c : sum), 0) * 1e4) / 1e4
+      cost = round4(recent.reduce((sum, [minute, c]) => (minute * 60_000 >= start ? sum + c : sum), 0))
     }
     // A limit that is not counting (no reset time) has nothing used; one whose reset has passed is stale.
     const idle = x.r === null

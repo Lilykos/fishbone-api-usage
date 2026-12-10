@@ -7,25 +7,22 @@ import { readFile } from 'node:fs/promises'
 // @ts-ignore node typings are not shipped with Orca's types
 import { dirname, join } from 'node:path'
 import { parseGoLogin, type GoLogin } from '../core/opencode-go'
-import { opencodeDbs } from './agent-scan'
+import { opencodeDbs, withDb } from './agent-scan'
 
 export type LoginResult = { ok: true; login: GoLogin } | { ok: false; error: string; none: boolean }
 
 const NONE: LoginResult = { ok: false, error: 'No OpenCode sign-in found on this machine.', none: true }
 
 async function fromDb(path: string): Promise<GoLogin[]> {
-  // @ts-ignore node:sqlite needs Node 22.5 or newer and has no typings here
-  const sqlite: any = await import('node:sqlite').catch(() => null)
-  if (!sqlite) return []
   const out: GoLogin[] = []
-  let db: any
   try {
-    db = new sqlite.DatabaseSync(path, { readOnly: true })
-    const rows = db.prepare("SELECT value FROM credential WHERE integration_id = 'opencode' ORDER BY active DESC, time_updated DESC").all() as { value: string }[]
-    for (const r of rows) { const l = parseGoLogin(r.value); if (l) out.push(l) }
-  } catch { /* no credential table here */ } finally {
-    try { db?.close() } catch { /* already closed */ }
-  }
+    // The scan's own open/close path, with a sign-in read's policy: every failure here is swallowed and the
+    // auth.json fallback gets its turn.
+    await withDb(path, 'OpenCode keeps its sessions in a database that needs Node 22.5 or newer to read.', (db) => {
+      const rows = db.prepare("SELECT value FROM credential WHERE integration_id = 'opencode' ORDER BY active DESC, time_updated DESC").all() as { value: string }[]
+      for (const r of rows) { const l = parseGoLogin(r.value); if (l) out.push(l) }
+    })
+  } catch { /* no credential table here, or no node:sqlite */ }
   return out
 }
 

@@ -1,21 +1,23 @@
 // Pure report builder: /activity rows and key totals in, the Report contract out. No I/O.
 // All dates are UTC 'YYYY-MM-DD'. "Today" is the UTC date of `now`; rows are only ever completed days.
 
-import type {
-  Balance,
-  DailyBar,
-  DayRow,
-  KeyInfo,
-  Measure,
-  Range,
-  Ranked,
-  Report,
-  ReportKey,
-  Tiles,
-  TokenMix,
+import { DAY_MS, addDays, dayRange, daysInMonth, monthStart, utcDay } from './dates'
+import { PERIODS, periodStart, rollingDays } from './periods'
+import {
+  type Balance,
+  type DailyBar,
+  type DayRow,
+  type KeyInfo,
+  type Measure,
+  type Range,
+  type Ranked,
+  type Report,
+  type ReportKey,
+  type Tiles,
+  type TokenMix,
 } from '../protocol'
 
-export interface ReportInput {
+interface ReportInput {
   rows: DayRow[]
   keys: KeyInfo[]
   /** Per-key /activity rows keyed by key hash (completed days only). */
@@ -30,7 +32,6 @@ export interface ReportInput {
   stale: Report['stale']
 }
 
-const DAY_MS = 86_400_000
 const BURN_DAYS = 7
 
 const num = (v: unknown): number => {
@@ -40,13 +41,13 @@ const num = (v: unknown): number => {
 
 const strOr = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback)
 
-const utcDay = (t: number): string => new Date(t).toISOString().slice(0, 10)
+export const isRange = (v: unknown): v is Range => PERIODS.includes(v as Range)
 
-const addDays = (day: string, n: number): string =>
-  new Date(Date.parse(day + 'T00:00:00Z') + n * DAY_MS).toISOString().slice(0, 10)
-
-/** Completed days a range covers before today; null for 'all'. */
-const rangeDays = (range: Range): number | null => (range === '7d' ? 7 : range === '30d' ? 30 : null)
+/**
+ * The first UTC day a range covers, today included, from the shared window table. `all` has no window start here:
+ * the report's All is a lifetime lower bound, so it keeps null (csv.ts uses the heatmap's first day instead).
+ */
+export const rangeStart = (range: Range, today: string): string | null => periodStart(range, today)
 
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -116,8 +117,7 @@ function valueOf(row: DayRow, measure: Measure, includeByok: boolean): number {
 /** Completed UTC days only (never today), limited to the range. */
 export function filterRows(rows: DayRow[], range: Range, now: number): DayRow[] {
   const today = utcDay(now)
-  const n = rangeDays(range)
-  const from = n === null ? null : addDays(today, -n)
+  const from = rangeStart(range, today)
   return rows.filter(
     (r) =>
       !!r.date &&
@@ -126,28 +126,160 @@ export function filterRows(rows: DayRow[], range: Range, now: number): DayRow[] 
   )
 }
 
-function rank(rows: DayRow[], keyOf: (r: DayRow) => string, includeByok: boolean): Ranked[] {
-  const groups = new Map<string, Ranked>()
+/** Totals over every row a fold counted. */
+interface FoldTotals {
+  /** rowCost: usage, plus BYOK usage when it is counted. */
+  cost: number
+  /** Raw row.usage, never BYOK: what the burn rate divides. */
+  usage: number
+  requests: number
+  prompt: number
+  completion: number
+  reasoning: number
+  cached: number
+}
+
+/** One UTC day's slice of a fold. */
+interface DayFold {
+  cost: number
+  usage: number
+  /** prompt + completion. */
+  tokens: number
+  /** The active measure's total for the day: cost, or prompt + completion. */
+  measure: number
+  mix: TokenMix
+  /** Value in the active measure per model, in the order the day's rows gave them. */
+  byModel: Map<string, number>
+}
+
+/** One model's slice of a fold. */
+interface ModelFold {
+  cost: number
+  requests: number
+  prompt: number
+  completion: number
+  reasoning: number
+  cached: number
+}
+
+/** One model's value on one day, in the two currencies the report needs from it. */
+interface ModelDayFold {
+  cost: number
+  measure: number
+}
+
+/**
+ * Everything one pass over a set of rows gives: totals, per-day slices, per-model slices, and per-model-per-day
+ * values. Every figure buildReport needs below is a sum over these maps, so no caller scans rows again.
+ * Maps (not plain objects) keep model names like `__proto__` safe.
+ */
+interface RowsFold {
+  totals: FoldTotals
+  byDate: Map<string, DayFold>
+  byModel: Map<string, ModelFold>
+  byModelDay: Map<string, Map<string, ModelDayFold>>
+}
+
+/**
+ * The one fold. `include` is the set's filter (scope, range and the completed-day rule all live there), so the
+ * `scoped` and `history` sets each get their own fold through this same helper and are never merged: their
+ * exclusions differ, and today's exclusion is load-bearing. `measure` and `includeByok` pick the two values a row
+ * contributes. The shape is RowsFold above: totals, byDate, byModel, byModelDay.
+ *
+ * Figures derived from the per-day slices add day subtotals rather than rows one by one, so a total can differ
+ * from the old row-by-row sum in the last floating-point bit; every rounded figure the panel shows is identical.
+ */
+function foldRows(rows: DayRow[], include: (r: DayRow) => boolean, measure: Measure, includeByok: boolean): RowsFold {
+  const fold: RowsFold = {
+    totals: { cost: 0, usage: 0, requests: 0, prompt: 0, completion: 0, reasoning: 0, cached: 0 },
+    byDate: new Map(),
+    byModel: new Map(),
+    byModelDay: new Map(),
+  }
   for (const r of rows) {
-    const name = keyOf(r)
-    let e = groups.get(name)
-    if (!e) {
-      e = { name, cost: 0, previousCost: null, requests: 0, prompt: 0, completion: 0, reasoning: 0, cached: 0, costPerMTok: null, series: [] }
-      groups.set(name, e)
+    if (!include(r)) continue
+    const cost = rowCost(r, includeByok)
+    const value = valueOf(r, measure, includeByok)
+
+    const totals = fold.totals
+    totals.cost += cost
+    totals.usage += r.usage
+    totals.requests += r.requests
+    totals.prompt += r.prompt
+    totals.completion += r.completion
+    totals.reasoning += r.reasoning
+    totals.cached += r.cached
+
+    let day = fold.byDate.get(r.date)
+    if (!day) {
+      day = { cost: 0, usage: 0, tokens: 0, measure: 0, mix: { cachedPrompt: 0, uncachedPrompt: 0, completion: 0, reasoning: 0 }, byModel: new Map() }
+      fold.byDate.set(r.date, day)
     }
-    e.cost += rowCost(r, includeByok)
-    e.requests += r.requests
-    e.prompt += r.prompt
-    e.completion += r.completion
-    e.reasoning += r.reasoning
-    e.cached += r.cached
+    day.cost += cost
+    day.usage += r.usage
+    day.tokens += r.prompt + r.completion
+    day.measure += value
+    day.mix.cachedPrompt += r.cached
+    day.mix.uncachedPrompt += Math.max(0, r.prompt - r.cached)
+    day.mix.completion += r.completion
+    day.mix.reasoning += r.reasoning
+    day.byModel.set(r.model, (day.byModel.get(r.model) ?? 0) + value)
+
+    let model = fold.byModel.get(r.model)
+    if (!model) {
+      model = { cost: 0, requests: 0, prompt: 0, completion: 0, reasoning: 0, cached: 0 }
+      fold.byModel.set(r.model, model)
+    }
+    model.cost += cost
+    model.requests += r.requests
+    model.prompt += r.prompt
+    model.completion += r.completion
+    model.reasoning += r.reasoning
+    model.cached += r.cached
+
+    let modelDays = fold.byModelDay.get(r.model)
+    if (!modelDays) {
+      modelDays = new Map()
+      fold.byModelDay.set(r.model, modelDays)
+    }
+    const modelDay = modelDays.get(r.date)
+    if (modelDay) {
+      modelDay.cost += cost
+      modelDay.measure += value
+    } else {
+      modelDays.set(r.date, { cost, measure: value })
+    }
   }
-  const out = [...groups.values()]
-  for (const e of out) {
-    const mTokens = (e.prompt + e.completion) / 1e6
-    e.costPerMTok = mTokens > 0 ? e.cost / mTokens : null
+  return fold
+}
+
+/** The earliest day in a fold's byDate, or null when it is empty. */
+function firstDate(byDate: Map<string, DayFold>): string | null {
+  let first: string | null = null
+  for (const d of byDate.keys()) if (first === null || d < first) first = d
+  return first
+}
+
+/** The drawer's model list: fold totals ranked by the active measure, with each model's daily series. */
+function rankedModels(fold: RowsFold, days: string[], measure: Measure, previous: Map<string, number> | null): Ranked[] {
+  const measured = (e: Ranked): number => (measure === 'cost' ? e.cost : e.prompt + e.completion)
+  const out: Ranked[] = []
+  for (const [name, m] of fold.byModel) {
+    const mTokens = (m.prompt + m.completion) / 1e6
+    out.push({
+      name,
+      cost: m.cost,
+      previousCost: previous === null ? null : previous.get(name) ?? 0,
+      requests: m.requests,
+      prompt: m.prompt,
+      completion: m.completion,
+      reasoning: m.reasoning,
+      cached: m.cached,
+      costPerMTok: mTokens > 0 ? m.cost / mTokens : null,
+      series: days.map((d) => fold.byModelDay.get(name)?.get(d)?.measure ?? 0),
+    })
   }
-  return out.sort((a, b) => b.cost - a.cost || byName(a.name, b.name))
+  return out.sort((a, b) => measured(b) - measured(a) || byName(a.name, b.name))
 }
 
 /** True when a key could have spend in the last ~30 days, so its /activity is worth fetching. */
@@ -160,82 +292,59 @@ export function buildReport(input: ReportInput): Report {
   const today = utcDay(now)
   const yesterday = addDays(today, -1)
   const inc = includeByok
-  const scoped = filterRows(rows, range, now)
+  const from = rangeStart(range, today)
+
+  // Two folds over the same rows, never one merged set: `scoped` is the range's completed days (tiles, bars,
+  // models), `history` is every completed day (heatmap, burn, month, periods). Today is excluded from both, and
+  // each fold applies that rule itself.
+  const scoped = foldRows(rows, (r) => !!r.date && r.date < today && (from === null || r.date >= from), measure, inc)
+  const history = foldRows(rows, (r) => !!r.date && r.date < today, measure, inc)
 
   // Tiles: spend and token counts come from scoped rows; "today" comes from key totals only.
-  let spend = 0
-  let requests = 0
-  let prompt = 0
-  let completion = 0
-  let reasoning = 0
-  let cached = 0
-  for (const r of scoped) {
-    spend += rowCost(r, inc)
-    requests += r.requests
-    prompt += r.prompt
-    completion += r.completion
-    reasoning += r.reasoning
-    cached += r.cached
-  }
+  const totals = scoped.totals
   const tiles: Omit<Tiles, 'monthToDate' | 'monthProjected' | 'periods'> = {
-    spend,
+    spend: totals.cost,
     today: todaySpend(keys, inc),
-    tokensIn: prompt,
-    tokensOut: completion,
-    reasoning,
-    requests,
-    avgCostPerRequest: requests > 0 ? spend / requests : null,
-    cacheHitRate: prompt > 0 ? cached / prompt : null,
+    tokensIn: totals.prompt,
+    tokensOut: totals.completion,
+    reasoning: totals.reasoning,
+    requests: totals.requests,
+    avgCostPerRequest: totals.requests > 0 ? totals.cost / totals.requests : null,
+    cacheHitRate: totals.prompt > 0 ? totals.cached / totals.prompt : null,
   }
 
-  // Daily bars: one per completed UTC day in the range, zero-filled.
-  const stored = rows.map((r) => r.date).filter((d) => !!d && d < today)
-  const firstStored = stored.length > 0 ? stored.reduce((a, b) => (a < b ? a : b)) : null
-  const n = rangeDays(range)
-  const startDay = n !== null ? addDays(today, -n) : firstStored
-  const days: string[] = []
-  if (startDay !== null) for (let d = startDay; d <= yesterday; d = addDays(d, 1)) days.push(d)
+  // Daily bars: one per completed UTC day in the range, zero-filled, then today's from key totals.
+  const firstStored = firstDate(history.byDate)
+  const startDay = rangeStart(range, today) ?? firstStored
+  const days: string[] = startDay !== null ? dayRange(startDay, yesterday) : []
 
   const emptyMix = (): TokenMix => ({ cachedPrompt: 0, uncachedPrompt: 0, completion: 0, reasoning: 0 })
-  const bars = new Map<string, DailyBar>()
-  for (const d of days) bars.set(d, { date: d, total: 0, byModel: {}, mix: emptyMix(), partial: false })
-  for (const r of scoped) {
-    const bar = bars.get(r.date)
-    if (!bar) continue
-    const v = valueOf(r, measure, inc)
-    bar.total += v
-    bar.byModel[r.model] = (bar.byModel[r.model] ?? 0) + v
-    bar.mix.cachedPrompt += r.cached
-    bar.mix.uncachedPrompt += Math.max(0, r.prompt - r.cached)
-    bar.mix.completion += r.completion
-    bar.mix.reasoning += r.reasoning
-  }
-  const daily: DailyBar[] = days.map((d) => bars.get(d)!)
+  const daily: DailyBar[] = days.map((d) => {
+    const day = scoped.byDate.get(d)
+    return day
+      ? { date: d, total: day.measure, byModel: Object.fromEntries(day.byModel), mix: day.mix, partial: false }
+      : { date: d, total: 0, byModel: {}, mix: emptyMix(), partial: false }
+  })
   if (measure === 'cost') {
     daily.push({ date: today, total: tiles.today, byModel: {}, mix: emptyMix(), partial: true })
   }
 
   // Token mix for the range.
   const mix = {
-    cachedPrompt: cached,
-    uncachedPrompt: Math.max(0, prompt - cached),
-    completion,
-    reasoning,
+    cachedPrompt: totals.cached,
+    uncachedPrompt: Math.max(0, totals.prompt - totals.cached),
+    completion: totals.completion,
+    reasoning: totals.reasoning,
   }
 
   // Heatmap: daily cost over all completed history, ignoring range.
-  const history = rows.filter((r) => !!r.date && r.date < today)
-  const heat = new Map<string, { cost: number; tokens: number }>()
-  for (const r of history) {
-    const h = heat.get(r.date) ?? { cost: 0, tokens: 0 }
-    h.cost += rowCost(r, inc)
-    h.tokens += r.prompt + r.completion
-    heat.set(r.date, h)
-  }
   // /activity has no rows for idle days, but the calendar places cells by position: fill every day.
   const heatmap: Report['heatmap'] = []
   if (firstStored !== null) {
-    for (let d = firstStored; d <= yesterday; d = addDays(d, 1)) heatmap.push({ date: d, cost: heat.get(d)?.cost ?? 0, tokens: heat.get(d)?.tokens ?? 0 })
+    for (const d of dayRange(firstStored, yesterday)) {
+      const day = history.byDate.get(d)
+      heatmap.push({ date: d, cost: day?.cost ?? 0, tokens: day?.tokens ?? 0 })
+    }
   }
 
   // Intraday: today's credit-balance snapshots.
@@ -249,29 +358,40 @@ export function buildReport(input: ReportInput): Report {
       ? 0
       : Math.max(0, Math.round((Date.parse(yesterday + 'T00:00:00Z') - Date.parse(firstStored + 'T00:00:00Z')) / DAY_MS) + 1)
 
-  const previousStart = n === null ? null : addDays(today, -2 * n)
+  // Like for like: the range's completed days against as many completed days just before them. Today is
+  // left out of both, since it is only part of a day.
+  const n = rollingDays(range)
+  const full = n === null ? null : n - 1
+  const previousStart = full === null || startDay === null ? null : addDays(startDay, -full)
   const canCompare = previousStart !== null && firstStored !== null && firstStored <= previousStart
-  const previousRows = canCompare ? history.filter((r) => r.date >= previousStart! && r.date < startDay!) : []
-  const previous = previousRows.reduce((sum, r) => sum + rowCost(r, inc), 0)
+  let previous = 0
+  const previousModels = new Map<string, number>()
+  if (canCompare) {
+    for (const [d, day] of history.byDate) if (d >= previousStart! && d < startDay!) previous += day.cost
+    for (const [name, modelDays] of history.byModelDay) {
+      let cost = 0
+      for (const [d, modelDay] of modelDays) if (d >= previousStart! && d < startDay!) cost += modelDay.cost
+      previousModels.set(name, cost)
+    }
+  }
   const comparison = canCompare ? {
-    days: n!, current: spend, previous,
-    changePercent: previous > 0 ? (spend - previous) / previous * 100 : spend > 0 ? null : 0,
+    days: full!, current: totals.cost, previous,
+    changePercent: previous > 0 ? (totals.cost - previous) / previous * 100 : totals.cost > 0 ? null : 0,
   } : null
-  const previousModels = new Map(rank(previousRows, (r) => r.model, inc).map((m) => [m.name, m.cost]))
 
   // Balance: burn is the mean daily spend over the last 7 completed days, ignoring the range.
   const remaining = credits.totalCredits - credits.totalUsage
   let burnPerDay: number | null = null
   let recentSpendPerDay: number | null = null
   if (rows.length > 0) {
-    const from = addDays(today, -BURN_DAYS)
-    let sum = 0
+    const burnFrom = addDays(today, -BURN_DAYS)
+    let usage = 0
     let spend = 0
-    for (const r of history) if (r.date >= from) {
-      sum += r.usage
-      spend += rowCost(r, inc)
+    for (const [d, day] of history.byDate) if (d >= burnFrom) {
+      usage += day.usage
+      spend += day.cost
     }
-    burnPerDay = sum / BURN_DAYS
+    burnPerDay = usage / BURN_DAYS
     recentSpendPerDay = spend / BURN_DAYS
   }
   const balance: Balance = {
@@ -280,38 +400,30 @@ export function buildReport(input: ReportInput): Report {
     daysLeft: burnPerDay !== null && burnPerDay > 0 ? remaining / burnPerDay : null,
   }
 
-  // Per-model daily series (completed days only) for the drawer sparkline.
-  const perModelDay = new Map<string, Map<string, number>>()
-  for (const r of scoped) {
-    let m = perModelDay.get(r.model)
-    if (!m) perModelDay.set(r.model, (m = new Map()))
-    m.set(r.date, (m.get(r.date) ?? 0) + valueOf(r, measure, inc))
-  }
-  const measured = (e: Ranked): number => (measure === 'cost' ? e.cost : e.prompt + e.completion)
-  const models = rank(scoped, (r) => r.model, inc)
-    .map((e) => ({ ...e, previousCost: canCompare ? previousModels.get(e.name) ?? 0 : null, series: days.map((d) => perModelDay.get(e.name)?.get(d) ?? 0) }))
-    .sort((a, b) => measured(b) - measured(a) || byName(a.name, b.name))
+  // Per-model daily series (completed days only) for the drawer sparkline, ranked by the active measure.
+  const models = rankedModels(scoped, days, measure, canCompare ? previousModels : null)
 
   // This month so far (UTC calendar month) and where it lands at the recent daily rate.
-  const monthStart = today.slice(0, 8) + '01'
+  const monthFirst = monthStart(today)
   let monthToDate = tiles.today
-  for (const r of history) if (r.date >= monthStart) monthToDate += rowCost(r, inc)
+  for (const [d, day] of history.byDate) if (d >= monthFirst) monthToDate += day.cost
   const dayOfMonth = Number(today.slice(8, 10))
-  const daysInMonth = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).getUTCDate()
-  // Spend per period: today from key totals, then completed days. Neither current key totals nor
-  // retained activity alone necessarily covers the lifetime of every key, so All is a lower bound.
-  const sinceDay = (n: number): number => {
-    const from = addDays(today, -n)
-    return history.reduce((a, r) => (r.date >= from ? a + rowCost(r, inc) : a), tiles.today)
+  const monthDays = daysInMonth(today)
+  // Spend per period: today from key totals, then completed days from the shared window table. Neither
+  // current key totals nor retained activity alone necessarily covers the lifetime of every key, so All is
+  // a lower bound: the report's `all` policy is lifetime, not a start day (periodStart('all') is null).
+  const sinceStart = (from: string | null): number => {
+    let sum = tiles.today
+    for (const [d, day] of history.byDate) if (from === null || d >= from) sum += day.cost
+    return sum
   }
-  const periods: Tiles['periods'] = {
-    today: tiles.today,
-    '7d': sinceDay(6),
-    '30d': sinceDay(29),
-    all: Math.max(keys.reduce((a, k) => a + k.usage + (inc ? k.byokUsage ?? 0 : 0), 0),
-      history.reduce((a, r) => a + rowCost(r, inc), tiles.today)),
-  }
-  const monthProjected = recentSpendPerDay === null ? null : monthToDate + recentSpendPerDay * (daysInMonth - dayOfMonth)
+  const periods = Object.fromEntries(PERIODS.map((p): [Range, number] => {
+    if (p === 'today') return [p, tiles.today]
+    if (p === 'month') return [p, monthToDate]
+    if (p === 'all') return [p, Math.max(keys.reduce((a, k) => a + k.usage + (inc ? k.byokUsage ?? 0 : 0), 0), history.totals.cost + tiles.today)]
+    return [p, sinceStart(periodStart(p, today))]
+  })) as Tiles['periods']
+  const monthProjected = recentSpendPerDay === null ? null : monthToDate + recentSpendPerDay * (monthDays - dayOfMonth)
 
   return {
     generatedAt: now,
@@ -324,12 +436,15 @@ export function buildReport(input: ReportInput): Report {
     daily,
     models,
     keys: keys.map((k): ReportKey => {
+      // Each range counts today too, from the key's own daily total, like the period figures.
+      const keyToday = k.usageDaily + (inc ? k.byokUsageDaily ?? 0 : 0)
       const spendIn = (rg: Range): number | null => {
         if (rg === 'all') return k.usage + (inc ? k.byokUsage ?? 0 : 0)
-        if (keyRows[k.hash]) return filterRows(keyRows[k.hash], rg, now).reduce((s, r) => s + rowCost(r, inc), 0)
-        return keyMayHaveRecentActivity(k, now) ? null : 0
+        if (rg === 'today') return keyToday
+        if (keyRows[k.hash]) return filterRows(keyRows[k.hash], rg, now).reduce((s, r) => s + rowCost(r, inc), keyToday)
+        return keyMayHaveRecentActivity(k, now) ? null : keyToday
       }
-      const spendByRange = { '7d': spendIn('7d'), '30d': spendIn('30d'), all: spendIn('all') }
+      const spendByRange = Object.fromEntries(PERIODS.map((rg) => [rg, spendIn(rg)])) as Record<Range, number | null>
       return { ...k, agent: null, spend: spendByRange[range], spendByRange, health: keyHealth(k, now) }
     }),
     mix,

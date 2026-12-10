@@ -1,8 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { claudePlan, claudeWindows, parseCredentials, parseUsage } from './claude-limits'
 import { agentView, addEvent, emptyState } from './agents'
-
-const NOW = Date.parse('2026-12-07T12:00:00Z')
+import { NOW_LIMITS as NOW } from '../../tests/helpers'
 const iso = (ms: number) => new Date(ms).toISOString()
 
 test('the usage reply gives the 5-hour and weekly limits, and a per-model weekly one when there is one', () => {

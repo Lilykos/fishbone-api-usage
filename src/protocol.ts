@@ -1,12 +1,33 @@
-// The contract between panel/index.html, src/worker.ts and src/core/*. Pure types, no runtime.
-// Money is USD. Dates are 'YYYY-MM-DD' (UTC). Tokens and counts are integers.
-import type { AgentKind, AgentView } from './core/agents'
+// The contract between panel/index.html, src/worker.ts and src/core/*. Types, plus the runtime lists
+// their unions are derived from, so each enum is spelled once. Money is USD. Dates are 'YYYY-MM-DD' (UTC).
+// Tokens and counts are integers.
+import type { AgentKind, AgentSettingKey } from './core/agent-registry'
+import { PERIODS, periodStart, rollingDays, type Period } from './core/periods'
 
-export type Range = '7d' | '30d' | 'all'
-/** The spans every source can be asked about: today, the last 7 or 30 days (today included), or everything on record. */
-export type Period = 'today' | '7d' | '30d' | 'all'
-export type Measure = 'cost' | 'tokens'
-export type ExportKind = 'daily' | 'models' | 'keys'
+// The period vocabulary lives in the periods leaf (T19, breaking the protocol <-> core cycle); re-exported
+// here so existing importers of these names from protocol keep working.
+export { PERIODS, periodStart, rollingDays, type Period }
+
+/** The OpenRouter report covers one period: the same five the panel's period control offers. */
+export type Range = Period
+/** The five period keys insights publishes on the wire: the shared names with `last7d`/`last30d` spelled out. */
+export type InsightPeriod = 'today' | 'last7d' | 'last30d' | 'month' | 'all'
+
+/**
+ * The one bridge from the shared period names to the wire names insights publishes (`last7d` and `last30d`
+ * instead of `7d` and `30d`). AgentView's fields and the panel's keys keep those wire names.
+ */
+export const PERIOD_TO_INSIGHT = Object.fromEntries(
+  PERIODS.map((p) => [p, p === '7d' ? 'last7d' : p === '30d' ? 'last30d' : p]),
+) as Record<Period, InsightPeriod>
+
+/** The ranges the panel switches between, in display order. `month` is the current UTC calendar month. */
+export const INSIGHT_PERIODS: readonly InsightPeriod[] = PERIODS.map((p) => PERIOD_TO_INSIGHT[p])
+
+export const MEASURES = ['cost', 'tokens'] as const
+export type Measure = (typeof MEASURES)[number]
+export const EXPORT_KINDS = ['daily', 'models', 'keys'] as const
+export type ExportKind = (typeof EXPORT_KINDS)[number]
 export interface CsvExport { suggestedName: string; mimeType: string; data: string }
 
 /** One /activity row, normalised. `date` is the first 10 chars of the API's date string. */
@@ -82,7 +103,7 @@ export interface Tiles {
   cacheHitRate: number | null
   /** Spend so far this UTC month: completed days from the stored history plus today's key totals. Ignores the range. */
   monthToDate: number
-  /** Spend for each period: today from key totals; 7d and 30d include today; all is a lifetime lower bound from keys and retained activity. */
+  /** Spend for each period: today from key totals; 7d, 30d and month include today; all is a lifetime lower bound from keys and retained activity. */
   periods: Record<Period, number>
   /** monthToDate plus the recent daily burn for the rest of the month; null when there is no history to project from. */
   monthProjected: number | null
@@ -204,12 +225,14 @@ export interface Status {
   lastError: string | null
 }
 
-export type BannerColor = 'purple' | 'gold' | 'teal' | 'rose' | 'graphite'
+export const BANNER_COLORS = ['purple', 'gold', 'teal', 'rose', 'graphite'] as const
+export type BannerColor = (typeof BANNER_COLORS)[number]
 /** The credits at the top: quietly in the header (the default), or in the coloured banner. */
-export type BannerStyle = 'quiet' | 'coloured'
+export const BANNER_STYLES = ['quiet', 'coloured'] as const
+export type BannerStyle = (typeof BANNER_STYLES)[number]
 
 /** Options the person can change in the panel's settings view. Mirrors the manifest's `contributes.settings`. */
-export interface Settings {
+export type Settings = Record<AgentSettingKey, boolean> & {
   refreshMinutes: number
   /** Notify when credits left drop below this (USD). 0 = off. */
   lowBalanceUsd: number
@@ -227,18 +250,110 @@ export interface Settings {
   bannerColor: BannerColor
   /** A bold, saturated banner instead of the quiet gradient. */
   bannerVivid: boolean
-  /** Read the Claude Code session files on this machine to estimate what it costs, and ask Anthropic for its limits. */
-  claudeUsage: boolean
-  /** Read the Codex session files on this machine to estimate what it costs and show its limits. */
-  codexUsage: boolean
-  /** Show OpenCode: what it costs from its database, and your OpenCode Go limits (asked of OpenCode with its own sign-in). */
-  opencodeUsage: boolean
-  /** Show OMP: what it costs from its session files. */
-  ompUsage: boolean
+  // The `*Usage` switches come from the agent registry: one boolean per kind, `claudeUsage` and so on.
   /** Show OpenRouter. Off hides it everywhere and leaves it out of every total and alert; the key stays saved. */
   showOpenrouter: boolean
   /** Show DeepSeek, the same way. */
   showDeepseek: boolean
+}
+
+export interface InsightTotals {
+  /** Recorded cost, or list-price estimate, in dollars. */
+  cost: number
+  /** Every token counted, including unpriced ones. */
+  tokens: number
+  /** Tokens with no list price (Claude, Codex only), which `cost` leaves out. */
+  unpriced: number
+  /** Of `cost`, the part that went through an OpenRouter or DeepSeek key (OpenCode, OMP, Pi). */
+  via: number
+}
+
+/** One retained UTC day. Days with no entry in the stored data are absent rather than zero-filled. */
+export interface InsightDay extends InsightTotals {
+  date: string
+}
+
+export interface InsightModel {
+  model: string
+  /** Recorded or estimated cost; null when the model has no list price. */
+  cost: number | null
+  tokens: number
+  /** Tokens of this model that no price covered; always 0 for a recorded harness. */
+  unpriced: number
+  via: number
+  /** Share of the range's cost, in 0..1; 0 for an unpriced model. */
+  share: number
+}
+
+export interface PeriodInsight extends InsightTotals {
+  from: string
+  to: string
+  /** Every model in the range, biggest cost first; not capped like AgentView's six. */
+  models: InsightModel[]
+  unpricedModels: string[]
+}
+
+/** Retained-history trends and the uncapped model breakdown, one fold of a harness's days. */
+export interface HarnessInsights {
+  kind: AgentKind
+  /** Today in UTC. This is the newest day any figure counts and every range ends here. */
+  today: string
+  /** Earliest retained UTC day not after today; null when there is no such day. */
+  trackedSince: string | null
+  /** Latest retained UTC day not after today; null when there is none. It is the last day with recorded
+   * usage, so later days before today are idle days. */
+  trackedThrough: string | null
+  /** How many retained UTC days there are. Gaps in the history are not counted or filled. */
+  days: number
+  /** The five ranges, with `all` starting at `trackedSince`. */
+  periods: Record<InsightPeriod, PeriodInsight>
+  /** One row per retained day not after today, oldest first. */
+  daily: InsightDay[]
+}
+
+export interface Spend {
+  cost: number
+  tokens: number
+  /** Tokens of models with no price, which the cost leaves out. */
+  unpriced: number
+  /** Of `cost`, what went through an OpenRouter or DeepSeek key (OpenCode, OMP, Pi): already in that account's spend. */
+  via: number
+}
+export interface AgentWindow {
+  label: string
+  minutes: number
+  /** Percent of the window used, when the agent reports it (Codex); null when only inferred. */
+  usedPercent: number | null
+  /** When the window resets, ms; null when none is running. */
+  resetsAt: number | null
+  active: boolean
+  /** Worked out from activity here, not reported by the agent. */
+  inferred: boolean
+  /** Estimated cost so far in this window (inferred windows). */
+  cost: number | null
+  /** When the agent last reported it (ms), for reported windows. */
+  asOf: number | null
+}
+export interface AgentView {
+  kind: AgentKind
+  name: string
+  /** Any usage found at all. */
+  hasData: boolean
+  today: Spend
+  last7d: Spend
+  /** The last 30 days, today included. */
+  last30d: Spend
+  /** Every day kept (up to 120 days for Claude and Codex), since `trackedSince`. */
+  all: Spend
+  month: Spend
+  daily: { date: string; cost: number; tokens: number }[]
+  models: { model: string; cost: number | null; tokens: number; share: number }[]
+  unpricedModels: string[]
+  trackedSince: string | null
+  plan: string | null
+  windows: AgentWindow[]
+  /** Retained-history trends and uncapped model breakdown, for the same fold agentView's legacy fields project. */
+  insights?: HarnessInsights
 }
 
 /** Claude Code and Codex usage read from this machine's session files. Each is read only when its own setting is on. */

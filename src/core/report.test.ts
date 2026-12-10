@@ -1,7 +1,5 @@
 import { test, assert } from 'orca/testing'
-// @ts-ignore node typings are not shipped with Orca's test kit
-import { readFileSync } from 'node:fs'
-import type { DayRow } from '../protocol'
+import type { DayRow, Range } from '../protocol'
 import {
   buildReport,
   filterRows,
@@ -9,9 +7,7 @@ import {
   normalizeKeys,
   rowCost,
 } from './report'
-
-const load = (name: string) =>
-  JSON.parse(readFileSync(new URL(`../../tests/fixtures/${name}`, import.meta.url), 'utf8'))
+import { loadFixture as load } from '../../tests/helpers'
 
 const NOW = Date.parse('2026-11-10T12:00:00Z')
 const TODAY = '2026-11-10'
@@ -239,21 +235,45 @@ test('buildReport does not mutate its inputs', () => {
 
 const kinfo = (over: Partial<(typeof keys)[number]> = {}) => ({ ...keys[0], hash: 'k1', usage: 10, lastUsedAt: '2026-11-09T10:00:00Z', ...over })
 
-test('key spend: lifetime for all, rolling sum of completed days for 7d/30d', () => {
+test('every range draws the same days its period figure adds up, today included', () => {
+  const data = [
+    row({ date: '2026-09-20', usage: 9 }),
+    row({ date: '2026-10-28', usage: 2 }),
+    row({ date: '2026-11-01', usage: 3 }),
+    row({ date: '2026-11-04', usage: 1 }),
+    row({ date: '2026-11-09', usage: 4 }),
+  ]
+  const keysToday = [kinfo({ usageDaily: 0.75, byokUsageDaily: 0 })]
+  for (const range of ['today', '7d', '30d', 'month', 'all'] as const) {
+    const r = buildReport(baseInput({ rows: data, keys: keysToday, range }))
+    const drawn = r.daily.reduce((a, d) => a + d.total, 0)
+    assert.ok(Math.abs(drawn - r.tiles.periods[range]) < 1e-9, `${range}: bars ${drawn} vs figure ${r.tiles.periods[range]}`)
+    assert.equal(r.daily.at(-1)!.date, TODAY)
+  }
+  assert.deepEqual(buildReport(baseInput({ rows: data, range: 'today' })).daily.map((d) => d.date), [TODAY])
+  assert.equal(buildReport(baseInput({ rows: data, range: '7d' })).daily.length, 7)
+  assert.equal(buildReport(baseInput({ rows: data, range: '30d' })).daily.length, 30)
+  assert.equal(buildReport(baseInput({ rows: data, range: 'month' })).daily[0].date, '2026-11-01')
+})
+
+test('key spend: lifetime for all; today from the key total; 7d, 30d and month add completed days to it', () => {
   const keyRows = {
     k1: [
       row({ date: '2026-11-09', usage: 1 }), // inside 7d
-      row({ date: '2026-11-02', usage: 2 }), // 8 days ago: 30d only
-      row({ date: TODAY, usage: 100 }), // today is never counted
+      row({ date: '2026-11-03', usage: 4 }), // 7 days ago: just outside 7d (today and the 6 days before it)
+      row({ date: '2026-10-28', usage: 2 }), // last month: 30d only
+      row({ date: TODAY, usage: 100 }), // a row for today is never counted: today comes from the key total
     ],
   }
-  const spend = (range: 'all' | '7d' | '30d') =>
-    buildReport(baseInput({ keys: [kinfo()], keyRows, range })).keys[0].spend
+  const k = kinfo({ usageDaily: 0.5, byokUsageDaily: 0 })
+  const spend = (range: Range) => buildReport(baseInput({ keys: [k], keyRows, range })).keys[0].spend
   assert.equal(spend('all'), 10)
-  assert.equal(spend('7d'), 1)
-  assert.equal(spend('30d'), 3)
-  const byRange = buildReport(baseInput({ keys: [kinfo()], keyRows, range: '7d' })).keys[0].spendByRange
-  assert.deepEqual(byRange, { '7d': 1, '30d': 3, all: 10 })
+  assert.equal(spend('today'), 0.5)
+  assert.equal(spend('7d'), 1.5)
+  assert.equal(spend('30d'), 7.5)
+  assert.equal(spend('month'), 5.5)
+  const byRange = buildReport(baseInput({ keys: [k], keyRows, range: '7d' })).keys[0].spendByRange
+  assert.deepEqual(byRange, { today: 0.5, '7d': 1.5, '30d': 7.5, month: 5.5, all: 10 })
 })
 
 test('key spend: null while a recently used key is unfetched, 0 for idle keys', () => {
@@ -392,16 +412,18 @@ test('a BYOK-only key can have recent activity', () => {
   assert.equal(report.keys[0].spend, null)
 })
 
-test('comparison uses equal completed UTC periods and includes per-model previous cost', () => {
+test("comparison sets the range's completed days against as many just before them, and includes per-model previous cost", () => {
+  // 7d is today and the 6 days before it: 6 completed days (Nov 4 to 9), compared with Oct 29 to Nov 3.
   const data = [
-    row({ date: '2026-10-27', usage: 8 }), // previous period starts exactly here
-    row({ date: '2026-11-02', usage: 2 }),
-    row({ date: '2026-11-03', usage: 3 }), // current period starts exactly here
+    row({ date: '2026-10-28', usage: 50 }), // just before the previous period: not counted
+    row({ date: '2026-10-29', usage: 4 }), // previous period starts exactly here
+    row({ date: '2026-11-03', usage: 6 }), // and ends here
+    row({ date: '2026-11-04', usage: 3 }), // current period starts exactly here
     row({ date: '2026-11-09', usage: 2 }),
-    row({ date: TODAY, usage: 100 }),
+    row({ date: TODAY, usage: 100 }), // part of a day: in neither
   ]
   const r = buildReport(baseInput({ rows: data, range: '7d' }))
-  assert.deepEqual(r.comparison, { days: 7, current: 5, previous: 10, changePercent: -50 })
+  assert.deepEqual(r.comparison, { days: 6, current: 5, previous: 10, changePercent: -50 })
   assert.equal(r.models[0].previousCost, 10)
 })
 
@@ -409,16 +431,18 @@ test('comparison needs two full periods and is unavailable for All', () => {
   assert.equal(buildReport(baseInput({ rows: [row()], range: '7d' })).comparison, null)
   assert.equal(buildReport(baseInput({ range: 'all' })).comparison, null)
   assert.equal(buildReport(baseInput({ range: '30d' })).comparison, null)
-  const r = buildReport(baseInput({ range: '30d', rows: [row({ date: '2026-09-11', usage: 4 }), row({ date: '2026-10-11', usage: 8 })] }))
-  assert.deepEqual(r.comparison, { days: 30, current: 8, previous: 4, changePercent: 100 })
+  assert.equal(buildReport(baseInput({ range: 'today', rows: [row({ date: '2026-09-01' })] })).comparison, null)
+  assert.equal(buildReport(baseInput({ range: 'month', rows: [row({ date: '2026-09-01' })] })).comparison, null)
+  const r = buildReport(baseInput({ range: '30d', rows: [row({ date: '2026-09-13', usage: 4 }), row({ date: '2026-10-12', usage: 8 })] }))
+  assert.deepEqual(r.comparison, { days: 29, current: 8, previous: 4, changePercent: 100 })
 })
 
 test('comparison handles zero baselines, new models and BYOK without infinity', () => {
-  const data = [row({ date: '2026-10-27', model: 'old', usage: 0 }), row({ usage: 2, byokUsage: 3 })]
+  const data = [row({ date: '2026-10-29', model: 'old', usage: 0 }), row({ usage: 2, byokUsage: 3 })]
   const r = buildReport(baseInput({ rows: data, range: '7d', includeByok: true }))
-  assert.deepEqual(r.comparison, { days: 7, current: 5, previous: 0, changePercent: null })
+  assert.deepEqual(r.comparison, { days: 6, current: 5, previous: 0, changePercent: null })
   assert.equal(r.models.find((m) => m.name === 'm/a')!.previousCost, 0)
-  const zero = buildReport(baseInput({ rows: [row({ date: '2026-10-27', usage: 0 })], range: '7d' }))
+  const zero = buildReport(baseInput({ rows: [row({ date: '2026-10-29', usage: 0 })], range: '7d' }))
   assert.equal(zero.comparison!.changePercent, 0)
 })
 
