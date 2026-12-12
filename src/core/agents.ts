@@ -85,9 +85,10 @@ export interface AgentState {
   /**
    * OpenCode: the last seen contribution of each message id, so a day rebuild can retain messages whose row or
    * database is no longer present. Absent in a state saved before retention existed; the scan seeds it then.
-   * Entries older than 30 days on a seeded day are folded into that day's remainder by the scan
-   * (`compactOpencodeMessages`), so this map holds only recent per-message detail plus any old entries on
-   * days that have not seeded yet.
+   * Entries older than 30 days on a seeded day, and any seeded-day entries beyond the newest
+   * `OPENCODE_MAX_RETAINED` of them, are folded into that day's remainder by the scan
+   * (`compactOpencodeMessages`), so this map holds only recent per-message detail (bounded by both age and
+   * count) plus any entries on days that have not seeded yet.
    */
   opencodeMessages?: Record<string, OpencodeRetainedMessage>
   /**
@@ -137,6 +138,11 @@ const HOUR = 3_600_000
 export const KEEP_DAYS = 120
 /** OpenCode retained messages older than this many days are folded into their day's remainder (see below). */
 export const OPENCODE_COMPACT_DAYS = 30
+/**
+ * OpenCode retained messages on seeded days are also folded (oldest first) once more than this many remain,
+ * however recent they are, so the retained map's size is bounded by count as well as age (see below).
+ */
+export const OPENCODE_MAX_RETAINED = 4000
 const SEEN_HOURS = 72
 const RECENT_MINUTES = 26 * 60
 /** How far back Claude's current 5-hour window needs minute-level detail. */
@@ -644,20 +650,36 @@ export function prune(state: AgentState, now: number): void {
 }
 
 /**
- * Folds retained OpenCode messages older than 30 days into their per-day remainders, and drops the folded
- * entries. One retained entry is ~200 bytes of JSON, so an unbounded history outgrew the storage quota; a
- * day's remainder row is a few numbers per model, so folding bounds the retained map to the last 30 days
- * (plus any unseeded days, below). Totals do not move: the day aggregate is untouched here, and at the next
+ * Folds retained OpenCode messages into their per-day remainders, and drops the folded entries, bounding
+ * the retained map by BOTH age and count. An entry folds when its day is seeded (below) and either it is
+ * older than 30 days, or -- however recent it is -- folding it is needed to bring the seeded-day entries
+ * down to `OPENCODE_MAX_RETAINED`, oldest first. The count bound exists because age alone did not bound
+ * the size: on a real machine all ~18,450 retained messages were dated within the last 12 days (a burst
+ * history inside the 30-day window), the age cutoff folded nothing, and the packed state still exceeded
+ * Orca's 5 MiB storage quota. One retained entry is ~210 bytes of JSON, so the newest 4,000 seeded-day
+ * entries cost ~4,000 x ~210 B = ~0.84 MB (plus any unseeded-day entries, below, and the ledger's id
+ * strings) -- the recent per-message detail stays well under the quota however large the recent history
+ * grows, where before it grew without bound. A day's remainder row is a few numbers per model, so folding
+ * is what makes the bound cheap. Totals do not move: the day aggregate is untouched here, and at the next
  * rebuild of the day the remainder merges into the same day/model buckets the retained entries folded from,
  * so retained-plus-remainder recomputes the same aggregate (`rebuildDayAggregate` in the scan).
  *
- * Only a SEEDED day (its key present in `opencodeRemainder`, even empty) may receive a fold. Folding into
- * an unseeded day would create that key with only the folded amounts in it: the day would then read as
- * seeded, the seeding computation that carries the saved aggregate minus the retained base as its
- * remainder would never run for it, and the part of the saved total no retained message accounts for
- * would be lost on the next rebuild -- the never-below-saved invariant seeding exists to keep. So an old
- * entry on an unseeded day stays retained; seeding creates the day's key during a later scan, and a scan
- * after that folds the entry.
+ * Fold order is deterministic: seeded-day entries sort ascending by (date, updated, id) -- an absent or
+ * non-finite `updated` reads as the oldest possible, as elsewhere in the scan -- every entry older than
+ * the cutoff folds, then the oldest remaining entries fold until at most `OPENCODE_MAX_RETAINED`
+ * seeded-day entries remain. A second compaction on the result folds nothing more: the aged entries are
+ * gone and the seeded-day count is already at or under the cap, so the fold is idempotent. The effective
+ * per-message window on seeded days is therefore the last 4,000 messages and the last 30 days, whichever
+ * is smaller.
+ *
+ * Only a SEEDED day (its key present in `opencodeRemainder`, even empty) may receive a fold, and only
+ * seeded-day entries count toward the cap. Folding into an unseeded day would create that key with only
+ * the folded amounts in it: the day would then read as seeded, the seeding computation that carries the
+ * saved aggregate minus the retained base as its remainder would never run for it, and the part of the
+ * saved total no retained message accounts for would be lost on the next rebuild -- the never-below-saved
+ * invariant seeding exists to keep. So an entry on an unseeded day neither folds nor counts toward the
+ * cap, however old or numerous such entries are; it stays retained, seeding creates the day's key during
+ * a later scan, and a scan after that folds it (by age, or by count if it is then among the oldest).
  *
  * Folding is a debit-equivalent for the ledger: the entry's amount now lives in the remainder, so its id
  * is recorded in `opencodeDebitedIds` (if absent) and a later loser-copy debit for the same id is
@@ -666,16 +688,48 @@ export function prune(state: AgentState, now: number): void {
  * Deleting the entry is what makes a repeat compaction idempotent: folded ids are gone, so nothing folds
  * twice, and if the compacted state could not be saved this scan, the next scan redoes the fold from the
  * oversized saved state and saves then.
+ *
+ * Residual bound, unchanged by the count cap: a message changed after being folded (by age or by count)
+ * can double-count. Its folded amount lives on in the remainder, and the later changed copy upserts a
+ * new retained entry while the remainder keeps the old amount, so the day can over-count by at most that
+ * old amount per changed-after-fold message. That is the accepted price of bounding the map: the
+ * alternative of keeping every message's detail forever is what exceeded the storage quota.
  */
 export function compactOpencodeMessages(state: AgentState, now: number): void {
   const messages = state.opencodeMessages
   const remainder = state.opencodeRemainder
   if (!messages || !remainder) return
   const cutoff = daysAgo(now, OPENCODE_COMPACT_DAYS)
+  // Seeded-day candidates only (a remainder key present, even empty); unseeded-day entries neither fold
+  // nor count toward the cap. Sorted oldest first by (date, updated, id) so the fold order -- and the
+  // ledger order it appends in -- is the same on every run however the map was built.
+  const byAge: (a: [string, OpencodeRetainedMessage], b: [string, OpencodeRetainedMessage]) => number = ([idA, a], [idB, b]) => {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1
+    const updA = typeof a.updated === 'number' && Number.isFinite(a.updated) ? a.updated : Number.NEGATIVE_INFINITY
+    const updB = typeof b.updated === 'number' && Number.isFinite(b.updated) ? b.updated : Number.NEGATIVE_INFINITY
+    if (updA !== updB) return updA < updB ? -1 : 1
+    return idA < idB ? -1 : idA > idB ? 1 : 0
+  }
+  const seeded = Object.entries(messages)
+    .filter(([, entry]) => Object.prototype.hasOwnProperty.call(remainder, entry.date))
+    .sort(byAge)
+  if (!seeded.length) return
+  // Age folds first; then, if more seeded-day entries remain than the cap allows, the oldest survivors
+  // fold too until exactly the cap remains. (Aged entries sort first anyway, being the oldest dates, but
+  // counting them explicitly keeps the two rules independent.)
+  const toFold: [string, OpencodeRetainedMessage][] = []
+  for (const pair of seeded) if (pair[1].date < cutoff) toFold.push(pair)
+  let excess = seeded.length - toFold.length - OPENCODE_MAX_RETAINED
+  if (excess > 0) for (const pair of seeded) {
+    if (excess <= 0) break
+    if (pair[1].date < cutoff) continue
+    toFold.push(pair)
+    excess--
+  }
+  if (!toFold.length) return
+  toFold.sort(byAge)
   let debited: Set<string> | undefined
-  for (const [id, entry] of Object.entries(messages)) {
-    if (!(entry.date < cutoff)) continue
-    if (!Object.prototype.hasOwnProperty.call(remainder, entry.date)) continue
+  for (const [id, entry] of toFold) {
     const row = (remainder[entry.date][entry.model] ??= { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0 })
     row.input += entry.tokens.input; row.cacheRead += entry.tokens.cacheRead; row.cacheWrite5m += entry.tokens.cacheWrite5m
     row.cacheWrite1h += entry.tokens.cacheWrite1h; row.output += entry.tokens.output; row.n++

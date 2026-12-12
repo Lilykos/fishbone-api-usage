@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { join } from 'node:path'
 import { agentRoots, scanAgents } from './agent-scan'
-import { RECENT_WINDOW_MS, addEvent, agentView, claudeWindow, emptyState, forgetAgent, hash32, packState, pathKey, unpackState, type AgentKind, type AgentState, type UsageEvent } from '../core/agents'
+import { RECENT_WINDOW_MS, addEvent, agentView, claudeWindow, compactOpencodeMessages, emptyState, forgetAgent, hash32, packState, pathKey, unpackState, type AgentKind, type AgentState, type UsageEvent } from '../core/agents'
 import { DAY, NOW, claudeLine, codexTurn, makeAntigravityDb, makeOpenCodeDb, openSqlite, piLine, withHome, type HomePaths, type HomeScope } from '../../tests/helpers'
 
 type Roots = ReturnType<typeof agentRoots>
@@ -2655,4 +2655,124 @@ test('compacting 30,000 aged retained messages brings the packed state back unde
     assert.ok(after < 5_242_880, `the post-compaction pack fits the storage quota (got ${after})`)
     assert.ok(after < 2 * 1024 * 1024, `the post-compaction pack is under 2 MiB (got ${after})`)
   })
+})
+
+// ---- OpenCode retained-message count cap (T03) ----
+// The 30-day age cutoff alone bounds nothing when a burst history lands inside the window (the reported
+// case: ~18,450 retained messages all dated within the last 12 days, still over the 5 MiB quota after the
+// age compaction shipped). Seeded-day entries must therefore also fold oldest-first down to 4,000.
+
+test('compaction caps recent seeded-day messages at 4000, folding the oldest first (T3 recent-burst cap)', async () => {
+  await withHome(async (h) => {
+    mkdirSync(h.paths.opencode, { recursive: true })
+    const st = emptyState()
+    st.opencodeMessages = {}
+    st.opencodeRemainder = {}
+    st.opencodeDebitedIds = []
+    st.days.opencode = {}
+    // 12,000 retained messages over the 10 seeded days ending at NOW (2026-11-26..2026-12-05), 1,200 per
+    // day -- every one inside the 30-day age window, so only the count cap can fold any of them. `updated`
+    // rises with the per-day index, so the expected survivors are the newest messages overall.
+    for (let daysAgo = 9; daysAgo >= 0; daysAgo--) {
+      const date = new Date(NOW - daysAgo * DAY).toISOString().slice(0, 10)
+      st.opencodeRemainder[date] = { 'kimi-k3': { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0, c: 0, v: 0 } }
+      st.days.opencode[date] = {
+        'kimi-k3': { input: 1200 * 1234, cacheRead: 1200 * 567, cacheWrite5m: 0, cacheWrite1h: 0, output: 1200 * 890, n: 1200, c: 14.76, v: 0 },
+      }
+      for (let i = 0; i < 1200; i++) {
+        st.opencodeMessages[`msg_${daysAgo}-${i}-aaaaaaaaaaaaaaaaaaaa`] = {
+          date, model: 'kimi-k3',
+          tokens: { input: 1234, cacheRead: 567, cacheWrite5m: 0, cacheWrite1h: 0, output: 890 },
+          cost: 0.0123, via: false, updated: NOW - daysAgo * DAY + i * 1000, finished: true,
+        }
+      }
+    }
+    assert.equal(Object.keys(st.opencodeMessages).length, 12_000, 'the fixture starts with 12,000 recent seeded-day messages')
+    const beforePack = packState(st).join('').length
+    const before = agentView(st, 'opencode', NOW).all
+
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+
+    // Exactly the cap survives: no unseeded-day entries in this fixture, so the retained count is exact.
+    assert.equal(Object.keys(st.opencodeMessages!).length, 4000, 'the count cap keeps exactly 4000 seeded-day entries')
+    const retainedByDate = new Map<string, number>()
+    for (const m of Object.values(st.opencodeMessages!)) retainedByDate.set(m.date, (retainedByDate.get(m.date) ?? 0) + 1)
+    assert.equal(retainedByDate.get('2026-11-26'), undefined, 'the oldest day folds in full')
+    assert.equal(retainedByDate.get('2026-12-02'), 400, 'the boundary day keeps only its newest 400')
+    assert.equal(retainedByDate.get('2026-12-03'), 1200)
+    assert.equal(retainedByDate.get('2026-12-04'), 1200)
+    assert.equal(retainedByDate.get('2026-12-05'), 1200)
+    // The folded 8,000 land in the remainders exactly: full days fold whole, the boundary day folds its
+    // oldest 800, and the newest three days' remainders are untouched.
+    assert.deepEqual(st.opencodeRemainder!['2026-11-26']['kimi-k3'], { input: 1200 * 1234, cacheRead: 1200 * 567, cacheWrite5m: 0, cacheWrite1h: 0, output: 1200 * 890, n: 1200, c: 14.76, v: 0 }, 'the oldest day folds to one remainder row')
+    assert.deepEqual(st.opencodeRemainder!['2026-12-02']['kimi-k3'], { input: 800 * 1234, cacheRead: 800 * 567, cacheWrite5m: 0, cacheWrite1h: 0, output: 800 * 890, n: 800, c: 9.84, v: 0 }, 'the boundary day folds exactly its oldest 800')
+    assert.deepEqual(st.opencodeRemainder!['2026-12-05']['kimi-k3'], { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0, c: 0, v: 0 }, 'the newest day folds nothing')
+    // Ledger: every folded id exactly once, oldest first, and no survivor is marked.
+    assert.equal(st.opencodeDebitedIds!.length, 8000, 'every count-folded id is in the ledger')
+    assert.equal(new Set(st.opencodeDebitedIds).size, 8000, 'no id is ledger-marked twice')
+    assert.equal(st.opencodeDebitedIds![0], 'msg_9-0-aaaaaaaaaaaaaaaaaaaa', 'the fold starts at the oldest message')
+    assert.equal(st.opencodeDebitedIds![7999], 'msg_3-799-aaaaaaaaaaaaaaaaaaaa', 'the fold stops at the boundary day\'s 800th message')
+    assert.ok(!st.opencodeDebitedIds!.includes('msg_3-800-aaaaaaaaaaaaaaaaaaaa'), 'the first survivor is not ledger-marked')
+    assert.ok(!st.opencodeDebitedIds!.includes('msg_0-1199-aaaaaaaaaaaaaaaaaaaa'), 'the newest message is not ledger-marked')
+    // Totals and size: the view does not move, and the pack is back under both bounds.
+    assert.deepEqual(agentView(st, 'opencode', NOW).all, before, 'count compaction preserves the view totals')
+    const afterPack = packState(st).join('').length
+    assert.ok(afterPack < beforePack, `the post-compaction pack shrinks (got ${afterPack} from ${beforePack})`)
+    assert.ok(afterPack < 5_242_880, `the post-compaction pack fits the storage quota (got ${afterPack})`)
+    assert.ok(afterPack < 2 * 1024 * 1024, `the post-compaction pack is under 2 MiB (got ${afterPack})`)
+
+    // A second scan is idempotent: the count is at the cap and nothing is aged, so nothing folds again.
+    const remainderAfterFirst = JSON.stringify(st.opencodeRemainder)
+    const ledgerAfterFirst = [...st.opencodeDebitedIds!]
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(Object.keys(st.opencodeMessages!).length, 4000, 'the second scan keeps the same 4000 entries')
+    assert.equal(JSON.stringify(st.opencodeRemainder), remainderAfterFirst, 'the second scan folds nothing again')
+    assert.deepEqual(st.opencodeDebitedIds, ledgerAfterFirst, 'the ledger does not grow on the second scan')
+    assert.deepEqual(agentView(st, 'opencode', NOW).all, before, 'the totals are still unchanged after the second scan')
+  })
+})
+
+test('compaction count boundary: 4000 recent seeded entries fold none, the 4001st folds exactly the oldest (T4)', async () => {
+  const st = emptyState()
+  st.opencodeMessages = {}
+  st.opencodeRemainder = {
+    '2026-12-03': {},
+    '2026-12-04': { 'kimi-k3': { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0, c: 0, v: 0 } },
+  }
+  st.opencodeDebitedIds = []
+  for (let i = 0; i < 4000; i++) {
+    st.opencodeMessages[`m-${i}`] = {
+      date: '2026-12-04', model: 'kimi-k3',
+      tokens: { input: 10, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 10 },
+      cost: 0.01, via: false, updated: 1000 + i, finished: true,
+    }
+  }
+  // Unseeded-day entries (no remainder key for 2026-12-01) neither fold nor count toward the cap.
+  for (let i = 0; i < 3; i++) {
+    st.opencodeMessages[`m-unseeded-${i}`] = {
+      date: '2026-12-01', model: 'kimi-k3',
+      tokens: { input: 5, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 5 },
+      cost: 0.05, via: false, updated: 10 + i, finished: true,
+    }
+  }
+  const remainderBefore = JSON.stringify(st.opencodeRemainder)
+
+  compactOpencodeMessages(st, NOW)
+  assert.equal(Object.keys(st.opencodeMessages).length, 4003, 'exactly at the seeded cap, nothing folds (unseeded entries never count)')
+  assert.equal(JSON.stringify(st.opencodeRemainder), remainderBefore, 'exactly at the cap, the remainders are untouched')
+  assert.deepEqual(st.opencodeDebitedIds, [], 'exactly at the cap, the ledger stays empty')
+
+  // One more entry, older than all of them by (date, updated): it alone must fold.
+  st.opencodeMessages['m-oldest'] = {
+    date: '2026-12-03', model: 'kimi-k3',
+    tokens: { input: 111, cacheRead: 22, cacheWrite5m: 3, cacheWrite1h: 4, output: 33 },
+    cost: 0.11, via: true, updated: 1, finished: true,
+  }
+  compactOpencodeMessages(st, NOW)
+  assert.equal(Object.keys(st.opencodeMessages).length, 4003, 'one seeded entry over the cap folds back down to exactly the cap (plus the 3 unseeded)')
+  assert.deepEqual(st.opencodeDebitedIds, ['m-oldest'], 'exactly the oldest entry is ledger-marked')
+  assert.ok(st.opencodeMessages['m-unseeded-0'], 'unseeded-day entries survive a count fold')
+  assert.deepEqual(st.opencodeRemainder['2026-12-03']['kimi-k3'], { input: 111, cacheRead: 22, cacheWrite5m: 3, cacheWrite1h: 4, output: 33, n: 1, c: 0.11, v: 0.11 }, 'exactly the oldest entry\'s amount lands in its day remainder')
+  assert.deepEqual(st.opencodeRemainder['2026-12-04']['kimi-k3'], { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0, c: 0, v: 0 }, 'no other day remainder moves')
+  assert.ok(st.opencodeMessages['m-0'], 'the next-oldest entry survives')
 })
