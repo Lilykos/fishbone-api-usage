@@ -85,6 +85,9 @@ export interface AgentState {
   /**
    * OpenCode: the last seen contribution of each message id, so a day rebuild can retain messages whose row or
    * database is no longer present. Absent in a state saved before retention existed; the scan seeds it then.
+   * Entries older than 30 days on a seeded day are folded into that day's remainder by the scan
+   * (`compactOpencodeMessages`), so this map holds only recent per-message detail plus any old entries on
+   * days that have not seeded yet.
    */
   opencodeMessages?: Record<string, OpencodeRetainedMessage>
   /**
@@ -110,24 +113,6 @@ export interface AgentState {
    */
   opencodeSeedCursors?: Record<string, number>
   /**
-   * OpenCode: a snapshot of the `seen` map (`ev.key` hash -> hour bucket, as a string-keyed record) captured
-   * by the scan at retention initialization -- the first OpenCode scan entry of a state with no snapshot yet,
-   * the same moment `opencodeSeedCursors` is captured -- and persisted here, never recaptured. The public
-   * scanner counted a message id's first copy in scan order and recorded `Seen.has(ev.key, ev.t)`, storing
-   * the hour bucket `floor(ev.t / HOUR)` of that counted copy in `state.seen`; those entries otherwise expire
-   * at every scan end (the 72-hour `Seen.flat` horizon), so a lazy late seeding days later would lose the
-   * evidence of which copy was counted. The snapshot keeps that evidence for the counted-copy debit rule in
-   * the scan: a loser copy may debit only if it is the Seen-counted copy (hour bucket matches) while the
-   * winner copy is not. A fresh state captures whatever `seen` exists at its first scan (usually empty, so
-   * no id has an entry and the fallback pick applies). Size is bounded by the `seen` map at capture -- a
-   * 72-hour window of hashes, i.e. at most the messages a machine counted in three days; compaction belongs
-   * to a later follow-up. Absent in a state saved before this field existed (captured at the next scan entry).
-   * `forgetAgent('opencode')` clears it to empty with the retained messages and remainders (a forgotten
-   * agent rebuilds its history from its present databases, whose remainders seed empty, so no counted-copy
-   * evidence is needed and the fallback applies).
-   */
-  opencodeCountedSeen?: Record<string, number>
-  /**
    * OpenCode: the persisted debit ledger -- the exact message id strings whose one loser-copy debit against
    * a remainder has already been taken, in any path (seeding-time subtraction, seeded-day consumption, or
    * the reappearance consumption pass; see the scan). A loser debit for an id in this list never happens
@@ -150,6 +135,8 @@ export const emptyState = (): AgentState => ({ v: 1, days: Object.fromEntries(AG
 
 const HOUR = 3_600_000
 export const KEEP_DAYS = 120
+/** OpenCode retained messages older than this many days are folded into their day's remainder (see below). */
+export const OPENCODE_COMPACT_DAYS = 30
 const SEEN_HOURS = 72
 const RECENT_MINUTES = 26 * 60
 /** How far back Claude's current 5-hour window needs minute-level detail. */
@@ -194,66 +181,222 @@ export function packState(state: AgentState): string[] {
   for (let i = 0; i < s.length; i += PART_CHARS) parts.push(s.slice(i, i + PART_CHARS))
   return parts
 }
-/** The state from its pieces, or null when they do not make a whole one. */
-export function unpackState(parts: string[]): AgentState | null {
-  try {
-    const o = JSON.parse(parts.join('')) as AgentState
-    if (!o || o.v !== 1 || !o.days || !o.files) return null
-    // A state saved before an agent existed has no days for it.
-    for (const k of AGENT_KINDS) o.days[k] ??= {}
-    // A state saved before OpenCode retention existed has neither field: leave them absent (the scan treats
-    // absent as not yet seeded and seeds each rebuilt day then), and drop a malformed value the same way. An
-    // entry saved before `updated`/`finished` existed likewise keeps them absent; the scan reads a missing
-    // update as the oldest possible, so the next present copy replaces it instead of crashing on it.
-    if (o.opencodeMessages !== undefined && (typeof o.opencodeMessages !== 'object' || o.opencodeMessages === null || Array.isArray(o.opencodeMessages))) delete o.opencodeMessages
-    if (o.opencodeRemainder !== undefined && (typeof o.opencodeRemainder !== 'object' || o.opencodeRemainder === null || Array.isArray(o.opencodeRemainder))) delete o.opencodeRemainder
-    // The snapshot cursors likewise stay absent in a pre-snapshot state (the scan captures them at the next
-    // scan entry). A malformed map is dropped rather than trusted as an eligibility set, and a malformed
-    // entry is dropped on its own, so that database simply has no eligible loser copies.
-    if (o.opencodeSeedCursors !== undefined) {
-      const cursors: unknown = o.opencodeSeedCursors
-      if (typeof cursors !== 'object' || cursors === null || Array.isArray(cursors)) delete o.opencodeSeedCursors
-      else for (const [key, v] of Object.entries(cursors as Record<string, unknown>)) if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) delete (cursors as Record<string, unknown>)[key]
-    }
-    // The counted-Seen snapshot likewise stays absent in a pre-snapshot state (the scan captures it at the
-    // next scan entry). A malformed map is dropped rather than trusted as counted-copy evidence, and a
-    // malformed entry is dropped on its own, so that hash simply has no counted evidence and the scan's
-    // fallback pick applies for its id.
-    if (o.opencodeCountedSeen !== undefined) {
-      const counted: unknown = o.opencodeCountedSeen
-      if (typeof counted !== 'object' || counted === null || Array.isArray(counted)) delete o.opencodeCountedSeen
-      else for (const [key, v] of Object.entries(counted as Record<string, unknown>)) if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) delete (counted as Record<string, unknown>)[key]
-    }
-    // The debit ledger likewise stays absent in a pre-ledger state (the scan treats absent as empty). A
-    // malformed field is dropped whole rather than trusted as a debit record, and a non-string entry is
-    // dropped on its own (a numeric entry is a dev-only hash-era ledger record, treated as absent), so no
-    // phantom debit suppresses a legitimate one.
-    if (o.opencodeDebitedIds !== undefined) {
-      if (!Array.isArray(o.opencodeDebitedIds)) delete o.opencodeDebitedIds
-      else o.opencodeDebitedIds = o.opencodeDebitedIds.filter((v) => typeof v === 'string')
-    }
-    // Presence flags round-trip as saved; a non-boolean flag is unknown presence, dropped like an absent one.
-    if (o.files && typeof o.files === 'object') for (const f of Object.values(o.files)) if (f && typeof f === 'object' && f.present !== undefined && typeof f.present !== 'boolean') delete f.present
-    // A state saved by the round-6 code carries the snapshot as a bare key list (`opencodeSeedDbs`) instead of
-    // this cursor map. Those states are dev-only and unshipped, but they must not crash or lose eligibility
-    // wholesale: derive each listed database's cursor from the `files` entry saved beside it in the same
-    // state (the best remaining record of its public cursor), then drop the legacy field. A listed database
-    // with no usable file entry gets no cursor, so its copies stay ineligible.
-    const legacy = o as AgentState & { opencodeSeedDbs?: unknown }
-    if (legacy.opencodeSeedDbs !== undefined) {
-      if (o.opencodeSeedCursors === undefined && Array.isArray(legacy.opencodeSeedDbs) && legacy.opencodeSeedDbs.every((v) => typeof v === 'string')) {
-        const derived: Record<string, number> = {}
-        for (const key of legacy.opencodeSeedDbs as string[]) {
-          const cursor = o.files?.[key]?.o
-          if (typeof cursor === 'number' && Number.isFinite(cursor) && cursor >= 0) derived[key] = cursor
-        }
-        o.opencodeSeedCursors = derived
+/**
+ * The post-parse normalization shared by the whole-parse path and the truncated-pack salvage path below.
+ * A state saved before an agent existed has no days for it.
+ */
+function normalizeState(o: AgentState): AgentState {
+  for (const k of AGENT_KINDS) o.days[k] ??= {}
+  // A state saved before OpenCode retention existed has neither field: leave them absent (the scan treats
+  // absent as not yet seeded and seeds each rebuilt day then), and drop a malformed value the same way. An
+  // entry saved before `updated`/`finished` existed likewise keeps them absent; the scan reads a missing
+  // update as the oldest possible, so the next present copy replaces it instead of crashing on it.
+  if (o.opencodeMessages !== undefined && (typeof o.opencodeMessages !== 'object' || o.opencodeMessages === null || Array.isArray(o.opencodeMessages))) delete o.opencodeMessages
+  if (o.opencodeRemainder !== undefined && (typeof o.opencodeRemainder !== 'object' || o.opencodeRemainder === null || Array.isArray(o.opencodeRemainder))) delete o.opencodeRemainder
+  // The snapshot cursors likewise stay absent in a pre-snapshot state (the scan captures them at the next
+  // scan entry). A malformed map is dropped rather than trusted as an eligibility set, and a malformed
+  // entry is dropped on its own, so that database simply has no eligible loser copies.
+  if (o.opencodeSeedCursors !== undefined) {
+    const cursors: unknown = o.opencodeSeedCursors
+    if (typeof cursors !== 'object' || cursors === null || Array.isArray(cursors)) delete o.opencodeSeedCursors
+    else for (const [key, v] of Object.entries(cursors as Record<string, unknown>)) if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) delete (cursors as Record<string, unknown>)[key]
+  }
+  // The counted-Seen snapshot field no longer exists: counted copies are identified from the live `seen`
+  // pairs captured at scan entry, so a value saved beside this state by an older build is dropped here
+  // rather than kept or trusted -- its hashes would only duplicate what `seen` itself still carries.
+  if ('opencodeCountedSeen' in o) delete (o as AgentState & { opencodeCountedSeen?: unknown }).opencodeCountedSeen
+  // The debit ledger likewise stays absent in a pre-ledger state (the scan treats absent as empty). A
+  // malformed field is dropped whole rather than trusted as a debit record, and a non-string entry is
+  // dropped on its own (a numeric entry is a dev-only hash-era ledger record, treated as absent), so no
+  // phantom debit suppresses a legitimate one.
+  if (o.opencodeDebitedIds !== undefined) {
+    if (!Array.isArray(o.opencodeDebitedIds)) delete o.opencodeDebitedIds
+    else o.opencodeDebitedIds = o.opencodeDebitedIds.filter((v) => typeof v === 'string')
+  }
+  // Presence flags round-trip as saved; a non-boolean flag is unknown presence, dropped like an absent one.
+  if (o.files && typeof o.files === 'object') for (const f of Object.values(o.files)) if (f && typeof f === 'object' && f.present !== undefined && typeof f.present !== 'boolean') delete f.present
+  // A state saved by the round-6 code carries the snapshot as a bare key list (`opencodeSeedDbs`) instead of
+  // this cursor map. Those states are dev-only and unshipped, but they must not crash or lose eligibility
+  // wholesale: derive each listed database's cursor from the `files` entry saved beside it in the same
+  // state (the best remaining record of its public cursor), then drop the legacy field. A listed database
+  // with no usable file entry gets no cursor, so its copies stay ineligible.
+  const legacy = o as AgentState & { opencodeSeedDbs?: unknown }
+  if (legacy.opencodeSeedDbs !== undefined) {
+    if (o.opencodeSeedCursors === undefined && Array.isArray(legacy.opencodeSeedDbs) && legacy.opencodeSeedDbs.every((v) => typeof v === 'string')) {
+      const derived: Record<string, number> = {}
+      for (const key of legacy.opencodeSeedDbs as string[]) {
+        const cursor = o.files?.[key]?.o
+        if (typeof cursor === 'number' && Number.isFinite(cursor) && cursor >= 0) derived[key] = cursor
       }
-      delete legacy.opencodeSeedDbs
+      o.opencodeSeedCursors = derived
     }
-    return o
+    delete legacy.opencodeSeedDbs
+  }
+  return o
+}
+
+// ---- truncated-pack salvage ----
+// A pack saved before compaction could exceed the storage quota mid-way: the pieces then join to a JSON prefix
+// whose parse fails, and falling back to emptyState lost every day aggregate in it. Salvage walks that prefix
+// field by field: a field whose value closes before the end is kept whole, the one field cut mid-stream
+// (`opencodeMessages`) keeps its complete entries, and everything past the cut stays absent -- the scan treats
+// absent retention/ledger/files exactly as in a pre-retention state (seeding rebuilds OpenCode from its
+// databases, files rebuild by rescan), so the salvaged days and seen survive. It never throws.
+
+const scanWs = (s: string, i: number): number => {
+  while (i < s.length && (s[i] === ' ' || s[i] === '\n' || s[i] === '\r' || s[i] === '\t')) i++
+  return i
+}
+
+/** Just past the closing quote of the string at `i`, or -1 when the cut falls inside it. */
+function scanStringEnd(s: string, i: number): number {
+  for (let j = i + 1; j < s.length; j++) {
+    if (s[j] === '\\') j++
+    else if (s[j] === '"') return j + 1
+  }
+  return -1
+}
+
+/**
+ * Just past the JSON value at `i`. -1 when the value runs unfinished to the end of the string (a primitive
+ * reaching the end counts as unfinished: it may be the prefix of a longer one), -2 on a mismatched bracket.
+ */
+function scanValueEnd(s: string, i: number): number {
+  const c = s[i]
+  if (c === '"') return scanStringEnd(s, i)
+  if (c === '{' || c === '[') {
+    const stack: string[] = []
+    let inString = false
+    for (let j = i; j < s.length; j++) {
+      const ch = s[j]
+      if (inString) {
+        if (ch === '\\') j++
+        else if (ch === '"') inString = false
+      } else if (ch === '"') inString = true
+      else if (ch === '{' || ch === '[') stack.push(ch)
+      else if (ch === '}' || ch === ']') {
+        const open = stack.pop()
+        if (open === undefined || (ch === '}' ? open !== '{' : open !== '[')) return -2
+        if (!stack.length) return j + 1
+      }
+    }
+    return -1
+  }
+  let j = i
+  while (j < s.length && s[j] !== ',' && s[j] !== '}' && s[j] !== ']' && s[j] !== ' ' && s[j] !== '\n' && s[j] !== '\r' && s[j] !== '\t') j++
+  return j === i ? -2 : j < s.length ? j : -1
+}
+
+const parseSlice = (s: string, from: number, to: number): { ok: true; value: unknown } | { ok: false; value: undefined } => {
+  try {
+    return { ok: true, value: JSON.parse(s.slice(from, to)) as unknown }
+  } catch {
+    return { ok: false, value: undefined }
+  }
+}
+
+/** The complete entries of the `opencodeMessages` object at `i`, or null on a malformed prefix. */
+function salvageMessages(s: string, i: number): Record<string, unknown> | null {
+  const out: Record<string, unknown> = {}
+  let j = scanWs(s, i + 1)
+  if (j < s.length && s[j] === '}') return out
+  for (;;) {
+    j = scanWs(s, j)
+    if (j >= s.length) return out
+    if (s[j] !== '"') return null
+    const keyEnd = scanStringEnd(s, j)
+    if (keyEnd < 0) return out
+    const key = parseSlice(s, j, keyEnd)
+    if (!key.ok || typeof key.value !== 'string') return null
+    j = scanWs(s, keyEnd)
+    if (j >= s.length) return out
+    if (s[j] !== ':') return null
+    j = scanWs(s, j + 1)
+    if (j >= s.length) return out
+    const end = scanValueEnd(s, j)
+    if (end === -1) return out
+    if (end < 0) return null
+    const value = parseSlice(s, j, end)
+    if (!value.ok) return null
+    out[key.value] = value.value
+    j = scanWs(s, end)
+    if (j >= s.length) return out
+    if (s[j] === '}') return out
+    if (s[j] !== ',') return null
+    j++
+  }
+}
+
+/**
+ * The state a truncated pack prefix still proves, or null when it proves too little: `days` must have been
+ * salvaged complete (it is the history worth keeping), and a salvaged `v` other than 1 is not this format.
+ * A missing `v` is set to 1 -- the cut can only fall after it when `days` survived, and a `v` present but
+ * unterminated would have been dropped with its field. Fields the cut dropped past `days` default to the
+ * empty values the scan expects (files rebuild by rescan, the rest as in a pre-retention state).
+ */
+function salvageTruncatedState(joined: string): AgentState | null {
+  try {
+    let i = scanWs(joined, 0)
+    if (joined[i] !== '{') return null
+    const o: Record<string, unknown> = {}
+    i++
+    for (;;) {
+      i = scanWs(joined, i)
+      if (i >= joined.length || joined[i] === '}') break
+      if (joined[i] !== '"') return null
+      const keyEnd = scanStringEnd(joined, i)
+      if (keyEnd < 0) break
+      const key = parseSlice(joined, i, keyEnd)
+      if (!key.ok || typeof key.value !== 'string') return null
+      i = scanWs(joined, keyEnd)
+      if (i >= joined.length) break
+      if (joined[i] !== ':') return null
+      i = scanWs(joined, i + 1)
+      if (i >= joined.length) break
+      const end = scanValueEnd(joined, i)
+      if (end === -2) return null
+      if (end < 0) {
+        // The cut field: only retained messages salvage entry by entry; any other cut field is absent, and
+        // fields after it are unreachable in a truncated prefix, so the walk stops here either way.
+        if (key.value === 'opencodeMessages' && joined[i] === '{') {
+          const messages = salvageMessages(joined, i)
+          if (messages === null) return null
+          o[key.value] = messages
+        }
+        break
+      }
+      const value = parseSlice(joined, i, end)
+      if (!value.ok) return null
+      o[key.value] = value.value
+      i = scanWs(joined, end)
+      if (i >= joined.length || joined[i] === '}') break
+      if (joined[i] !== ',') return null
+      i++
+    }
+    const days = o.days
+    if (!days || typeof days !== 'object' || Array.isArray(days)) return null
+    if ('v' in o && o.v !== 1) return null
+    o.v = 1
+    if (!o.files || typeof o.files !== 'object' || Array.isArray(o.files)) o.files = {}
+    if (!Array.isArray(o.recent)) o.recent = []
+    if (!Array.isArray(o.seen)) o.seen = []
+    if (o.limits === undefined) o.limits = null
+    if (o.scannedAt === undefined) o.scannedAt = null
+    return normalizeState(o as unknown as AgentState)
   } catch {
     return null
+  }
+}
+
+/** The state from its pieces: the whole parse when they make a whole state, else the salvageable prefix. */
+export function unpackState(parts: string[]): AgentState | null {
+  const joined = parts.join('')
+  try {
+    const o = JSON.parse(joined) as AgentState
+    if (!o || o.v !== 1 || !o.days || !o.files) return null
+    return normalizeState(o)
+  } catch {
+    return salvageTruncatedState(joined)
   }
 }
 
@@ -464,15 +607,11 @@ export function forgetAgent(state: AgentState, kind: AgentKind): boolean {
     if (state.opencodeMessages && Object.keys(state.opencodeMessages).length) had = true
     if (state.opencodeRemainder && Object.keys(state.opencodeRemainder).length) had = true
     if (state.opencodeDebitedIds && state.opencodeDebitedIds.length) had = true
-    if (state.opencodeCountedSeen && Object.keys(state.opencodeCountedSeen).length) had = true
     state.opencodeMessages = {}
     state.opencodeRemainder = {}
     // The ledger goes with them: a forgotten agent rebuilds from its present databases, and a debit entry
     // left behind would suppress the one legitimate seeding debit of the rebuilt history.
     state.opencodeDebitedIds = []
-    // The counted-Seen snapshot goes too (as an empty snapshot, so the next scan does not recapture the
-    // pre-forget `seen` map): the rebuilt history seeds empty remainders and needs no counted evidence.
-    state.opencodeCountedSeen = {}
   } else if (kind === 'claude') {
     // The 5-hour window is Claude's. The remembered hashes are shared and expire in three days; only Claude's
     // generation below moves on, so the other harnesses keep deduping against the hashes they already have.
@@ -502,6 +641,50 @@ export function prune(state: AgentState, now: number): void {
   }
   const cut = Math.floor(now / 60_000) - RECENT_MINUTES
   state.recent = state.recent.filter((r) => r[0] >= cut).sort((a, b) => a[0] - b[0])
+}
+
+/**
+ * Folds retained OpenCode messages older than 30 days into their per-day remainders, and drops the folded
+ * entries. One retained entry is ~200 bytes of JSON, so an unbounded history outgrew the storage quota; a
+ * day's remainder row is a few numbers per model, so folding bounds the retained map to the last 30 days
+ * (plus any unseeded days, below). Totals do not move: the day aggregate is untouched here, and at the next
+ * rebuild of the day the remainder merges into the same day/model buckets the retained entries folded from,
+ * so retained-plus-remainder recomputes the same aggregate (`rebuildDayAggregate` in the scan).
+ *
+ * Only a SEEDED day (its key present in `opencodeRemainder`, even empty) may receive a fold. Folding into
+ * an unseeded day would create that key with only the folded amounts in it: the day would then read as
+ * seeded, the seeding computation that carries the saved aggregate minus the retained base as its
+ * remainder would never run for it, and the part of the saved total no retained message accounts for
+ * would be lost on the next rebuild -- the never-below-saved invariant seeding exists to keep. So an old
+ * entry on an unseeded day stays retained; seeding creates the day's key during a later scan, and a scan
+ * after that folds the entry.
+ *
+ * Folding is a debit-equivalent for the ledger: the entry's amount now lives in the remainder, so its id
+ * is recorded in `opencodeDebitedIds` (if absent) and a later loser-copy debit for the same id is
+ * suppressed -- the amount must not be subtracted from a remainder a second time. Money folds in the
+ * rounded space `addEvent` uses (`round4` per message, on the 4-decimal grid the saved rows are on).
+ * Deleting the entry is what makes a repeat compaction idempotent: folded ids are gone, so nothing folds
+ * twice, and if the compacted state could not be saved this scan, the next scan redoes the fold from the
+ * oversized saved state and saves then.
+ */
+export function compactOpencodeMessages(state: AgentState, now: number): void {
+  const messages = state.opencodeMessages
+  const remainder = state.opencodeRemainder
+  if (!messages || !remainder) return
+  const cutoff = daysAgo(now, OPENCODE_COMPACT_DAYS)
+  let debited: Set<string> | undefined
+  for (const [id, entry] of Object.entries(messages)) {
+    if (!(entry.date < cutoff)) continue
+    if (!Object.prototype.hasOwnProperty.call(remainder, entry.date)) continue
+    const row = (remainder[entry.date][entry.model] ??= { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0 })
+    row.input += entry.tokens.input; row.cacheRead += entry.tokens.cacheRead; row.cacheWrite5m += entry.tokens.cacheWrite5m
+    row.cacheWrite1h += entry.tokens.cacheWrite1h; row.output += entry.tokens.output; row.n++
+    row.c = round4((row.c ?? 0) + entry.cost)
+    if (entry.via) row.v = round4((row.v ?? 0) + entry.cost)
+    debited ??= new Set((state.opencodeDebitedIds ??= []).filter((v): v is string => typeof v === 'string'))
+    if (!debited.has(id)) { debited.add(id); state.opencodeDebitedIds!.push(id) }
+    delete messages[id]
+  }
 }
 
 // ---- the view ----

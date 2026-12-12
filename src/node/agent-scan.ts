@@ -9,7 +9,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { antigravityModels, antigravityStep } from '../core/antigravity'
 import { AGENTS, type AgentEntry, type AgentSource } from '../core/agent-registry'
-import { AGENT_KINDS, KEEP_DAYS, RECENT_WINDOW_MS, Seen, addEvent, addOnce, codexStep, hash32, opencodeEvent, parseClaude, parsePi, pathKey, prune, seenEpoch, seenKey, type AgentKind, type AgentState, type DayModel, type FileState, type OpencodeRetainedMessage, type OpencodeRow, type Tokens, type UsageEvent } from '../core/agents'
+import { AGENT_KINDS, KEEP_DAYS, RECENT_WINDOW_MS, Seen, addEvent, addOnce, codexStep, compactOpencodeMessages, hash32, opencodeEvent, parseClaude, parsePi, pathKey, prune, seenEpoch, seenKey, type AgentKind, type AgentState, type DayModel, type FileState, type OpencodeRetainedMessage, type OpencodeRow, type Tokens, type UsageEvent } from '../core/agents'
 import { round4 } from '../core/util'
 
 declare const process: { env: Record<string, string | undefined> }
@@ -188,6 +188,20 @@ export async function scanAgents(state: AgentState, opts: ScanOptions): Promise<
   const minMtime = now - (opts.maxAgeDays ?? KEEP_DAYS) * 86_400_000
   const kinds = opts.kinds ?? AGENT_KINDS
   const reads = (read: ReadKind): boolean => kinds.some((kind) => readerOf(kind) === read)
+  // Counted-copy evidence for the OpenCode loser-debit gate (`countedSeenHour`): the `seen` flat pairs as
+  // this scan loaded them, captured at scan entry -- before this scan's JSONL readers add to the shared Seen
+  // instance (they write `state.seen` back only at scan end, and the OpenCode path does not use Seen at all,
+  // so these pairs are exactly the pre-scan evidence the public scanner saved). No persisted copy is kept:
+  // the trade-off is that Seen entries expire 72 hours after they were counted (the `Seen.flat` cutoff at
+  // each scan end), so a lazy seeding more than 72 hours after public accounting finds no entry for an id
+  // and the gate falls back to the earliest-database pick, bounded by the greater of the picked and counted
+  // amounts across their buckets (as before). Within the window this is the same evidence the retired
+  // persisted snapshot carried, just not stored between scans.
+  const countedSeen = new Map<number, number>()
+  for (let i = 0; i + 1 < state.seen.length; i += 2) {
+    const key = state.seen[i], hour = state.seen[i + 1]
+    if (typeof key === 'number' && Number.isFinite(key) && typeof hour === 'number' && Number.isFinite(hour)) countedSeen.set(key, hour)
+  }
   // The per-kind error policy is read from the dispatch table, so which failures the panel hears about is a
   // decision in one place rather than a side effect of which loop they happen in.
   const reportUnit = (kind: AgentKind, e: unknown, fallback: string): void => {
@@ -247,6 +261,12 @@ export async function scanAgents(state: AgentState, opts: ScanOptions): Promise<
     await yieldNow()
   }
   if (reads('opencode')) {
+    // Compact retained messages older than 30 days into their seeded days' remainders BEFORE any database
+    // work (see `compactOpencodeMessages`): a state loaded from disk oversized shrinks in memory before
+    // anything tries to save again this scan, and the fold stands even if every database read below then
+    // fails -- the mutated state is what the worker saves after this scan, and if that save still fails
+    // (oversized mid-transition), the next scan redoes the fold from the saved state and saves then.
+    compactOpencodeMessages(state, now)
     // Snapshot cursors for loser-debit eligibility (rounds 6-8): the first OpenCode scan of a state with no
     // snapshot yet captures, per opencode database key present in `state.files` AT SCAN ENTRY -- before
     // `scanOpencode` below creates entries for databases first seen in this scan -- that entry's packed
@@ -271,23 +291,6 @@ export async function scanAgents(state: AgentState, opts: ScanOptions): Promise<
       const cursors: Record<string, number> = {}
       for (const [key, f] of Object.entries(state.files)) if (f.k === 'opencode') cursors[key] = typeof f.o === 'number' && Number.isFinite(f.o) && f.o >= 0 ? f.o : 0
       state.opencodeSeedCursors = cursors
-    }
-    // Counted-copy evidence (round 9): at the same retention-initialization moment, snapshot the `seen` map
-    // as persisted in the state (`state.seen` flat [key, hour] pairs; the live Seen instance built from it
-    // above has not been written back yet) into `opencodeCountedSeen`, never recaptured. The public scanner
-    // recorded `Seen.has(ev.key, ev.t)` for the first copy of an id it counted, storing that copy's hour
-    // bucket; the live entries expire at this scan's end (the 72-hour `flat` horizon), so without the
-    // snapshot a lazy late seeding could no longer tell which copy was counted. The snapshot is bounded by
-    // that same 72-hour window's size at capture. A state reaching here with an empty/absent `seen` (a fresh
-    // state, or a dev state whose OpenCode reads never populated Seen) captures an empty snapshot and the
-    // counted-copy rule below falls back to the existing earliest-database pick for every id.
-    if (state.opencodeCountedSeen === undefined) {
-      const counted: Record<string, number> = {}
-      for (let i = 0; i + 1 < state.seen.length; i += 2) {
-        const key = state.seen[i], hour = state.seen[i + 1]
-        if (typeof key === 'number' && Number.isFinite(key) && typeof hour === 'number' && Number.isFinite(hour)) counted[String(key)] = hour
-      }
-      state.opencodeCountedSeen = counted
     }
     const dbs = await opencodeDbs(opts.roots.opencode)
     const listedKeys = new Set(dbs.map((p) => pathKey(p)))
@@ -336,13 +339,13 @@ export async function scanAgents(state: AgentState, opts: ScanOptions): Promise<
     // scan instead of moving past the rows that were not reflected in the aggregate.
     if (!failed) {
       try {
-        if (dirty.size || hasUnseededSavedDay) await rebuildOpencodeDays(state, dbs, dirty, migrate)
+        if (dirty.size || hasUnseededSavedDay) await rebuildOpencodeDays(state, dbs, dirty, migrate, countedSeen)
         // Reappearance consumption (round 10) runs after the rebuild, so an id whose debit this same scan
         // already took at seeding is ledger-marked and skipped here; it also runs when no rebuild ran at
         // all (a returning database whose unchanged rows sit below its cursor adds no dirty day), which is
         // exactly the seeded-day geometry it exists for. A throw here leaves cursors uncommitted and
         // presence flags untouched, so the next scan retries the whole pass.
-        if (reappeared.length) await consumeReappearedLosers(state, reappeared)
+        if (reappeared.length) await consumeReappearedLosers(state, reappeared, countedSeen)
         for (const scan of scans) {
           const f = state.files[scan.key]
           if (f) f.o = scan.next
@@ -711,29 +714,28 @@ function pickLoserCopies(copies: LoserCopy[]): LoserCopy[] {
 const SEEN_HOUR_MS = 3_600_000
 
 /**
- * The hour bucket the public scanner recorded for this id's counted copy, from the persisted Seen snapshot
- * (`opencodeCountedSeen`), or undefined when the snapshot holds no entry for the id. The derivation is the
- * one `opencodeEvent`/`Seen` use: the copy's key is `hash32('opencode:' + id)` (`ev.key`, `t = ev.t`), and
- * the generation is applied exactly as `seenKey` does -- generation 0 is the identity, which is also what
- * the public scanner stored (it predates generations, so its entries are the raw key). The raw key is
- * checked as a fallback under a nonzero generation, because a public-era entry stays raw even if a later
- * forget bumped the generation beside it. No entry (expired before the public save, or a snapshot captured
- * from an empty `seen`) means no counted-copy evidence for the id: the fallback pick applies.
+ * The hour bucket the public scanner recorded for this id's counted copy, from the live Seen map captured at
+ * scan entry (`countedSeen`, built from `state.seen` in `scanAgents`), or undefined when the map holds no
+ * entry for the id. The derivation is the one `opencodeEvent`/`Seen` use: the copy's key is
+ * `hash32('opencode:' + id)` (`ev.key`, `t = ev.t`), and the generation is applied exactly as `seenKey`
+ * does -- generation 0 is the identity, which is also what the public scanner stored (it predates
+ * generations, so its entries are the raw key). The raw key is checked as a fallback under a nonzero
+ * generation, because a public-era entry stays raw even if a later forget bumped the generation beside it.
+ * No entry (the 72-hour Seen horizon already dropped it, or the state never carried one) means no
+ * counted-copy evidence for the id: the fallback pick applies.
  */
-function countedSeenHour(state: AgentState, id: string): number | undefined {
-  const snapshot = state.opencodeCountedSeen
-  if (!snapshot) return undefined
+function countedSeenHour(countedSeen: Map<number, number>, state: AgentState, id: string): number | undefined {
   const rawKey = hash32(`opencode:${id}`)
   const epoch = seenEpoch(state, 'opencode')
-  const keyed = snapshot[String(seenKey('opencode', rawKey, epoch))]
+  const keyed = countedSeen.get(seenKey('opencode', rawKey, epoch))
   if (keyed !== undefined) return keyed
-  return epoch === 0 ? undefined : snapshot[String(rawKey)]
+  return epoch === 0 ? undefined : countedSeen.get(rawKey)
 }
 
 /**
- * The counted-copy gate over a set of eligible, different-bucket loser copies (round 9). When the Seen
- * snapshot has an entry for the id, the public scanner counted exactly one copy of it -- the one whose hour
- * bucket the snapshot recorded -- and only that copy may debit:
+ * The counted-copy gate over a set of eligible, different-bucket loser copies (round 9). When the live Seen
+ * map has an entry for the id, the public scanner counted exactly one copy of it -- the one whose hour
+ * bucket the Seen entry recorded -- and only that copy may debit:
  *
  * - the winner copy is in that hour bucket: the public scanner counted the winner (or a copy in the same
  *   hour indistinguishable from it), so debiting a loser would erase an unrelated absent share; no copy is
@@ -747,12 +749,12 @@ function countedSeenHour(state: AgentState, id: string): number | undefined {
  * among the visible copies (a retained winner whose own row is in an absent database): its hour is then
  * unknown and only the loser side of the rule can be judged. With no Seen entry the copies pass through
  * ungated -- the pre-existing earliest-database fallback pick then decides, bounded as `pickLoserCopies`
- * documents. The snapshot is keyed by the 32-bit Seen hash, so two ids colliding under that hash share one
+ * documents. The Seen map is keyed by the 32-bit Seen hash, so two ids colliding under that hash share one
  * counted hour; the gate can then no-debit the earlier id (its copies match no visible hour), bounded by
  * that loser's amount in its bucket -- the same collision the string ledger no longer has.
  */
-function countedGatedCopies(state: AgentState, id: string, winnerHour: number | undefined, copies: LoserCopy[]): LoserCopy[] {
-  const seenHour = countedSeenHour(state, id)
+function countedGatedCopies(countedSeen: Map<number, number>, state: AgentState, id: string, winnerHour: number | undefined, copies: LoserCopy[]): LoserCopy[] {
+  const seenHour = countedSeenHour(countedSeen, state, id)
   if (seenHour === undefined) return copies
   if (winnerHour !== undefined && winnerHour === seenHour) return []
   return copies.filter((copy) => Math.floor(copy.ev.t / SEEN_HOUR_MS) === seenHour)
@@ -889,7 +891,7 @@ function rebuildDayAggregate(state: AgentState, day: string, retainedEvs?: Usage
  * debit here is the legitimate seeding one. Brand-new databases (outside the snapshot) are skipped by
  * this pass entirely; their winner copies still retain through the normal scan.
  */
-async function consumeReappearedLosers(state: AgentState, dbPaths: string[]): Promise<void> {
+async function consumeReappearedLosers(state: AgentState, dbPaths: string[], countedSeen: Map<number, number>): Promise<void> {
   const seedCursors: Record<string, number> = state.opencodeSeedCursors ?? {}
   const messages = (state.opencodeMessages ??= {})
   const remainder = (state.opencodeRemainder ??= {})
@@ -987,7 +989,7 @@ async function consumeReappearedLosers(state: AgentState, dbPaths: string[]): Pr
       // pick over `copies` decides. The winner hour is the retained copy's own hour when its row is among
       // this database's rows, else unknown (the winner row lives in another database).
       const winnerHour = matchingCopyHour(rows.flatMap((row) => { const ev = opencodeEvent(row); return ev ? [{ ev, updated: Number.isFinite(row.updated) ? row.updated : 0 }] : [] }), retained)
-      const picked = pickLoserCopies(countedGatedCopies(state, id, winnerHour, copies))
+      const picked = pickLoserCopies(countedGatedCopies(countedSeen, state, id, winnerHour, copies))
       if (!picked.length) continue
       const ev = picked[0].ev
       const dayRemainder = remainder[ev.date]
@@ -1056,7 +1058,7 @@ async function consumeReappearedLosers(state: AgentState, dbPaths: string[]): Pr
  * among the copies finished in the known databases when it was saved; filtering happens before the
  * per-id pick, and winner retention is never gated (a finished-later copy can still win retention while
  * its loser siblings are judged per copy). Two further guards bound the debit: the counted-copy gate
- * (`countedGatedCopies`, round 9) narrows the eligible copies by the persisted Seen snapshot -- with
+ * (`countedGatedCopies`, round 9) narrows the eligible copies by the live Seen map -- with
  * evidence, only the Seen-counted copy may debit and a winner-counted id debits nothing (without evidence
  * the fallback pick below decides, bounded by the greater of picked and counted amounts across their
  * buckets, see `pickLoserCopies`) -- and the persisted debit ledger the round-10 guard below consults
@@ -1090,7 +1092,7 @@ async function consumeReappearedLosers(state: AgentState, dbPaths: string[]): Pr
  * databases, and it deletes a dirty day before re-adding it, so it is idempotent even after Seen's 72-hour horizon
  * has dropped a hash. Adding it to the addOnce path would bring back the replay double count this rebuild fixed.
  */
-async function rebuildOpencodeDays(state: AgentState, dbPaths: string[], days: Set<string>, repairMigration: boolean): Promise<void> {
+async function rebuildOpencodeDays(state: AgentState, dbPaths: string[], days: Set<string>, repairMigration: boolean, countedSeen: Map<number, number>): Promise<void> {
   const savedDaysAtEntry = new Set(Object.keys(state.days.opencode))
   // Loser-debit eligibility: the snapshot cursors persisted on the state (captured in `scanAgents` at scan
   // entry). A state reaching here without one, or a database with no usable entry in it, keeps no loser
@@ -1217,7 +1219,7 @@ async function rebuildOpencodeDays(state: AgentState, dbPaths: string[], days: S
   // was never counted, so it cannot be a picked loser.
   //
   // Counted-copy gate (round 9, `countedGatedCopies`): before that pick, the eligible different-bucket
-  // copies are narrowed by the persisted Seen snapshot. With Seen evidence for the id, only a loser copy in
+  // copies are narrowed by the live Seen map. With Seen evidence for the id, only a loser copy in
   // the counted hour bucket may debit, and none may when the winner copy itself is in that bucket (the
   // public scanner counted the winner, so the loser was never in the saved aggregate and debiting it would
   // erase an unrelated absent share of its bucket); when no visible copy matches the counted hour, the
@@ -1302,7 +1304,7 @@ async function rebuildOpencodeDays(state: AgentState, dbPaths: string[], days: S
       : retained
         ? matchingCopyHour((allRowsById.get(id) ?? []).flatMap(({ row }) => { const ev = opencodeEvent(row); return ev ? [{ ev, updated: Number.isFinite(row.updated) ? row.updated : 0 }] : [] }), retained)
         : undefined
-    const gated = countedGatedCopies(state, id, winnerHour, differentBucket)
+    const gated = countedGatedCopies(countedSeen, state, id, winnerHour, differentBucket)
     if (seededIds.has(id) || existedBefore.has(id)) for (const copy of differentBucket) eligibleLoserDays.add(copy.ev.date)
     const picked = pickLoserCopies(gated)
     if (picked.length) loserCopiesById.set(id, picked)

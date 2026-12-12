@@ -304,7 +304,6 @@ function preRetentionState(st: AgentState): AgentState {
   delete old.opencodeMessages
   delete old.opencodeRemainder
   delete old.opencodeSeedCursors
-  delete old.opencodeCountedSeen
   const back = unpackState([JSON.stringify(old)])
   assert.ok(back)
   return back!
@@ -321,7 +320,6 @@ function publicBranchState(st: AgentState): AgentState {
   delete old.opencodeRemainder
   delete old.opencodeMigrated
   delete old.opencodeSeedCursors
-  delete old.opencodeCountedSeen
   const back = unpackState([JSON.stringify(old)])
   assert.ok(back)
   return back!
@@ -2032,13 +2030,12 @@ test('round 10 S4: the debit ledger and DB presence flags round-trip, and malfor
   const keyA = pathKey('/some/opencode.db')
   const keyB = pathKey('/some/opencode-nightly.db')
   st.opencodeDebitedIds = ['shared', 'other']
-  st.opencodeCountedSeen = { [String(hash32('opencode:shared'))]: 491234, '42': 491235 }
   st.files[keyA] = { k: 'opencode', o: 123, present: true }
   st.files[keyB] = { k: 'opencode', o: 456, present: false }
   const back = unpackState(packState(st))
   assert.ok(back)
   assert.deepEqual(back!.opencodeDebitedIds, st.opencodeDebitedIds, 'the ledger (exact id strings) survives a pack/unpack round trip')
-  assert.deepEqual(back!.opencodeCountedSeen, st.opencodeCountedSeen, 'the counted-Seen snapshot survives a pack/unpack round trip')
+  assert.equal('opencodeCountedSeen' in back!, false, 'no counted-Seen field is persisted any more; the live seen pairs carry the evidence')
   assert.equal(back!.files[keyA].present, true, 'a present=true flag survives the round trip')
   assert.equal(back!.files[keyB].present, false, 'a present=false flag survives the round trip')
 
@@ -2055,18 +2052,15 @@ test('round 10 S4: the debit ledger and DB presence flags round-trip, and malfor
   assert.ok(filtered)
   assert.deepEqual(filtered!.opencodeDebitedIds, ['shared', 'other'], 'only string ledger entries survive unpack; numeric hash-era entries drop as absent')
 
-  // The counted-Seen snapshot likewise: a malformed map drops whole, a malformed entry drops on its own.
-  const badCounted = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
-  badCounted.opencodeCountedSeen = 'not-a-map'
-  const countedCleaned = unpackState([JSON.stringify(badCounted)])
-  assert.ok(countedCleaned)
-  assert.equal(countedCleaned!.opencodeCountedSeen, undefined, 'a malformed counted-Seen field is dropped')
-
-  const countedEntries = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
-  countedEntries.opencodeCountedSeen = { good: 491234, bad: 'nope', negative: -1, nil: null }
-  const countedFiltered = unpackState([JSON.stringify(countedEntries)])
-  assert.ok(countedFiltered)
-  assert.deepEqual(countedFiltered!.opencodeCountedSeen, { good: 491234 }, 'only finite non-negative hour entries survive unpack')
+  // A counted-Seen value saved beside the state by an older build is dropped at unpack whatever its shape:
+  // the field no longer exists, so neither a well-formed map nor a malformed one is kept or trusted.
+  for (const legacy of [{ [String(hash32('opencode:shared'))]: 491234, '42': 491235 }, 'not-a-map', { good: 491234, bad: 'nope', negative: -1, nil: null }]) {
+    const withLegacy = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
+    withLegacy.opencodeCountedSeen = legacy
+    const cleaned = unpackState([JSON.stringify(withLegacy)])
+    assert.ok(cleaned)
+    assert.equal('opencodeCountedSeen' in cleaned!, false, 'a legacy counted-Seen field is dropped at unpack')
+  }
 
   const preLedger = JSON.parse(JSON.stringify(st)) as Record<string, unknown>
   delete preLedger.opencodeDebitedIds
@@ -2259,7 +2253,7 @@ async function round9CountedWinnerScenario(h: HomeScope, nightlyAway: boolean): 
     ['x', '2026-12-03T08:00:00Z'],
     ['unrelated', '2026-12-04T08:00:00Z'],
   ])
-  assert.equal(migrated.opencodeCountedSeen, undefined, 'no counted-Seen snapshot exists before the first retention scan captures it')
+  assert.equal('opencodeCountedSeen' in migrated, false, 'no counted-Seen field is persisted; the live seen pairs injected above carry the evidence')
 
   if (nightlyAway) moveDbFile(nightly, nightly + '.away')
   await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
@@ -2275,11 +2269,7 @@ async function round9CountedWinnerScenario(h: HomeScope, nightlyAway: boolean): 
   }
   assert.deepEqual(migrated.opencodeRemainder?.['2026-12-03'] ?? {}, {}, 'Dec 3 seeds exactly from the counted winner')
   assert.ok(!(((migrated as AgentState).opencodeDebitedIds ?? []) as unknown[]).includes('x'), 'a winner-counted id takes no loser debit')
-  assert.equal(
-    migrated.opencodeCountedSeen?.[String(hash32('opencode:x'))],
-    Math.floor(Date.parse('2026-12-03T08:00:00Z') / 3_600_000),
-    'the counted-Seen snapshot captures the public Seen hour for x at retention initialization',
-  )
+  assert.equal('opencodeCountedSeen' in migrated, false, 'the scan persists no counted-Seen snapshot; identification above used the live seen pairs')
 
   await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
   assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the winner-counted result must be stable on replay')
@@ -2572,5 +2562,97 @@ test('Antigravity: a replay of the same conversation leaves the day totals uncha
     await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['antigravity'] })
     assert.equal(agentView(st, 'antigravity', NOW).today.tokens, 1100 + 2200)
     assert.ok(!JSON.stringify(st).includes('SECRET TEXT'))
+  })
+})
+
+// ---- OpenCode retained-message compaction (issue 19) ----
+// NOW is 2026-12-05, so the 30-day compaction cutoff is 2026-11-05: entries before it on seeded days fold
+// into their day's remainder; the cutoff day itself and unseeded days keep their entries.
+
+test('compaction folds aged seeded-day messages into the remainder without moving any total', async () => {
+  await withHome(async (h) => {
+    mkdirSync(h.paths.opencode, { recursive: true })
+    const st = emptyState()
+    st.opencodeMessages = {
+      'old-1': { date: '2026-10-20', model: 'kimi-k3', tokens: { input: 1000, cacheRead: 500, cacheWrite5m: 10, cacheWrite1h: 20, output: 120 }, cost: 0.4, via: true, updated: 1, finished: true },
+      'old-2': { date: '2026-10-20', model: 'kimi-k3', tokens: { input: 2000, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 80 }, cost: 0.6, via: false, updated: 2, finished: true },
+      'old-3': { date: '2026-10-20', model: 'other-model', tokens: { input: 100, cacheRead: 10, cacheWrite5m: 1, cacheWrite1h: 2, output: 30 }, cost: 0.1, via: true, updated: 3, finished: true },
+      'edge-1': { date: '2026-11-05', model: 'kimi-k3', tokens: { input: 10, cacheRead: 10, cacheWrite5m: 10, cacheWrite1h: 10, output: 10 }, cost: 0.01, via: false, updated: 4, finished: true },
+      'new-1': { date: '2026-12-04', model: 'kimi-k3', tokens: { input: 50, cacheRead: 50, cacheWrite5m: 0, cacheWrite1h: 0, output: 50 }, cost: 0.9, via: false, updated: 5, finished: true },
+      'unseeded-1': { date: '2026-10-21', model: 'kimi-k3', tokens: { input: 70, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 70 }, cost: 0.2, via: false, updated: 6, finished: true },
+    }
+    // Seeded days carry the pre-retention remainder; 2026-10-21 deliberately has no remainder key.
+    st.opencodeRemainder = {
+      '2026-10-20': {
+        'kimi-k3': { input: 5, cacheRead: 5, cacheWrite5m: 5, cacheWrite1h: 5, output: 5, n: 7, c: 0.05, v: 0.02 },
+        'other-model': { input: 1, cacheRead: 2, cacheWrite5m: 3, cacheWrite1h: 4, output: 6, n: 2, c: 0.02, v: 0.02 },
+      },
+      '2026-11-05': { 'kimi-k3': { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0, c: 0, v: 0 } },
+      '2026-12-04': {},
+    }
+    // Day aggregates are exactly retained-plus-remainder, as a rebuild would leave them.
+    st.days.opencode = {
+      '2026-10-20': {
+        'kimi-k3': { input: 3005, cacheRead: 505, cacheWrite5m: 15, cacheWrite1h: 25, output: 205, n: 9, c: 1.05, v: 0.42 },
+        'other-model': { input: 101, cacheRead: 12, cacheWrite5m: 4, cacheWrite1h: 6, output: 36, n: 3, c: 0.12, v: 0.12 },
+      },
+      '2026-11-05': { 'kimi-k3': { input: 10, cacheRead: 10, cacheWrite5m: 10, cacheWrite1h: 10, output: 10, n: 1, c: 0.01 } },
+      '2026-12-04': { 'kimi-k3': { input: 50, cacheRead: 50, cacheWrite5m: 0, cacheWrite1h: 0, output: 50, n: 1, c: 0.9 } },
+    }
+    const before = agentView(st, 'opencode', NOW).all
+
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+
+    assert.deepEqual(Object.keys(st.opencodeMessages!).sort(), ['edge-1', 'new-1', 'unseeded-1'], 'only the cutoff-day, recent and unseeded-day entries stay retained')
+    assert.deepEqual(st.opencodeRemainder!['2026-10-20']['kimi-k3'], { input: 3005, cacheRead: 505, cacheWrite5m: 15, cacheWrite1h: 25, output: 205, n: 9, c: 1.05, v: 0.42 }, 'the folded kimi-k3 amounts land exactly on the seeded remainder')
+    assert.deepEqual(st.opencodeRemainder!['2026-10-20']['other-model'], { input: 101, cacheRead: 12, cacheWrite5m: 4, cacheWrite1h: 6, output: 36, n: 3, c: 0.12, v: 0.12 }, 'the folded other-model amounts land on their own bucket')
+    assert.equal(st.opencodeRemainder!['2026-10-21'], undefined, 'compaction never creates a remainder key for an unseeded day')
+    assert.deepEqual(st.opencodeDebitedIds, ['old-1', 'old-2', 'old-3'], 'each folded id is ledger-marked exactly once')
+    assert.deepEqual(agentView(st, 'opencode', NOW).all, before, 'compaction preserves the view totals')
+
+    // A second scan is idempotent: folded entries are gone, so nothing folds -- or is marked -- twice.
+    const remainderAfterFirst = JSON.stringify(st.opencodeRemainder)
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(JSON.stringify(st.opencodeRemainder), remainderAfterFirst, 'a second compaction pass folds nothing again')
+    assert.deepEqual(st.opencodeDebitedIds, ['old-1', 'old-2', 'old-3'], 'the ledger does not grow on the second pass')
+    assert.deepEqual(agentView(st, 'opencode', NOW).all, before, 'the totals are still unchanged after the second pass')
+  })
+})
+
+test('compacting 30,000 aged retained messages brings the packed state back under the storage quota', async () => {
+  await withHome(async (h) => {
+    mkdirSync(h.paths.opencode, { recursive: true })
+    const st = emptyState()
+    st.opencodeMessages = {}
+    st.opencodeRemainder = {}
+    st.opencodeDebitedIds = []
+    // 30,000 retained messages over 200 seeded days, every day older than the 30-day cutoff, with
+    // realistic fields (~200 bytes of JSON per entry, so the pre-compaction pack clearly exceeds the
+    // 5,242,880-byte Orca storage quota). Post-compaction bound asserted below: under 2 MiB -- the
+    // remainders are one row per day/model and the ledger keeps one id string per compacted message.
+    for (let daysAgo = 31; daysAgo < 231; daysAgo++) {
+      const date = new Date(NOW - daysAgo * DAY).toISOString().slice(0, 10)
+      st.opencodeRemainder[date] = { 'kimi-k3': { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0, c: 0, v: 0 } }
+      for (let i = 0; i < 150; i++) {
+        st.opencodeMessages[`msg_${daysAgo}-${i}-aaaaaaaaaaaaaaaaaaaa`] = {
+          date, model: 'kimi-k3',
+          tokens: { input: 1234, cacheRead: 567, cacheWrite5m: 0, cacheWrite1h: 0, output: 890 },
+          cost: 0.0123, via: false, updated: NOW - daysAgo * DAY, finished: true,
+        }
+      }
+    }
+
+    const before = packState(st).join('').length
+    assert.ok(before > 5_242_880, `the pre-compaction pack exceeds the storage quota (got ${before})`)
+
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+
+    const after = packState(st).join('').length
+    assert.deepEqual(st.opencodeMessages, {}, 'every aged seeded-day entry folded')
+    assert.equal(st.opencodeDebitedIds!.length, 30_000, 'every folded id is in the ledger')
+    assert.equal(st.opencodeRemainder![new Date(NOW - 31 * DAY).toISOString().slice(0, 10)]['kimi-k3'].n, 150, 'one day folds to one remainder row')
+    assert.equal(st.opencodeRemainder![new Date(NOW - 31 * DAY).toISOString().slice(0, 10)]['kimi-k3'].input, 150 * 1234)
+    assert.ok(after < 5_242_880, `the post-compaction pack fits the storage quota (got ${after})`)
+    assert.ok(after < 2 * 1024 * 1024, `the post-compaction pack is under 2 MiB (got ${after})`)
   })
 })

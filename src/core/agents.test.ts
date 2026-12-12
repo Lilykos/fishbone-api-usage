@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { Seen, addEvent, agentView, claudeWindow, codexStep, codexWindows, costOf, emptyState, forgetAgent, hash32, packState, pathKey, unpackState, normalizeModel, parseClaude, parsePi, priceOf, prune, seenEpoch, seenKey, sumTokens, type FileState } from './agents'
+import { Seen, addEvent, agentView, claudeWindow, codexStep, codexWindows, costOf, emptyState, forgetAgent, hash32, packState, pathKey, unpackState, normalizeModel, parseClaude, parsePi, priceOf, prune, seenEpoch, seenKey, sumTokens, type AgentState, type FileState } from './agents'
 import { harnessInsights } from './agent-insights'
 import { daysAgo } from './dates'
 import { NOW, claudeLine as sharedClaudeLine } from '../../tests/helpers'
@@ -252,6 +252,91 @@ test('a big state is saved in pieces that each fit in what Orca keeps, and comes
   assert.deepEqual(unpackState(parts), st)
   assert.equal(unpackState(parts.slice(1)), null)
   assert.equal(unpackState([]), null)
+})
+
+const salvageFixture = (): AgentState => {
+  const st = emptyState()
+  addEvent(st, 'claude', { t: NOW - H, date: '2026-12-05', model: 'claude-sonnet-5-5', tokens: { input: 1000, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 500 }, key: null, cost: 0.5 })
+  addEvent(st, 'opencode', { t: NOW - 2 * H, date: '2026-12-05', model: 'kimi-k3', tokens: { input: 2000, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 100 }, key: null, cost: 0.4, via: true })
+  st.recent = [[Math.floor((NOW - H) / 60_000), 0.5, 1500]]
+  st.seen = [111, 491_000, 222, 491_001]
+  st.seenEpochs = { claude: 1 }
+  st.opencodeMessages = {}
+  for (let i = 0; i < 10; i++) {
+    st.opencodeMessages[`msg-${i}`] = { date: '2026-12-05', model: 'kimi-k3', tokens: { input: 1000 + i, cacheRead: 10, cacheWrite5m: 0, cacheWrite1h: 0, output: 120 }, cost: 0.4, via: true, updated: 1000 + i, finished: true }
+  }
+  st.opencodeRemainder = { '2026-12-05': { 'kimi-k3': { input: 1000, cacheRead: 500, cacheWrite5m: 0, cacheWrite1h: 0, output: 120, n: 1, c: 0.6 } } }
+  st.opencodeSeedCursors = { 'some-db': 12_345 }
+  st.opencodeDebitedIds = ['msg-0']
+  st.files = { [pathKey('/some/session.jsonl')]: { k: 'claude', o: 999, present: true } }
+  st.scannedAt = NOW
+  return st
+}
+
+test('a pack truncated inside opencodeMessages salvages the complete days, seen and entries before the cut', () => {
+  const st = salvageFixture()
+  assert.deepEqual(unpackState(packState(st)), st, 'the untruncated round trip is unchanged')
+  const packed = packState(st).join('')
+  // Cut inside the msg-6 entry (about 60% through the field): msg-6 and every later entry are past the cut.
+  const at = packed.indexOf('"msg-6"')
+  assert.ok(at > 0)
+  const salvaged = unpackState([packed.slice(0, at + 12)])
+  assert.ok(salvaged)
+  assert.equal(salvaged!.v, 1)
+  assert.deepEqual(salvaged!.days, st.days, 'complete days survive')
+  assert.deepEqual(salvaged!.seen, st.seen, 'complete seen survives')
+  assert.deepEqual(salvaged!.recent, st.recent)
+  assert.deepEqual(salvaged!.limits, st.limits)
+  const kept: Record<string, unknown> = {}
+  for (let i = 0; i < 6; i++) kept[`msg-${i}`] = st.opencodeMessages![`msg-${i}`]
+  assert.deepEqual(salvaged!.opencodeMessages, kept, 'exactly the entries completed before the cut survive')
+  assert.equal(salvaged!.opencodeRemainder, undefined, 'a field past the cut is absent, as in a pre-retention state')
+  assert.equal(salvaged!.opencodeSeedCursors, undefined)
+  assert.equal(salvaged!.opencodeDebitedIds, undefined)
+  assert.deepEqual(salvaged!.files, {}, 'files rebuild by rescan from an empty map')
+  assert.equal(agentView(salvaged!, 'claude', NOW).all.cost, agentView(st, 'claude', NOW).all.cost, 'salvaged claude totals match the original days')
+  assert.equal(agentView(salvaged!, 'claude', NOW).all.cost > 0, true)
+  assert.equal(agentView(salvaged!, 'opencode', NOW).all.cost, 0.4, 'salvaged opencode totals match the original days')
+  assert.equal(agentView(salvaged!, 'opencode', NOW).all.tokens, agentView(st, 'opencode', NOW).all.tokens)
+})
+
+test('a pack truncated inside a string in a message entry drops that entry and keeps the complete prefix', () => {
+  const st = salvageFixture()
+  const packed = packState(st).join('')
+  const entry = packed.indexOf('"msg-3"')
+  const modelAt = packed.indexOf('"kimi-k3"', entry)
+  assert.ok(entry > 0 && modelAt > entry)
+  const salvaged = unpackState([packed.slice(0, modelAt + 3)])
+  assert.ok(salvaged)
+  assert.deepEqual(Object.keys(salvaged!.opencodeMessages ?? {}), ['msg-0', 'msg-1', 'msg-2'], 'the cut entry and later entries are gone')
+  assert.deepEqual(salvaged!.days, st.days)
+})
+
+test('salvage keeps entries whose strings carry escapes, and drops the entry the cut lands in', () => {
+  const st = salvageFixture()
+  const tricky = 'msg-"quo\\ted'
+  st.opencodeMessages = {
+    [tricky]: { date: '2026-12-05', model: 'kimi-"k3\\x', tokens: { input: 1, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 2 }, cost: 0.1, via: false },
+    second: { date: '2026-12-05', model: 'kimi-k3', tokens: { input: 3, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 4 }, cost: 0.2, via: false },
+  }
+  const packed = packState(st).join('')
+  const at = packed.indexOf('"second"')
+  assert.ok(at > 0)
+  const salvaged = unpackState([packed.slice(0, at + 15)])
+  assert.ok(salvaged)
+  assert.deepEqual(salvaged!.opencodeMessages, { [tricky]: st.opencodeMessages[tricky] })
+})
+
+test('a pack truncated inside days salvages nothing, and a salvaged non-1 version stays null', () => {
+  const st = salvageFixture()
+  const packed = packState(st).join('')
+  const daysAt = packed.indexOf('"days":')
+  assert.ok(daysAt > 0)
+  assert.equal(unpackState([packed.slice(0, daysAt + 30)]), null, 'incomplete days are not a state worth keeping')
+  const wrongVersion = packed.replace('"v":1', '"v":2')
+  const at = wrongVersion.indexOf('"msg-6"')
+  assert.ok(at > 0)
+  assert.equal(unpackState([wrongVersion.slice(0, at + 12)]), null, 'a salvaged version other than 1 is rejected')
 })
 
 test('file keys differ for different paths and stay short', () => {
