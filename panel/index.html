@@ -1024,11 +1024,12 @@ const dsPeriod = (b) => {
 function usdTotals() {
   const rep = state.report;
   const du = accounts().deepseek ? dsUsd() : null;
+  const dsHasOnlyNonUsd = !!(accounts().deepseek && state.ds && !state.ds.authFailed && state.ds.balances.length && !du);
   const rows = [];
-  if (accounts().openrouter && rep) rows.push({ p: 'openrouter', today: rep.tiles.today, month: rep.tiles.monthToDate, val: orPeriod(rep), pace: rep.tiles.monthProjected, est: false });
-  if (du) rows.push({ p: 'deepseek', today: du.spentToday, month: du.stats ? du.stats.spentMonth : null, val: dsPeriod(du), pace: du.stats ? du.stats.projectedMonth : null, est: true });
+  if (accounts().openrouter) rows.push({ p: 'openrouter', today: rep ? rep.tiles.today : null, month: rep ? rep.tiles.monthToDate : null, val: rep ? orPeriod(rep) : null, pace: rep ? rep.tiles.monthProjected : null, est: false });
+  if (accounts().deepseek && !dsHasOnlyNonUsd) rows.push({ p: 'deepseek', today: du ? du.spentToday : null, month: du && du.stats ? du.stats.spentMonth : null, val: du ? dsPeriod(du) : null, pace: du && du.stats ? du.stats.projectedMonth : null, est: true });
   if (!rows.length) return null;
-  const add = (k) => (rows.some((r) => r[k] != null) ? rows.reduce((a, r) => a + (r[k] || 0), 0) : null);
+  const add = (k) => (rows.some((r) => r[k] == null) ? null : rows.reduce((a, r) => a + r[k], 0));
   // The pace adds each account's projection, or its month so far when it has none (as the worker's alert does).
   const pace = rows.some((r) => r.pace != null) ? rows.reduce((a, r) => a + (r.pace != null ? r.pace : r.month || 0), 0) : null;
   return { rows, today: add('today'), month: add('month'), val: add('val'), pace, est: rows.some((r) => r.est && (r.today != null || r.month != null)) };
@@ -1505,11 +1506,13 @@ function readoutHtml(rep) {
   const f = focusRange();
   if (f) {
     const a = aggregate(rep, f);
-    const pending = TOK() && a.todayOnly;
+    const pending = TOK() && (a.todayOnly || f.to >= utcToday());
+    const unavailable = !TOK() && rep.tiles.today == null && f.to >= utcToday();
     const n = Object.keys(a.byModel).length;
-    const meta = pending ? 'Today · token counts arrive after the UTC day ends' : rangeLabel(f) + (a.partial ? ' · so far' : ` · ${n} model${n === 1 ? '' : 's'}`);
-    return `<div class="readout" aria-live="polite"><span class="v">${pending ? '—' : esc(fmtV(a.total))}</span><span class="m">${esc(meta)}</span>${state.pin ? `<button type="button" class="pin" data-act="unpin" data-fk="unpin" aria-label="Clear the selected day">${esc(f.from === f.to ? dShort(f.from) : 'Week')} ✕</button>` : ''}</div>`;
+    const meta = unavailable ? 'Today’s spend unavailable · OpenRouter has not been read today' : pending ? 'Today · token counts arrive after the UTC day ends' : rangeLabel(f) + (a.partial ? ' · so far' : ` · ${n} model${n === 1 ? '' : 's'}`);
+    return `<div class="readout" aria-live="polite"><span class="v">${pending || unavailable ? '—' : esc(fmtV(a.total))}</span><span class="m">${esc(meta)}</span>${state.pin ? `<button type="button" class="pin" data-act="unpin" data-fk="unpin" aria-label="Clear the selected day">${esc(f.from === f.to ? dShort(f.from) : 'Week')} ✕</button>` : ''}</div>`;
   }
+  if (!TOK() && rep.tiles.today == null && rep.range !== 'all') return '<div class="readout" aria-live="polite"><span class="v">—</span><span class="m">Today’s spend unavailable · OpenRouter has not been read today</span></div>';
   // The whole period, today's part included, so it is the same figure as Spend at the top of the page.
   // Token counts come only once a day ends, so in tokens it covers the completed days.
   const done = rep.daily.filter((d) => !d.partial);
@@ -1671,14 +1674,14 @@ function orEmptyHtml() {
   return `<section class="ucard">${emptyCard({ icon: ICON.chart, title: 'No spend recorded yet', body: `Spend, tokens and models show here after your first request through OpenRouter. It's checked every ${mins} minute${mins === 1 ? '' : 's'}.`, act: 'refresh', label: 'Refresh now', fk: 'refresh:empty' })}</section>`;
 }
 
-const staleOrHtml = (rep) => (rep.stale ? notice({ tone: 'warn', html: `OpenRouter offline since ${esc(shortTime(rep.stale.since))}. Showing cached data. ${esc(said(rep.stale.error))}`, act: 'refresh', label: 'Try again', fk: 'refresh:stale', extra: rejected(rep.stale.error) ? '<button type="button" class="btn" data-act="go-settings" data-val="openrouter" data-fk="go-settings:stale">Replace key</button>' : '' }) : '');
+const staleOrHtml = (rep) => `${rep.stale ? notice({ tone: 'warn', html: `OpenRouter offline since ${esc(shortTime(rep.stale.since))}. Showing cached data. ${esc(said(rep.stale.error))}`, act: 'refresh', label: 'Try again', fk: 'refresh:stale', extra: rejected(rep.stale.error) ? '<button type="button" class="btn" data-act="go-settings" data-val="openrouter" data-fk="go-settings:stale">Replace key</button>' : '' }) : ''}${rep.tiles.today == null ? notice({ tone: 'warn', html: 'OpenRouter has not been read today. Today’s spend and totals that include it are unavailable until a successful refresh.', act: 'refresh', label: 'Refresh now', fk: 'refresh:today-unavailable' }) : ''}`;
 
 // Spend for the selected period, the one figure the chart, models, token mix and keys below all cover.
 function orSpendCell(rep) {
   const t = rep.tiles;
   const p = state.period;
   const v = orPeriod(rep);
-  const sub = p === 'all' ? 'At least · all time' : p === 'month' && t.monthProjected != null ? `Reported · pace ~${esc(money(t.monthProjected))}` : 'Reported · ' + esc(PERIOD_SUB[p]);
+  const sub = v == null && t.today == null && p !== 'all' ? 'Unavailable · OpenRouter not read today' : p === 'all' ? 'At least · all time' : p === 'month' && t.monthProjected != null ? `Reported · pace ~${esc(money(t.monthProjected))}` : 'Reported · ' + esc(PERIOD_SUB[p]);
   const tip = p === 'all' ? 'The larger of retained activity and current key totals; either can omit older usage' : `Today's part is from your key totals. Days follow UTC; for you a new day starts at ${utcDayStartLocal()}.`;
   return cell('Spend', v == null ? '—' : (p === 'all' ? '≥' : '') + esc(money(v)), sub, '', tip);
 }
@@ -2070,7 +2073,7 @@ function drawHeat() {
   days.forEach((d, i) => {
     const k = i + off, c = Math.floor(k / 7), r = k % 7;
     const cls = 'cell' + (d.today ? ' today' : '') + (pinned === d.date ? ' pinned' : '');
-    const lab = dLong(d.date) + ': ' + (d.v == null ? 'tokens pending' : d.v > 0 ? fmtV(d.v) : 'no usage');
+    const lab = dLong(d.date) + ': ' + (d.v == null ? TOK() ? 'tokens pending' : 'spend unavailable' : d.v > 0 ? fmtV(d.v) : 'no usage');
     s += `<rect class="${cls}" data-d="${d.date}" x="${(LW + c * cell).toFixed(1)}" y="${(TOPH + r * cell).toFixed(1)}" width="${sz.toFixed(1)}" height="${sz.toFixed(1)}" rx="2" fill="var(--h${lvl(d.v)})" tabindex="${d.date === focusD ? 0 : -1}" role="gridcell" aria-label="${esc(lab)}" data-fk="cell:${d.date}"/>`;
   });
   svg.setAttribute('viewBox', `0 0 ${W} ${H.toFixed(1)}`);
@@ -2398,16 +2401,16 @@ function noticesHtml() {
   return state.notice ? notice({ tone: 'err', html: esc(state.notice), act: 'dismiss-notice', label: 'Dismiss', fk: 'dismiss-notice', btnCls: 'ghost' }) : '';
 }
 
-// The last time either account was read.
-function lastReadAt() {
-  const st = state.status, rep = state.report, ds = state.ds;
-  const ts = [st && st.lastRefreshAt, rep && rep.generatedAt, accounts().deepseek && ds && ds.updatedAt].filter((t) => typeof t === 'number');
-  return ts.length ? Math.max(...ts) : null;
-}
-
 function footHtml() {
-  const t = lastReadAt();
-  return `<div class="p-foot">${t ? `<span data-rel="${t}" data-prefix="Updated ">Updated ${relTime(t)}</span>` : '<span>Not refreshed yet</span>'}<span title="For you a new day starts at ${esc(utcDayStartLocal())}">Days are UTC</span></div>`;
+  const observed = (state.status && state.status.accountObservedAt) || {};
+  const times = [['OpenRouter', accounts().openrouter ? observed.openrouter : null], ['DeepSeek', accounts().deepseek ? observed.deepseek : null]]
+    .filter(([, t]) => typeof t === 'number')
+    .map(([name, t]) => `<span data-rel="${t}" data-prefix="${name} ">${name} ${relTime(t)}</span>`);
+  const pending = (state.status && state.status.accounts ? Object.entries(state.status.accounts) : [])
+    .filter(([name, on]) => on && accounts()[name] && typeof observed[name] !== 'number')
+    .map(([name]) => `<span>${name === 'openrouter' ? 'OpenRouter' : 'DeepSeek'} not read yet</span>`);
+  const items = times.concat(pending);
+  return `<div class="p-foot">${items.length ? items.join('<span aria-hidden="true"> · </span>') : '<span>Not refreshed yet</span>'}<span title="For you a new day starts at ${esc(utcDayStartLocal())}">Days are UTC</span></div>`;
 }
 
 function bodyHtml() {
@@ -2538,8 +2541,10 @@ function maybeAutoRefresh() {
   const st = state.status;
   if (!st || !st.configured || st.refreshing || state.refreshing) return;
   const now = Date.now();
-  const last = lastReadAt();
-  if (last != null && now - last < AUTO_STALE_MS) return;
+  const observed = st.accountObservedAt || {};
+  const staleAccount = Object.entries(st.accounts || {}).some(([account, connected]) => connected &&
+    (typeof observed[account] !== 'number' || now - observed[account] >= AUTO_STALE_MS));
+  if (!staleAccount) return;
   if (now - lastAutoAt < AUTO_GAP_MS) return;
   lastAutoAt = now;
   doRefresh(true);
@@ -2961,6 +2966,7 @@ function mulberry32(a) {
 function makeMock() {
   const flags = location.hash.slice(1).split(',').filter(Boolean);
   const has = (f) => flags.includes(f);
+  let mockRefreshCalls = 0;
   const light = has('light') || (!has('dark') && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
   // Orca puts a light or dark class on <html> and paints --orca-*; the preview does the same, with Orca's default themes.
   document.documentElement.classList.add(light ? 'light' : 'dark');
@@ -3267,7 +3273,8 @@ function makeMock() {
       });
       return { date, total: round4(total), byModel, mix, partial: false };
     });
-    if (measure === 'cost') daily.push({ date: today, total: todayCost, byModel: {}, mix: { cachedPrompt: 0, uncachedPrompt: 0, completion: 0, reasoning: 0 }, partial: true });
+    const todayAvailable = !has('stale-day');
+    if (measure === 'cost' && todayAvailable) daily.push({ date: today, total: todayCost, byModel: {}, mix: { cachedPrompt: 0, uncachedPrompt: 0, completion: 0, reasoning: 0 }, partial: true });
     const ranked = () => {
       const m = {};
       rowsR.forEach((r) => {
@@ -3294,16 +3301,18 @@ function makeMock() {
     const daysLeft = burnPerDay ? round2(remaining / burnPerDay) : null;
     const monthStart = periodFrom('month');
     const monthDone = (NEW ? [] : rows).filter((r) => r.date >= monthStart && r.date < today).reduce((a, r) => a + cost(r), 0);
-    const monthToDate = round4(monthDone + todayCost);
+    const monthToDate = has('stale-day') ? null : round4(monthDone + todayCost);
     const dim = new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7), 0)).getUTCDate();
     const recentSpend = NEW ? null : rows.filter((r) => yest.includes(r.date)).reduce((a, r) => a + cost(r), 0) / 7;
-    const monthProjected = recentSpend == null ? null : round4(monthToDate + recentSpend * (dim - +today.slice(8, 10)));
+    const monthProjected = recentSpend == null || monthToDate == null ? null : round4(monthToDate + recentSpend * (dim - +today.slice(8, 10)));
+    const rawPeriods = periodsMock(cost, quiet);
+    const periods = has('stale-day') ? { ...rawPeriods, today: null, '7d': null, '30d': null, month: null } : rawPeriods;
     return {
-      generatedAt: Date.now(), range, measure,
+      generatedAt: Date.now(), observedAt: Date.now() - (has('stale-day') ? 36 * 3600e3 : 120e3), range, measure,
       balance: { remaining, burnPerDay, daysLeft },
-      tiles: { spend: round4(spend), today: round4(todayCost), tokensIn: tokIn, tokensOut: tokOut, reasoning, requests,
+      tiles: { spend: round4(spend), today: has('stale-day') ? null : round4(todayCost), tokensIn: tokIn, tokensOut: tokOut, reasoning, requests,
         avgCostPerRequest: requests ? round4(spend / requests) : null, cacheHitRate: tokIn ? cached / tokIn : null, monthToDate, monthProjected,
-        periods: periodsMock(cost, quiet) },
+        periods },
       comparison,
       monthlyBudgetUsd: settings.monthlyBudgetUsd,
       daily,
@@ -3350,8 +3359,9 @@ function makeMock() {
     'deepseek.test': async () => (!dsMock ? { ok: false, error: 'No DeepSeek key saved.' } : dsMock.variant === 'ds-error' || dsMock.variant === 'ds-stale' ? { ok: false, error: DS_FAIL } : { ok: true }),
     'status.get': async () => ({
       configured: orOn || !!dsMock, accounts: { openrouter: orOn, deepseek: !!dsMock }, keyLabel: orOn ? LABEL : null, refreshing: false,
-      lastRefreshAt: orOn ? Date.now() - 120e3 : null,
-      lastError: orOn ? DOWN || (has('stale') ? 'HTTP 503 from openrouter.ai (upstream timeout)' : null) : null
+      lastRefreshAt: orOn ? Date.now() - (has('stale-day') ? 36 * 3600e3 : 120e3) : null,
+      lastError: orOn ? DOWN || (has('stale') ? 'HTTP 503 from openrouter.ai (upstream timeout)' : null) : null,
+      accountObservedAt: { openrouter: orOn ? Date.now() - (has('stale-day') ? 36 * 3600e3 : 120e3) : null, deepseek: dsMock ? Date.now() - (dsMock.variant === 'ds-stale' ? 3 * 3600e3 : 120e3) : null }
     }),
     'keys.save': async (inp) => {
       if (!inp || !inp.mgmtKey) return { ok: false, error: 'Management key is required.' };
@@ -3372,7 +3382,13 @@ function makeMock() {
     },
     'agents.get': async () => agentsMock(),
     'agents.scan': async () => ({ ok: true }),
-    'refresh': async () => ({ ok: true })
+    'refresh': async () => {
+      mockRefreshCalls++;
+      if (has('refresh-check')) {
+        document.body.insertAdjacentHTML('beforeend', `<span>Automatic refresh requested: ${mockRefreshCalls}</span>`);
+      }
+      return { ok: true };
+    }
   };
 
   const listeners = {};

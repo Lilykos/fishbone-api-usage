@@ -22,7 +22,7 @@ export function reportCsv(report: Report, kind: ExportKind, includeByok: boolean
   let columns: string[], rows: Row[]
   if (kind === 'daily') {
     columns = ['date_utc', 'spend_usd', 'approximate_today']
-    rows = report.daily.map((d) => [d.date, d.total, d.partial])
+    rows = report.daily.filter((d) => !d.partial || report.tiles.today !== null).map((d) => [d.date, d.total, d.partial])
   } else if (kind === 'models') {
     columns = ['model', 'spend_usd', 'previous_spend_usd', 'requests', 'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'cached_tokens']
     rows = report.models.map((m) => [m.name, m.cost, m.previousCost, m.requests, m.prompt, m.completion, m.reasoning, m.cached])

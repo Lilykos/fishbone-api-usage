@@ -92,7 +92,8 @@ export interface Balance {
 
 export interface Tiles {
   spend: number
-  today: number
+  /** OpenRouter's current UTC day counter, null until it has been observed today. */
+  today: number | null
   tokensIn: number
   tokensOut: number
   reasoning: number
@@ -102,9 +103,9 @@ export interface Tiles {
   /** cached / prompt in 0..1, or null when there are no prompt tokens. */
   cacheHitRate: number | null
   /** Spend so far this UTC month: completed days from the stored history plus today's key totals. Ignores the range. */
-  monthToDate: number
-  /** Spend for each period: today from key totals; 7d, 30d and month include today; all is a lifetime lower bound from keys and retained activity. */
-  periods: Record<Period, number>
+  monthToDate: number | null
+  /** Spend for each period; periods containing today are null if today's key totals are unavailable. */
+  periods: Record<Period, number | null>
   /** monthToDate plus the recent daily burn for the rest of the month; null when there is no history to project from. */
   monthProjected: number | null
 }
@@ -147,6 +148,8 @@ export interface Ranked {
 
 export interface Report {
   generatedAt: number
+  /** When OpenRouter last successfully observed this account; rendering a cached report does not change it. */
+  observedAt: number | null
   range: Range
   measure: Measure
   balance: Balance
@@ -223,6 +226,8 @@ export interface Status {
   refreshing: boolean
   lastRefreshAt: number | null
   lastError: string | null
+  /** Last successful observation for each connected account; report generation never updates these. */
+  accountObservedAt: { openrouter: number | null; deepseek: number | null }
 }
 
 /** The outcome of refreshing one configured account. */

@@ -4,7 +4,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import type { AccountRefreshResult, AgentsView, DayRow, DeepSeekView, ExportKind, KeyInfo, Measure, Range, RefreshResult, Report, Settings, Status } from './protocol'
 import { BANNER_COLORS, BANNER_STYLES, EXPORT_KINDS, MEASURES } from './protocol'
 import { OpenRouterError, createClient, getActivity, getCredits, getKeyActivity, getKeyMeta, listKeys } from './core/openrouter'
-import { buildReport, isRange, keyMayHaveRecentActivity, normalizeActivity, normalizeKeys, todaySpend } from './core/report'
+import { buildReport, isRange, keyMayHaveRecentActivity, normalizeActivity, normalizeKeys } from './core/report'
 import { addSnapshot, mergeDays, pruneRows, type Snapshot } from './core/history'
 import { addSnapshots, addToDays, balanceExtras, daysFromSnapshots, dsStats, describeDeepSeekError, getBalance, maskKey, DeepSeekError, type DeepSeekAccount, type DeepSeekSnapshot, type DsDays } from './core/deepseek'
 import { reportCsv } from './core/csv'
@@ -289,6 +289,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function status(): Promise<Status> {
     const meta = await load<Meta>(KEYS.meta, EMPTY_META)
+    const deepseek = await loadDeepSeekState()
     const accounts = { openrouter: (await orca.secrets.get(MGMT_KEY)) !== null, deepseek: (await orca.secrets.get(DS_KEY)) !== null }
     return {
       configured: accounts.openrouter || accounts.deepseek,
@@ -297,6 +298,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       refreshing: refreshing !== null,
       lastRefreshAt: meta.lastRefreshAt,
       lastError: meta.lastError,
+      accountObservedAt: { openrouter: meta.lastRefreshAt, deepseek: deepseek.cache?.at ?? null },
     }
   }
 
@@ -365,11 +367,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       // Budgets cover what you spend across accounts: OpenRouter's measured spend plus DeepSeek's
       // estimate from its balance, when that balance is in dollars.
       const budget = settings.dailyBudgetUsd
-      const orToday = cache.credits && orOn && fresh.openrouter ? todaySpend(cache.keys, settings.includeByok) : 0
+      const orReport = cache.credits && orOn && fresh.openrouter ? await currentReport('today', 'cost', settings) : null
+      const orToday = !orOn || !configuredOr ? 0 : orReport?.tiles.today ?? null
       const dsToday = dsOn && fresh.deepseek ? dsUsd?.spentToday ?? null : null
-      const today = orToday + (dsToday ?? 0)
+      const dailyReady = (orToday !== null) && (!dsOn || !configuredDs || dsToday !== null)
+      const today = (orToday ?? 0) + (dsToday ?? 0)
       const day = utcDay(Date.now())
-      if (budget > 0 && today > budget && alerts.budgetFiredDate !== day) {
+      if (budget > 0 && dailyReady && today > budget && alerts.budgetFiredDate !== day) {
         next.budgetFiredDate = day
         if (settings.notifications) await notify({
           title: 'Daily API budget passed',
@@ -383,10 +387,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       const monthDs = settings.monthlyBudgetUsd > 0 && dsOn && fresh.deepseek ? dsUsd : null
       const dsMonth = monthDs?.stats.spentMonth ?? null
       const monthToDate = (orMonth?.tiles.monthToDate ?? 0) + (dsMonth ?? 0)
-      const orProj = orMonth ? orMonth.tiles.monthProjected ?? orMonth.tiles.monthToDate : 0
+      const orProj = orMonth ? orMonth.tiles.monthProjected ?? orMonth.tiles.monthToDate ?? 0 : 0
       const dsProj = monthDs ? monthDs.stats.projectedMonth ?? dsMonth ?? 0 : 0
       const projected = (orMonth?.tiles.monthProjected != null || monthDs?.stats.projectedMonth != null) ? orProj + dsProj : null
-      const overMonthly = (orMonth || dsMonth != null) && Math.max(monthToDate, projected ?? 0) > settings.monthlyBudgetUsd
+      const monthReady = (!orOn || !configuredOr || orMonth?.tiles.monthToDate != null)
+        && (!dsOn || !configuredDs || dsMonth != null)
+      const overMonthly = monthReady && (orMonth || dsMonth != null) && Math.max(monthToDate, projected ?? 0) > settings.monthlyBudgetUsd
       if (overMonthly) {
         const month = day.slice(0, 7)
         if (alerts.monthlyFiredMonth !== month) {
@@ -473,6 +479,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       keyRows: stored.keyRows,
       credits: cache.credits,
       snapshots: stored.snapshots,
+      observedAt: meta.lastRefreshAt,
       now: Date.now(),
       range,
       measure,

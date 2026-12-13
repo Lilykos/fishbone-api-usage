@@ -30,6 +30,7 @@ interface ReportInput {
   includeByok: boolean
   monthlyBudgetUsd?: number
   stale: Report['stale']
+  observedAt?: number | null
 }
 
 const BURN_DAYS = 7
@@ -289,7 +290,9 @@ export function keyMayHaveRecentActivity(k: KeyInfo, now: number): boolean {
 
 export function buildReport(input: ReportInput): Report {
   const { rows, keys, keyRows, credits, snapshots, now, range, measure, includeByok, stale } = input
+  const observedAt = input.observedAt ?? null
   const today = utcDay(now)
+  const todayAvailable = observedAt !== null && utcDay(observedAt) === today
   const yesterday = addDays(today, -1)
   const inc = includeByok
   const from = rangeStart(range, today)
@@ -304,7 +307,7 @@ export function buildReport(input: ReportInput): Report {
   const totals = scoped.totals
   const tiles: Omit<Tiles, 'monthToDate' | 'monthProjected' | 'periods'> = {
     spend: totals.cost,
-    today: todaySpend(keys, inc),
+    today: todayAvailable ? todaySpend(keys, inc) : null,
     tokensIn: totals.prompt,
     tokensOut: totals.completion,
     reasoning: totals.reasoning,
@@ -325,7 +328,7 @@ export function buildReport(input: ReportInput): Report {
       ? { date: d, total: day.measure, byModel: Object.fromEntries(day.byModel), mix: day.mix, partial: false }
       : { date: d, total: 0, byModel: {}, mix: emptyMix(), partial: false }
   })
-  if (measure === 'cost') {
+  if (measure === 'cost' && tiles.today !== null) {
     daily.push({ date: today, total: tiles.today, byModel: {}, mix: emptyMix(), partial: true })
   }
 
@@ -405,28 +408,30 @@ export function buildReport(input: ReportInput): Report {
 
   // This month so far (UTC calendar month) and where it lands at the recent daily rate.
   const monthFirst = monthStart(today)
-  let monthToDate = tiles.today
-  for (const [d, day] of history.byDate) if (d >= monthFirst) monthToDate += day.cost
+  let monthToDate: number | null = tiles.today
+  if (monthToDate !== null) for (const [d, day] of history.byDate) if (d >= monthFirst) monthToDate += day.cost
   const dayOfMonth = Number(today.slice(8, 10))
   const monthDays = daysInMonth(today)
   // Spend per period: today from key totals, then completed days from the shared window table. Neither
   // current key totals nor retained activity alone necessarily covers the lifetime of every key, so All is
   // a lower bound: the report's `all` policy is lifetime, not a start day (periodStart('all') is null).
-  const sinceStart = (from: string | null): number => {
+  const sinceStart = (from: string | null): number | null => {
+    if (tiles.today === null) return null
     let sum = tiles.today
     for (const [d, day] of history.byDate) if (from === null || d >= from) sum += day.cost
     return sum
   }
-  const periods = Object.fromEntries(PERIODS.map((p): [Range, number] => {
+  const periods = Object.fromEntries(PERIODS.map((p): [Range, number | null] => {
     if (p === 'today') return [p, tiles.today]
     if (p === 'month') return [p, monthToDate]
-    if (p === 'all') return [p, Math.max(keys.reduce((a, k) => a + k.usage + (inc ? k.byokUsage ?? 0 : 0), 0), history.totals.cost + tiles.today)]
+    if (p === 'all') return [p, Math.max(keys.reduce((a, k) => a + k.usage + (inc ? k.byokUsage ?? 0 : 0), 0), history.totals.cost + (tiles.today ?? 0))]
     return [p, sinceStart(periodStart(p, today))]
   })) as Tiles['periods']
-  const monthProjected = recentSpendPerDay === null ? null : monthToDate + recentSpendPerDay * (monthDays - dayOfMonth)
+  const monthProjected = recentSpendPerDay === null || monthToDate === null ? null : monthToDate + recentSpendPerDay * (monthDays - dayOfMonth)
 
   return {
     generatedAt: now,
+    observedAt,
     range,
     measure,
     balance,
@@ -437,10 +442,11 @@ export function buildReport(input: ReportInput): Report {
     models,
     keys: keys.map((k): ReportKey => {
       // Each range counts today too, from the key's own daily total, like the period figures.
-      const keyToday = k.usageDaily + (inc ? k.byokUsageDaily ?? 0 : 0)
+      const keyToday = todayAvailable ? k.usageDaily + (inc ? k.byokUsageDaily ?? 0 : 0) : null
       const spendIn = (rg: Range): number | null => {
         if (rg === 'all') return k.usage + (inc ? k.byokUsage ?? 0 : 0)
         if (rg === 'today') return keyToday
+        if (keyToday === null) return null
         if (keyRows[k.hash]) return filterRows(keyRows[k.hash], rg, now).reduce((s, r) => s + rowCost(r, inc), keyToday)
         return keyMayHaveRecentActivity(k, now) ? null : keyToday
       }

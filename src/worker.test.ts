@@ -155,6 +155,76 @@ test('a failed refresh keeps the cached report and marks it stale', async () => 
   assert.ok(report.stale?.error.includes('rejected this key'), JSON.stringify(report.stale))
 })
 
+test('a failed first refresh has no observation and never reports zero spend', async () => {
+  const original = Date.now
+  Date.now = () => Date.parse('2026-11-30T23:59:00Z')
+  try {
+    const worker = await mountWorker(main, { host: mockHost({ secrets: { mgmtKey: MGMT } }) })
+    const failed = await withFetch(fakeFetch({ fail: true }), () => worker.request('refresh'))
+    assert.equal((failed as { ok: boolean }).ok, false)
+    assert.equal(await worker.request('report.get', QUERY), null)
+    assert.equal(((await worker.request('status.get')) as Status).accountObservedAt.openrouter, null)
+    await withFetch(fakeFetch(), () => worker.request('refresh'))
+    const report = (await worker.request('report.get', QUERY)) as Report
+    assert.equal(report.observedAt, Date.now())
+    assert.notEqual(report.tiles.today, null)
+  } finally { Date.now = original }
+})
+
+test('a fresh DeepSeek read cannot make yesterday’s OpenRouter counter current', async () => {
+  const original = Date.now
+  let now = Date.parse('2026-11-30T23:59:00Z')
+  Date.now = () => now
+  try {
+    const { worker } = await connected({ lowBalanceUsd: 0 })
+    await withFetch(withDeepSeek({ total: '10.00' }), () => worker.request('deepseek.save', { apiKey: DS }))
+    now = Date.parse('2026-12-01T00:01:00Z')
+    await withFetch(withDeepSeek({ total: '9.00' }), () => worker.request('deepseek.test'))
+    const status = (await worker.request('status.get')) as Status
+    assert.equal(status.accountObservedAt.openrouter, Date.parse('2026-11-30T23:59:00Z'))
+    assert.equal(status.accountObservedAt.deepseek, now)
+    const report = (await worker.request('report.get', QUERY)) as Report
+    assert.equal(report.generatedAt, now)
+    assert.equal(report.observedAt, Date.parse('2026-11-30T23:59:00Z'))
+    assert.equal(report.tiles.today, null)
+    const month = (await worker.request('report.get', { range: 'month', measure: 'cost' })) as Report
+    assert.equal(month.observedAt, report.observedAt, 'changing ranges cannot make the OpenRouter observation newer')
+    assert.equal(month.tiles.periods.month, null)
+  } finally { Date.now = original }
+})
+
+test('a failed refresh across UTC month rollover cannot reuse yesterday spend or alert; recovery refreshes today', async () => {
+  const original = Date.now
+  let now = Date.parse('2026-11-30T23:59:00Z')
+  Date.now = () => now
+  try {
+    const { host, worker } = await connected({ lowBalanceUsd: 0, dailyBudgetUsd: 0.5 })
+    await worker.request('settings.set', { dailyBudgetUsd: 0.001, monthlyBudgetUsd: 0.001 })
+    now = Date.parse('2026-12-01T00:01:00Z')
+    const failed = await withFetch(fakeFetch({ fail: true }), () => worker.request('refresh'))
+    assert.equal((failed as { ok: boolean }).ok, false)
+    let report = (await worker.request('report.get', { range: '7d', measure: 'cost' })) as Report
+    assert.equal(report.observedAt, Date.parse('2026-11-30T23:59:00Z'))
+    assert.equal(report.tiles.today, null)
+    assert.equal(report.tiles.monthToDate, null)
+    assert.ok(report.daily.some((d) => d.date === '2026-11-30' && !d.partial), 'completed November history remains')
+    assert.ok(report.daily.every((d) => d.date !== '2026-12-01'), 'yesterday’s daily counter is not relabeled as December 1')
+    const csv = await worker.request('export.csv', { range: '7d', kind: 'daily' }) as { data: string }
+    assert.ok(csv.data.includes('"2026-11-30"'))
+    assert.ok(!csv.data.includes(',"true","2026-12-01",'), 'the CSV has no current-day data row')
+    const budgetAlerts = () => host.callsOf('notifications.show').filter((n) => String((n as { title: string }).title).includes('Daily API budget passed'))
+    const monthlyAlerts = () => host.callsOf('notifications.show').filter((n) => String((n as { title: string }).title).includes('Monthly API budget warning'))
+    assert.equal(budgetAlerts().length, 0, 'cached yesterday spend cannot trigger a new day alert')
+    assert.equal(monthlyAlerts().length, 0, 'a failed first refresh in the new month cannot alert from the previous month')
+    await withFetch(fakeFetch(), () => worker.request('refresh'))
+    report = (await worker.request('report.get', { range: '7d', measure: 'cost' })) as Report
+    assert.equal(report.observedAt, now)
+    assert.ok(report.tiles.today !== null && report.tiles.today >= 0)
+    assert.equal(budgetAlerts().length, 1, 'a fresh current-day counter can trigger the daily alert')
+    assert.equal(monthlyAlerts().length, 1, 'a fresh current-month counter can trigger the monthly alert')
+  } finally { Date.now = original }
+})
+
 test('settings.set clamps values, persists them, and settings.get reads them back', async () => {
   const worker = await mountWorker(main, { host: mockHost() })
   const out = (await worker.request('settings.set', {
@@ -271,11 +341,11 @@ test('BYOK daily totals reach the report and the daily budget alert', async () =
   const { host, worker } = await connected({ dailyBudgetUsd: 2, includeByok: true })
   await withFetch(fakeFetch({ byokDaily: 3 }), () => worker.request('refresh'))
   const on = (await worker.request('report.get', QUERY)) as Report
-  assert.ok(on.tiles.today >= 3)
+  assert.ok(on.tiles.today! >= 3)
   assert.equal(host.callsOf('notifications.show').filter((n) => (n as { title: string }).title.toLowerCase().includes('daily api budget')).length, 1)
   await worker.request('settings.set', { includeByok: false })
   const off = (await worker.request('report.get', QUERY)) as Report
-  assert.ok(Math.abs(on.tiles.today - off.tiles.today - 3) < 1e-9)
+  assert.ok(Math.abs(on.tiles.today! - off.tiles.today! - 3) < 1e-9)
 })
 
 test('CSV export follows the requested range and BYOK setting and contains no management key', async () => {
@@ -313,8 +383,8 @@ test('monthly budget alerts on projection, deduplicates, recovers and respects n
     const refresh = () => withFetch(fakeFetch(), () => worker.request('refresh'))
     const alerts = () => host.callsOf('notifications.show').filter((c) => (c as { title: string }).title.toLowerCase().includes('monthly api budget'))
     const r = await worker.request('report.get', QUERY) as Report
-    const limit = (r.tiles.monthToDate + r.tiles.monthProjected!) / 2
-    assert.ok(r.tiles.monthToDate < limit && r.tiles.monthProjected! > limit)
+    const limit = (r.tiles.monthToDate! + r.tiles.monthProjected!) / 2
+    assert.ok(r.tiles.monthToDate! < limit && r.tiles.monthProjected! > limit)
     await worker.request('settings.set', { monthlyBudgetUsd: limit || 0.001 })
     await refresh()
     assert.equal(alerts().length, 1)
@@ -890,7 +960,7 @@ test('on start, a DeepSeek-only account is read without waiting for the timer', 
 
 test('the daily budget counts both accounts: DeepSeek spend can tip it over', async () => {
   const { host, worker } = await connected({ lowBalanceUsd: 0 })
-  const today = ((await worker.request('report.get', QUERY)) as Report).tiles.today
+  const today = ((await worker.request('report.get', QUERY)) as Report).tiles.today!
   await worker.request('settings.set', { dailyBudgetUsd: Math.round((today + 1) * 100) / 100 })
   const budgetAlerts = () => host.callsOf('notifications.show').filter((c) => String((c as { title: string }).title).includes('budget'))
   const ds = { total: '12.50' }
@@ -913,7 +983,7 @@ test('combined monthly budget alerts are evaluated once per completed provider c
 
   const or = await worker.request('report.get', QUERY) as Report
   const ds = (await worker.request('deepseek.get')) as DeepSeekView
-  const orMonth = Math.max(or.tiles.monthToDate, or.tiles.monthProjected ?? 0)
+  const orMonth = Math.max(or.tiles.monthToDate!, or.tiles.monthProjected ?? 0)
   const dsMonth = Math.max(ds.balances[0].stats.spentMonth ?? 0, ds.balances[0].stats.projectedMonth ?? 0)
   assert.ok(orMonth > 0 && dsMonth > 0)
   assert.ok(orMonth < orMonth + dsMonth && dsMonth < orMonth + dsMonth)

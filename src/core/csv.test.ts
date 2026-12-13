@@ -5,7 +5,7 @@ import { reportCsv } from './csv'
 const report = () => buildReport({
   rows: [{ date: '2026-11-09', model: '=HYPERLINK("hostile")', endpoint: 'e', usage: 2, byokUsage: 3, requests: 4, prompt: 100, completion: 20, cached: 10, reasoning: 2 }],
   keys: normalizeKeys([{ hash: 'never-export-this-hash', name: '\t@hostile,"key"\nnext line', usage: 5, usage_daily: 1, last_used_at: '2026-11-09T12:00:00Z' }]),
-  keyRows: {}, credits: { totalCredits: 20, totalUsage: 5 }, snapshots: [], now: Date.parse('2026-11-10T12:00:00Z'),
+  keyRows: {}, credits: { totalCredits: 20, totalUsage: 5 }, snapshots: [], now: Date.parse('2026-11-10T12:00:00Z'), observedAt: Date.parse('2026-11-10T12:00:00Z'),
   range: '7d', measure: 'cost', includeByok: true, stale: null,
 })
 
@@ -19,6 +19,18 @@ test('daily CSV contains UTC bounds, selected BYOK basis and approximate today',
   assert.ok(out.data.includes('"2026-11-04","2026-11-10","true"'))
   assert.ok(reportCsv(report(), 'models', true).data.includes('"2026-11-04","2026-11-09","true"'))
   assert.ok(out.data.endsWith('\r\n'))
+})
+
+test('stale daily counters do not become a Today CSV row', () => {
+  const r = report()
+  r.observedAt = Date.parse('2026-11-09T23:59:00Z')
+  r.tiles.today = null
+  r.tiles.monthToDate = null
+  r.tiles.periods.today = null
+  r.tiles.periods['7d'] = null
+  const out = reportCsv(r, 'daily', true).data
+  assert.ok(out.includes('"2026-11-09","5","false"'))
+  assert.ok(!out.includes('"2026-11-10","1","true"'))
 })
 
 test('CSV escapes commas, quotes and newlines and neutralizes spreadsheet formulas', () => {

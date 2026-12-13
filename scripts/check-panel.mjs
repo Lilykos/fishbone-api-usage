@@ -126,10 +126,14 @@ const views = [
   ['Overview is harness-only: DeepSeek alone', 'dark,ds-only', ['Overview', 'Balance', 'Every coding harness is switched off']],
   ['Overview, monthly budget on one account', 'dark,budget', ['Monthly budget', 'Budget $25.00', 'over budget']],
   ['Overview, monthly budget across accounts', 'dark,deepseek,budget', ['Monthly budget', 'Budget $25.00', 'pace ~', 'accounts only']],
+  ['A non-USD DeepSeek balance does not hide the USD account budget total', 'dark,deepseek,cny,budget', ['Monthly budget', 'so far this month', 'Budget $25.00']],
   ['key warnings on Overview', 'dark', ['expires', 'has used 94% of its']],
   ['OpenRouter page', 'dark,tab=openrouter', ['Spend period', 'Balance and spend', 'from OpenRouter', 'Credits a day', 'Spend', 'pace ~', 'Models', 'Token mix', 'cache hit', 'Activity', 'API keys'], { period: 'month' }],
   ['OpenRouter page, light', 'light,tab=openrouter', ['Token mix', 'Activity', 'API keys'], { period: '30d' }],
   ['OpenRouter on Today: one figure, no one-bar chart, and models wait for the day to end', 'dark,tab=openrouter', ['Spend period', 'so far, UTC day', 'after the day ends', 'API keys · today']],
+  ['OpenRouter alone with yesterday-only daily data marks Today unavailable and refreshes it', 'dark,stale-day,refresh-check,tab=openrouter', ['has not been read today', 'Today’s spend unavailable', 'Automatic refresh requested: 1', 'API keys']],
+  ['A stale OpenRouter account refreshes even while connected DeepSeek is fresh', 'dark,deepseek,stale-day,refresh-check,tab=openrouter', ['has not been read today', 'Today’s spend unavailable', 'Automatic refresh requested: 1', 'OpenRouter', 'DeepSeek']],
+  ['DeepSeek alone with an old reading stays visibly offline and refreshes it', 'dark,ds-only,ds-stale,refresh-check,tab=deepseek', ['DeepSeek', 'offline', 'Try again', 'Automatic refresh requested: 1']],
   ['comparison', 'dark,tab=openrouter', ['prior 6 days'], { period: '7d' }],
   ['comparison needs history', 'dark,new,tab=openrouter', ['No spend recorded yet'], { period: '7d' }],
   ['tokens measure', 'dark,tab=openrouter', ['Tokens', 'cache hit', 'tokens in total', 'full days'], { measure: 'tokens', period: '30d' }],
@@ -395,7 +399,10 @@ try {
     check('Escape leaves Settings for the tab it came from, focus back on ⋯', !$('[data-act="back"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && document.activeElement.dataset.act === 'menu');
     await openSettings(); await click('[data-act="back"]');
     check('Back does the same', !$('[data-act="back"]') && !!$('[role="tablist"]'));
-    check('the footer says when the data was read', /Updated (just now|\\d+ min ago)/.test($('.p-foot').innerText));
+    check('the footer gives each connected account its own read time', /(OpenRouter|DeepSeek) (just now|\\d+ min ago|\\d+ h ago|yesterday|\\d+ d ago)/.test($('.p-foot').innerText));
+  `))
+  report(drive('dark,deepseek,hide-deepseek', `
+    check('a hidden DeepSeek account never appears in the footer', !$('.p-foot').innerText.includes('DeepSeek'));
   `))
   // The OpenRouter tab: range, measure, models, background refreshes, and Settings forms surviving refreshes.
   report(drive('dark,tab=openrouter', `
@@ -548,7 +555,7 @@ try {
     await wait(600);
     check('Overview is harness-only, even with only DeepSeek connected, and is not a skeleton', /Every coding harness is switched off/.test(txt()) && !!$('[role="tab"][data-val="balance"]') && !$('.skel') && !$('.later'));
     check('there is no account spend headline without harness data', !$('.hd-headline') || !/^(Spent|Harness spend)/.test($('.hd-headline').textContent));
-    check('the footer has a time (from the DeepSeek reading)', /Updated/.test($('.p-foot').innerText));
+    check('the footer has a time from the DeepSeek reading', /DeepSeek (just now|\\d+ min ago|\\d+ h ago|yesterday|\\d+ d ago)/.test($('.p-foot').innerText));
     await click('[data-act="menu"]');
     check('the menu offers Settings and Top up DeepSeek, nothing OpenRouter-only', /Settings/.test($('.menu').innerText) && /Top up DeepSeek/.test($('.menu').innerText) && !/OpenRouter/.test($('.menu').innerText) && !$('.menu [data-act="export"]'));
     await click('[data-act="menu"]');

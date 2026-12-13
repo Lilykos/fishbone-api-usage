@@ -32,19 +32,23 @@ const row = (over: Partial<DayRow> = {}): DayRow => ({
   ...over,
 })
 
-const baseInput = (over: Partial<Parameters<typeof buildReport>[0]> = {}) => ({
-  rows,
-  keys,
-  keyRows: {} as Record<string, DayRow[]>,
-  credits,
-  snapshots,
-  now: NOW,
-  range: 'all' as const,
-  measure: 'cost' as const,
-  includeByok: false,
-  stale: null,
-  ...over,
-})
+const baseInput = (over: Partial<Parameters<typeof buildReport>[0]> = {}) => {
+  const now = over.now ?? NOW
+  return {
+    rows,
+    keys,
+    keyRows: {} as Record<string, DayRow[]>,
+    credits,
+    snapshots,
+    now,
+    observedAt: over.observedAt ?? now,
+    range: 'all' as const,
+    measure: 'cost' as const,
+    includeByok: false,
+    stale: null,
+    ...over,
+  }
+}
 
 test('normalizeActivity maps API fields to DayRow', () => {
   const r = rows[0]
@@ -177,6 +181,20 @@ test('partial today bar only for cost measure', () => {
   assert.ok(tokens.daily.every((b) => b.date !== TODAY))
 })
 
+test('a stale daily observation is unavailable while completed-day history remains', () => {
+  const yesterday = Date.parse('2026-11-09T12:00:00Z')
+  const report = buildReport(baseInput({ observedAt: yesterday, range: '7d', keys: [kinfo({ usageDaily: 3 })] }))
+  assert.equal(report.observedAt, yesterday)
+  assert.equal(report.tiles.today, null)
+  assert.equal(report.tiles.monthToDate, null)
+  assert.equal(report.tiles.periods.today, null)
+  assert.equal(report.tiles.periods['7d'], null)
+  assert.ok(report.tiles.periods.all !== null)
+  assert.ok(report.daily.every((day) => day.date !== TODAY))
+  assert.ok(report.daily.some((day) => day.date === '2026-11-09'))
+  assert.equal(report.keys[0].spendByRange.today, null)
+})
+
 test('ranked lists sort by cost desc and costPerMTok is null without tokens', () => {
   const report = buildReport(baseInput({ range: '30d' }))
   assert.ok(report.models.length > 1)
@@ -247,7 +265,7 @@ test('every range draws the same days its period figure adds up, today included'
   for (const range of ['today', '7d', '30d', 'month', 'all'] as const) {
     const r = buildReport(baseInput({ rows: data, keys: keysToday, range }))
     const drawn = r.daily.reduce((a, d) => a + d.total, 0)
-    assert.ok(Math.abs(drawn - r.tiles.periods[range]) < 1e-9, `${range}: bars ${drawn} vs figure ${r.tiles.periods[range]}`)
+    assert.ok(Math.abs(drawn - r.tiles.periods[range]!) < 1e-9, `${range}: bars ${drawn} vs figure ${r.tiles.periods[range]}`)
     assert.equal(r.daily.at(-1)!.date, TODAY)
   }
   assert.deepEqual(buildReport(baseInput({ rows: data, range: 'today' })).daily.map((d) => d.date), [TODAY])
@@ -327,7 +345,7 @@ test('this month: completed days of the month plus today, projected at the recen
     row({ date: '2026-11-09', usage: 2 }), // inside the 7-day burn window: burn = 2 / 7
   ]
   const { tiles } = buildReport(baseInput({ rows: data, keys: [kinfo({ usageDaily: 0.5 })], range: '7d' }))
-  assert.ok(Math.abs(tiles.monthToDate - 3.5) < 1e-9) // 1 + 2 + today's 0.5
+  assert.ok(Math.abs(tiles.monthToDate! - 3.5) < 1e-9) // 1 + 2 + today's 0.5
   // 10 Nov of a 30-day month: 20 days left at 2/7 a day
   assert.ok(Math.abs(tiles.monthProjected! - (3.5 + (2 / 7) * 20)) < 1e-9)
 })
@@ -355,7 +373,7 @@ test('all-time spend includes retained activity when current key totals are lowe
   const rows = [row({ date: '2026-11-09', usage: 5 }), row({ date: '2026-10-01', usage: 3 })]
   const report = buildReport(baseInput({ rows, keys }))
   assert.equal(report.tiles.periods.all, 8.5)
-  assert.ok(report.tiles.periods.all >= report.tiles.periods['30d'])
+  assert.ok(report.tiles.periods.all! >= report.tiles.periods['30d']!)
 })
 
 test('this month ignores the selected range', () => {
