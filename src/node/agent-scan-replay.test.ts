@@ -2543,43 +2543,45 @@ test('Claude progress checkpoints keep dedupe hashes across copied transcripts a
     const first = join(h.paths.claude, 'a.jsonl')
     writeFileSync(first, JSON.stringify(claudeLine({ id: 'same', at: '2026-12-05T08:00:00Z', input: 1_000_000 })) + '\n')
     const st = emptyState()
-    let checkpoint: AgentState | null = null
+    const saved: { checkpoint: AgentState | null } = { checkpoint: null }
     await scanAgents(st, {
       now: NOW,
       roots: h.roots,
       kinds: ['claude'],
       onProgress: () => {
         // report(true) calls this after the aggregate and cursor are committed, before scan-end finalization.
-        if (!checkpoint && st.days.claude['2026-12-05']?.['claude-sonnet-5-5']?.n) checkpoint = unpackState(packState(st))
+        if (!saved.checkpoint && st.days.claude['2026-12-05']?.['claude-sonnet-5-5']?.n) saved.checkpoint = unpackState(packState(st))
       },
     })
-    assert.ok(checkpoint, 'the synthetic checkpoint must capture the counted message before normal finalization')
+    assert.ok(saved.checkpoint, 'the synthetic checkpoint must capture the counted message before normal finalization')
+    const checkpoint = saved.checkpoint!
 
     const copied = join(h.paths.claude, 'b.jsonl')
     writeFileSync(copied, JSON.stringify(claudeLine({ id: 'same', at: '2026-12-05T08:00:00Z', input: 1_000_000 })) + '\n')
-    await scanAgents(checkpoint!, { now: NOW, roots: h.roots, kinds: ['claude'] })
-    assert.equal(agentView(checkpoint!, 'claude', NOW).all.cost, 2, 'the original copied-message fixture stays at $2 after restart')
-    assert.equal(checkpoint!.days.claude['2026-12-05']['claude-sonnet-5-5'].n, 1)
+    await scanAgents(checkpoint, { now: NOW, roots: h.roots, kinds: ['claude'] })
+    assert.equal(agentView(checkpoint, 'claude', NOW).all.cost, 2, 'the original copied-message fixture stays at $2 after restart')
+    assert.equal(checkpoint.days.claude['2026-12-05']['claude-sonnet-5-5'].n, 1)
 
     writeFileSync(copied, JSON.stringify(claudeLine({ id: 'same', at: '2026-12-05T08:00:00Z', input: 1_000_000 })) + '\n' + JSON.stringify(claudeLine({ id: 'new-1', at: '2026-12-05T09:00:00Z', input: 1_000_000 })) + '\n')
-    let secondCheckpoint: AgentState | null = null
-    await scanAgents(checkpoint!, {
+    const secondSaved: { checkpoint: AgentState | null } = { checkpoint: null }
+    await scanAgents(checkpoint, {
       now: NOW,
       roots: h.roots,
       kinds: ['claude'],
       onProgress: () => {
-        if (checkpoint!.days.claude['2026-12-05']?.['claude-sonnet-5-5']?.n === 2) secondCheckpoint = unpackState(packState(checkpoint!))
+        if (checkpoint.days.claude['2026-12-05']?.['claude-sonnet-5-5']?.n === 2) secondSaved.checkpoint = unpackState(packState(checkpoint))
       },
     })
-    assert.equal(agentView(checkpoint!, 'claude', NOW).all.cost, 4, 'the copied message is skipped and the new message counts once')
-    assert.equal(checkpoint!.days.claude['2026-12-05']['claude-sonnet-5-5'].n, 2)
-    assert.ok(secondCheckpoint, 'the second restart must use a checkpoint before scan completion')
+    assert.equal(agentView(checkpoint, 'claude', NOW).all.cost, 4, 'the copied message is skipped and the new message counts once')
+    assert.equal(checkpoint.days.claude['2026-12-05']['claude-sonnet-5-5'].n, 2)
+    assert.ok(secondSaved.checkpoint, 'the second restart must use a checkpoint before scan completion')
+    const secondCheckpoint = secondSaved.checkpoint!
 
     writeFileSync(join(h.paths.claude, 'c.jsonl'), JSON.stringify(claudeLine({ id: 'new-1', at: '2026-12-05T09:00:00Z', input: 1_000_000 })) + '\n' + JSON.stringify(claudeLine({ id: 'new-2', at: '2026-12-05T10:00:00Z', input: 1_000_000 })) + '\n')
-    await scanAgents(secondCheckpoint!, { now: NOW, roots: h.roots, kinds: ['claude'] })
-    assert.equal(JSON.stringify({ spend: agentView(secondCheckpoint!, 'claude', NOW).all, day: secondCheckpoint!.days.claude['2026-12-05'] }), uninterrupted)
-    assert.equal(agentView(secondCheckpoint!, 'claude', NOW).all.cost, 6)
-    assert.equal(secondCheckpoint!.days.claude['2026-12-05']['claude-sonnet-5-5'].n, 3)
+    await scanAgents(secondCheckpoint, { now: NOW, roots: h.roots, kinds: ['claude'] })
+    assert.equal(JSON.stringify({ spend: agentView(secondCheckpoint, 'claude', NOW).all, day: secondCheckpoint.days.claude['2026-12-05'] }), uninterrupted)
+    assert.equal(agentView(secondCheckpoint, 'claude', NOW).all.cost, 6)
+    assert.equal(secondCheckpoint.days.claude['2026-12-05']['claude-sonnet-5-5'].n, 3)
   })
 })
 
@@ -2587,21 +2589,22 @@ test('a disabled Claude agent cannot be restored from an in-flight progress chec
   await withHome(async (h) => {
     writeFileSync(join(h.paths.claude, 's1.jsonl'), JSON.stringify(claudeLine({ id: 'off', at: '2026-12-05T08:00:00Z', input: 1_000_000 })) + '\n')
     const st = emptyState()
-    let checkpoint: AgentState | null = null
+    const saved: { checkpoint: AgentState | null } = { checkpoint: null }
     await scanAgents(st, {
       now: NOW,
       roots: h.roots,
       kinds: ['claude'],
       onProgress: () => {
-        if (!checkpoint && st.days.claude['2026-12-05']?.['claude-sonnet-5-5']?.n) {
+        if (!saved.checkpoint && st.days.claude['2026-12-05']?.['claude-sonnet-5-5']?.n) {
           forgetAgent(st, 'claude')
-          checkpoint = unpackState(packState(st))
+          saved.checkpoint = unpackState(packState(st))
         }
       },
     })
-    assert.ok(checkpoint)
-    assert.deepEqual(checkpoint!.days.claude, {})
-    assert.equal(Object.values(checkpoint!.files).some((file) => file.k === 'claude'), false)
+    assert.ok(saved.checkpoint)
+    const checkpoint = saved.checkpoint!
+    assert.deepEqual(checkpoint.days.claude, {})
+    assert.equal(Object.values(checkpoint.files).some((file) => file.k === 'claude'), false)
   })
 })
 
