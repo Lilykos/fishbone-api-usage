@@ -5,7 +5,7 @@ import { after } from 'node:test'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { AsyncLocalStorage } from 'node:async_hooks'
 // @ts-ignore node typings are not shipped with Orca's test kit
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { tmpdir } from 'node:os'
 // @ts-ignore node typings are not shipped with Orca's test kit
@@ -478,18 +478,118 @@ test('a notification that fails does not turn a good refresh into a failed one',
 
 const DS = 'sk-deepseek-test-key-1234'
 // OpenRouter from the fixtures, plus DeepSeek's balance endpoint with a settable total.
-function withDeepSeek(state: { total: string; status?: number; calls?: number }): typeof fetch {
+function withDeepSeek(state: { total: string; status?: number; calls?: number; gate?: Promise<void> }): typeof fetch {
   const or = fakeFetch()
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
     if (url.host === 'api.deepseek.com') {
       state.calls = (state.calls ?? 0) + 1
+      if (state.gate) await state.gate
       if (state.status) return jsonResponse({}, state.status)
       return jsonResponse({ is_available: true, balance_infos: [{ currency: 'USD', total_balance: state.total, granted_balance: '0.00', topped_up_balance: state.total }] })
     }
     return or(input, init)
   }) as typeof fetch
 }
+
+test('DeepSeek saves and alerts while OpenRouter activity is stalled', async () => {
+  const { host, worker } = await connected({ lowBalanceUsd: 10 })
+  await withFetch(withDeepSeek({ total: '12.50' }), () => worker.request('deepseek.save', { apiKey: DS }))
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const openRouter = fakeFetch({ gate })
+  const deepSeek = withDeepSeek({ total: '8.25' })
+  const fetchWithStalledOpenRouter: typeof fetch = ((input, init) => {
+    const url = new URL(String(input))
+    return url.host === 'api.deepseek.com'
+      ? deepSeek(input, init)
+      : openRouter(input, init)
+  }) as typeof fetch
+  const pending = withFetch(fetchWithStalledOpenRouter, () => worker.request('refresh'))
+  let observed = 0
+  try {
+    for (let i = 0; i < 100; i++) {
+      observed = ((await worker.request('deepseek.get')) as DeepSeekView).balances[0].total
+      if (observed === 8.25) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.equal(observed, 8.25)
+    assert.ok(host.callsOf('notifications.show').some((call) => String((call as { title: string }).title).includes('DeepSeek balance low')))
+  } finally {
+    release()
+  }
+  const result = await pending as { ok: boolean; accounts?: { deepseek: { ok: boolean } } }
+  assert.equal(result.ok, true)
+  assert.equal(result.accounts?.deepseek.ok, true)
+})
+
+test('OpenRouter saves while the DeepSeek balance is stalled', async () => {
+  const { worker } = await connected({ lowBalanceUsd: 0 })
+  await withFetch(withDeepSeek({ total: '12.50' }), () => worker.request('deepseek.save', { apiKey: DS }))
+  const before = (await worker.request('report.get', QUERY)) as Report
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const openRouter = fakeFetch({ activityScale: 3 })
+  const deepSeek = withDeepSeek({ total: '8.25', gate })
+  const fetchWithStalledDeepSeek: typeof fetch = ((input, init) =>
+    new URL(String(input)).host === 'api.deepseek.com' ? deepSeek(input, init) : openRouter(input, init)) as typeof fetch
+  const pending = withFetch(fetchWithStalledDeepSeek, () => worker.request('refresh'))
+  let spend = before.tiles.spend
+  try {
+    for (let i = 0; i < 100; i++) {
+      spend = ((await worker.request('report.get', QUERY)) as Report).tiles.spend
+      if (spend > before.tiles.spend) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.ok(spend > before.tiles.spend)
+  } finally {
+    release()
+  }
+  const result = await pending as { ok: boolean; accounts?: { openrouter: { ok: boolean } } }
+  assert.equal(result.ok, true)
+  assert.equal(result.accounts?.openrouter.ok, true)
+})
+
+test('a provider storage failure preserves its last good state while its sibling saves', async () => {
+  const { worker } = await connected({ lowBalanceUsd: 0 })
+  await withFetch(withDeepSeek({ total: '12.50' }), () => worker.request('deepseek.save', { apiKey: DS }))
+  const blockAccountFile = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
+    const file = join(resolveStateDir(), name)
+    const backup = `${file}.test-backup`
+    renameSync(file, backup)
+    mkdirSync(file)
+    try {
+      return await run()
+    } finally {
+      rmdirSync(file)
+      renameSync(backup, file)
+    }
+  }
+
+  const openRouterFailure = await blockAccountFile(OPENROUTER_STATE_FILE, () =>
+    withFetch(withDeepSeek({ total: '10.00' }), () => worker.request('refresh')),
+  ) as { ok: boolean; accounts?: { openrouter: { ok: boolean; error?: string }; deepseek: { ok: boolean } } }
+  assert.equal(openRouterFailure.ok, true)
+  assert.equal(openRouterFailure.accounts?.openrouter.ok, false)
+  assert.ok(openRouterFailure.accounts?.openrouter.error?.includes("Couldn't save OpenRouter data"))
+  assert.equal(((await worker.request('deepseek.get')) as DeepSeekView).balances[0].total, 10)
+  assert.equal((await worker.request('report.get', QUERY) as Report).stale?.error.includes("Couldn't save OpenRouter data"), true)
+
+  const deepSeekFailure = await blockAccountFile(DEEPSEEK_STATE_FILE, () => {
+    const openRouter = fakeFetch({ activityScale: 2 })
+    const deepSeek = withDeepSeek({ total: '8.00' })
+    const both: typeof fetch = ((input, init) =>
+      new URL(String(input)).host === 'api.deepseek.com' ? deepSeek(input, init) : openRouter(input, init)) as typeof fetch
+    return withFetch(both, () => worker.request('refresh'))
+  }) as { ok: boolean; accounts?: { openrouter: { ok: boolean }; deepseek: { ok: boolean; error?: string } } }
+  assert.equal(deepSeekFailure.ok, true)
+  assert.equal(deepSeekFailure.accounts?.openrouter.ok, true)
+  assert.equal(deepSeekFailure.accounts?.deepseek.ok, false)
+  assert.ok(deepSeekFailure.accounts?.deepseek.error?.includes("Couldn't save DeepSeek data"))
+  const view = (await worker.request('deepseek.get')) as DeepSeekView
+  assert.equal(view.balances[0].total, 10)
+  assert.ok(view.error?.includes("Couldn't save DeepSeek data"))
+})
 
 test('DeepSeek stays hidden until a key is saved', async () => {
   const { worker } = await connected()
@@ -830,6 +930,31 @@ test('the daily budget counts both accounts: DeepSeek spend can tip it over', as
   await later(2, () => withFetch(withDeepSeek(ds), () => worker.request('refresh')))
   assert.equal(budgetAlerts().length, 1, 'with DeepSeek\'s $2.50 it is over')
   assert.ok(String((budgetAlerts()[0] as { body: string }).body).includes('DeepSeek'), 'the alert says DeepSeek is counted')
+})
+
+test('combined monthly budget alerts are evaluated once per completed provider cycle', async () => {
+  const { host, worker } = await connected({ lowBalanceUsd: 0 })
+  let balance = '100.00'
+  const fetchBoth = () => withFetch(withDeepSeek({ get total() { return balance } }), () => worker.request('refresh'))
+  await withFetch(withDeepSeek({ total: balance }), () => worker.request('deepseek.save', { apiKey: DS }))
+  balance = '90.00'
+  await fetchBoth()
+
+  const or = await worker.request('report.get', QUERY) as Report
+  const ds = (await worker.request('deepseek.get')) as DeepSeekView
+  const orMonth = Math.max(or.tiles.monthToDate, or.tiles.monthProjected ?? 0)
+  const dsMonth = Math.max(ds.balances[0].stats.spentMonth ?? 0, ds.balances[0].stats.projectedMonth ?? 0)
+  assert.ok(orMonth > 0 && dsMonth > 0)
+  assert.ok(orMonth < orMonth + dsMonth && dsMonth < orMonth + dsMonth)
+  const budget = (Math.max(orMonth, dsMonth) + orMonth + dsMonth) / 2
+  assert.ok(orMonth < budget && dsMonth < budget && orMonth + dsMonth > budget)
+  await worker.request('settings.set', { monthlyBudgetUsd: budget })
+
+  const alerts = () => host.callsOf('notifications.show').filter((c) => String((c as { title: string }).title).includes('Monthly API budget warning'))
+  await fetchBoth()
+  assert.equal(alerts().length, 1)
+  await fetchBoth()
+  assert.equal(alerts().length, 1, 'the monthly fired marker survives the next partial provider publication')
 })
 
 test('banner style is a real setting: quiet by default, coloured on request, anything else ignored', async () => {

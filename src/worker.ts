@@ -1,7 +1,7 @@
 // The plugin's worker: owns the API keys, the network, the cache and the alerts. The panel only
 // asks it for finished reports (src/protocol.ts) and never sees a key.
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { AgentsView, DayRow, DeepSeekView, ExportKind, KeyInfo, Measure, Range, Report, Settings, Status } from './protocol'
+import type { AccountRefreshResult, AgentsView, DayRow, DeepSeekView, ExportKind, KeyInfo, Measure, Range, RefreshResult, Report, Settings, Status } from './protocol'
 import { BANNER_COLORS, BANNER_STYLES, EXPORT_KINDS, MEASURES } from './protocol'
 import { OpenRouterError, createClient, getActivity, getCredits, getKeyActivity, getKeyMeta, listKeys } from './core/openrouter'
 import { buildReport, isRange, keyMayHaveRecentActivity, normalizeActivity, normalizeKeys, todaySpend } from './core/report'
@@ -84,8 +84,6 @@ interface Alerts {
   /** The DeepSeek balance is below the low-balance alert, or used up; re-armed once it is back above. */
   dsLowFired?: boolean
 }
-
-type RefreshResult = { ok: true } | { ok: false; error: string }
 
 const EMPTY_CACHE: Cache = { credits: null, keys: [] }
 const EMPTY_META: Meta = { lastRefreshAt: null, lastError: null, errorSince: null }
@@ -331,18 +329,21 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // One notification per threshold crossing, not one per poll. The DeepSeek view is read once here and
   // handed to the low-balance check that follows, since both alerts look at the same balance numbers.
-  async function checkAlerts(): Promise<{ settings: Settings; ds: DeepSeekView | null }> {
+  async function checkAlerts(
+    fresh: { openrouter: boolean; deepseek: boolean },
+    scope: 'provider' | 'shared',
+  ): Promise<{ settings: Settings; ds: DeepSeekView | null }> {
     const cache = (await loadOpenRouterState()).cache
     const alerts = await load<Alerts>(KEYS.alerts, EMPTY_ALERTS)
     const next = { ...alerts }
     const settings = await readSettings()
     // A source switched off in Settings is out of every alert and total, though it keeps being read so its history carries on.
     const orOn = settings.showOpenrouter, dsOn = settings.showDeepseek
-    const ds = dsOn ? await deepSeekView() : null
+    const ds = dsOn && fresh.deepseek ? await deepSeekView() : null
     const dsUsd = usdBalance(ds)
-    const remaining = cache.credits && orOn ? cache.credits.totalCredits - cache.credits.totalUsage : null
+    const remaining = cache.credits && orOn && fresh.openrouter ? cache.credits.totalCredits - cache.credits.totalUsage : null
     const low = settings.lowBalanceUsd
-    if (remaining !== null && low > 0 && remaining < low) {
+    if (scope === 'provider' && remaining !== null && low > 0 && remaining < low) {
       if (!alerts.lowFired) {
         next.lowFired = true
         if (settings.notifications) await notify({
@@ -350,45 +351,54 @@ export default function activate(orca: OrcaWorkerApi): void {
           body: `${usd(remaining)} left (alert threshold ${usd(low)}).`,
         })
       }
-    } else {
+    } else if (scope === 'provider' && (fresh.openrouter || !orOn)) {
       next.lowFired = false
     }
-    // Budgets cover what you spend across accounts: OpenRouter's measured spend plus DeepSeek's
-    // estimate from its balance, when that balance is in dollars.
-    const budget = settings.dailyBudgetUsd
-    const orToday = cache.credits && orOn ? todaySpend(cache.keys, settings.includeByok) : 0
-    const dsToday = dsOn ? dsUsd?.spentToday ?? null : null
-    const today = orToday + (dsToday ?? 0)
-    const day = utcDay(Date.now())
-    if (budget > 0 && today > budget && alerts.budgetFiredDate !== day) {
-      next.budgetFiredDate = day
-      if (settings.notifications) await notify({
-        title: 'Daily API budget passed',
-        body: dsToday != null && cache.credits && orOn
-          ? `${usd(today)} spent today: OpenRouter ${usd(orToday)}, DeepSeek about ${usd(dsToday)} (budget ${usd(budget)}).`
-          : `${usd(today)} spent today${dsToday != null ? ' on DeepSeek (estimate)' : ''} (budget ${usd(budget)}).`,
-      })
-    }
-    // The month the same way: OpenRouter's month-to-date and projection, plus DeepSeek's estimates.
-    const orMonth = settings.monthlyBudgetUsd > 0 && orOn ? await currentReport('all', 'cost') : null
-    const monthDs = settings.monthlyBudgetUsd > 0 ? dsUsd : null
-    const dsMonth = monthDs?.stats.spentMonth ?? null
-    const monthToDate = (orMonth?.tiles.monthToDate ?? 0) + (dsMonth ?? 0)
-    const orProj = orMonth ? orMonth.tiles.monthProjected ?? orMonth.tiles.monthToDate : 0
-    const dsProj = monthDs ? monthDs.stats.projectedMonth ?? dsMonth ?? 0 : 0
-    const projected = (orMonth?.tiles.monthProjected != null || monthDs?.stats.projectedMonth != null) ? orProj + dsProj : null
-    const overMonthly = (orMonth || dsMonth != null) && Math.max(monthToDate, projected ?? 0) > settings.monthlyBudgetUsd
-    if (overMonthly) {
-      const month = day.slice(0, 7)
-      if (alerts.monthlyFiredMonth !== month) {
-        next.monthlyFiredMonth = month
-        const accounts = orMonth && dsMonth != null ? ' across OpenRouter and DeepSeek (DeepSeek is an estimate)' : dsMonth != null ? ' on DeepSeek (estimate)' : ''
+    // Shared budgets run once after all configured providers in this refresh have settled. A
+    // failed or hidden provider must not be treated as fresh zero spend.
+    const configuredOr = (await orca.secrets.get(MGMT_KEY)) !== null
+    const configuredDs = (await orca.secrets.get(DS_KEY)) !== null
+    const sharedReady = scope === 'shared'
+      && (!orOn || !configuredOr || fresh.openrouter)
+      && (!dsOn || !configuredDs || fresh.deepseek)
+    if (sharedReady) {
+      // Budgets cover what you spend across accounts: OpenRouter's measured spend plus DeepSeek's
+      // estimate from its balance, when that balance is in dollars.
+      const budget = settings.dailyBudgetUsd
+      const orToday = cache.credits && orOn && fresh.openrouter ? todaySpend(cache.keys, settings.includeByok) : 0
+      const dsToday = dsOn && fresh.deepseek ? dsUsd?.spentToday ?? null : null
+      const today = orToday + (dsToday ?? 0)
+      const day = utcDay(Date.now())
+      if (budget > 0 && today > budget && alerts.budgetFiredDate !== day) {
+        next.budgetFiredDate = day
         if (settings.notifications) await notify({
-          title: 'Monthly API budget warning',
-          body: `${usd(monthToDate)} spent this UTC month${accounts}${projected === null ? '' : `; projected ${usd(projected)}`} (budget ${usd(settings.monthlyBudgetUsd)}).`,
+          title: 'Daily API budget passed',
+          body: dsToday != null && cache.credits && orOn
+            ? `${usd(today)} spent today: OpenRouter ${usd(orToday)}, DeepSeek about ${usd(dsToday)} (budget ${usd(budget)}).`
+            : `${usd(today)} spent today${dsToday != null ? ' on DeepSeek (estimate)' : ''} (budget ${usd(budget)}).`,
         })
       }
-    } else next.monthlyFiredMonth = null
+      // The month the same way: OpenRouter's month-to-date and projection, plus DeepSeek's estimates.
+      const orMonth = settings.monthlyBudgetUsd > 0 && orOn && fresh.openrouter ? await currentReport('all', 'cost') : null
+      const monthDs = settings.monthlyBudgetUsd > 0 && dsOn && fresh.deepseek ? dsUsd : null
+      const dsMonth = monthDs?.stats.spentMonth ?? null
+      const monthToDate = (orMonth?.tiles.monthToDate ?? 0) + (dsMonth ?? 0)
+      const orProj = orMonth ? orMonth.tiles.monthProjected ?? orMonth.tiles.monthToDate : 0
+      const dsProj = monthDs ? monthDs.stats.projectedMonth ?? dsMonth ?? 0 : 0
+      const projected = (orMonth?.tiles.monthProjected != null || monthDs?.stats.projectedMonth != null) ? orProj + dsProj : null
+      const overMonthly = (orMonth || dsMonth != null) && Math.max(monthToDate, projected ?? 0) > settings.monthlyBudgetUsd
+      if (overMonthly) {
+        const month = day.slice(0, 7)
+        if (alerts.monthlyFiredMonth !== month) {
+          next.monthlyFiredMonth = month
+          const accounts = orMonth && dsMonth != null ? ' across OpenRouter and DeepSeek (DeepSeek is an estimate)' : dsMonth != null ? ' on DeepSeek (estimate)' : ''
+          if (settings.notifications) await notify({
+            title: 'Monthly API budget warning',
+            body: `${usd(monthToDate)} spent this UTC month${accounts}${projected === null ? '' : `; projected ${usd(projected)}`} (budget ${usd(settings.monthlyBudgetUsd)}).`,
+          })
+        }
+      } else next.monthlyFiredMonth = null
+    }
     if (next.lowFired !== alerts.lowFired || next.budgetFiredDate !== alerts.budgetFiredDate || next.monthlyFiredMonth !== alerts.monthlyFiredMonth) {
       await save(KEYS.alerts, next)
     }
@@ -396,8 +406,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   // The same low-balance threshold as OpenRouter, for a DeepSeek balance in dollars, plus "used up".
-  async function checkDeepSeekAlert(settings: Settings, ds: DeepSeekView | null): Promise<void> {
-    if (!settings.showDeepseek) return
+  async function checkDeepSeekAlert(settings: Settings, ds: DeepSeekView | null, fresh: boolean): Promise<void> {
+    if (!settings.showDeepseek || !fresh) return
     if (!ds || ds.authFailed) return
     const usdBal = usdBalance(ds)
     const empty = ds.available === false
@@ -468,7 +478,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       measure,
       includeByok: settings.includeByok,
       monthlyBudgetUsd: settings.monthlyBudgetUsd,
-      stale: meta.lastError ? { since: meta.errorSince ?? Date.now(), error: meta.lastError } : null,
+      stale: openRouterRuntimeError
+        ? { since: openRouterRuntimeError.since, error: openRouterRuntimeError.error }
+        : meta.lastError ? { since: meta.errorSince ?? Date.now(), error: meta.lastError } : null,
     })
     for (const k of report.keys) k.agent = agents[k.hash] ?? null
     return report
@@ -477,40 +489,28 @@ export default function activate(orca: OrcaWorkerApi): void {
   // Bumped whenever the key is saved or cleared. A refresh that started under an older value is
   // discarded instead of written, so a swapped or removed key never gets the old account's data back.
   let epoch = 0
+  // If the account file itself cannot be written, keep the error visible for this worker lifetime.
+  let openRouterRuntimeError: { error: string; since: number; authFailed: boolean } | null = null
 
   async function wipeCaches(): Promise<void> {
     await deleteAccountState(accountDir, OPENROUTER_STATE_FILE)
     for (const k of CACHE_KEYS) await orca.storage.delete(k)
   }
 
-  // Reads every connected account. OpenRouter and DeepSeek are independent: either one alone is
-  // enough, and one failing never stops the other from being read.
-  async function doRefresh(myEpoch: number): Promise<RefreshResult> {
-    const key = await withOpenRouterLock(async () => epoch === myEpoch ? await orca.secrets.get(MGMT_KEY) : undefined)
-    if (key === undefined) return { ok: false as const, error: 'The key changed during the refresh.' }
-    if (!key) {
-      if (!(await orca.secrets.get(DS_KEY))) return { ok: false as const, error: 'No account connected.' }
-      try {
-        await refreshDeepSeek()
-        const alertState = await checkAlerts()
-        await checkDeepSeekAlert(alertState.settings, alertState.ds)
-      } catch (e) {
-        orca.log(`post-refresh step failed: ${e instanceof Error ? e.message : 'error'}`)
-      }
-      return dsRefreshResult()
-    }
-    const meta = await load<Meta>(KEYS.meta, EMPTY_META)
+  async function refreshOpenRouter(key: string, myEpoch: number): Promise<AccountRefreshResult | null> {
+    let meta = EMPTY_META
     const superseded = (): boolean => epoch !== myEpoch
-    const changedMsg: RefreshResult = { ok: false as const, error: 'The key changed during the refresh.' }
-    let outcome: RefreshResult
+    let persisting = false
     try {
+      meta = await load<Meta>(KEYS.meta, EMPTY_META)
       const client = createClient({ key })
       // /activity without a date returns all 30 completed days in one call.
       const [credits, rawKeys, rawRows] = await Promise.all([getCredits(client), listKeys(client), getActivity(client)])
       const now = Date.now()
       const keys = normalizeKeys(rawKeys)
+      persisting = true
       const previous = await withOpenRouterLock(async () => superseded() ? null : loadOpenRouterStateUnlocked())
-      if (!previous) return changedMsg
+      if (!previous) return null
       const keyData = await fetchKeyRows(client, keys, now, previous)
       const committed = await withOpenRouterLock(async () => {
         if (superseded()) return false
@@ -519,38 +519,122 @@ export default function activate(orca: OrcaWorkerApi): void {
         const snapshots = addSnapshot(current.snapshots, {
           t: now, totalUsage: credits.totalUsage, totalCredits: credits.totalCredits,
         })
+        persisting = true
         await saveOpenRouterState({ ...current, cache: { credits, keys }, rows, snapshots, keyRows: keyData.rows, keyFetch: keyData.fetched })
         await save(KEYS.meta, { lastRefreshAt: now, lastError: null, errorSince: null, authFailed: false })
         return true
       })
-      if (!committed) return changedMsg
-      outcome = { ok: true as const }
+      if (!committed) return null
+      openRouterRuntimeError = null
+      return { ok: true }
     } catch (e) {
-      const error = describeError(e)
-      orca.log(`refresh failed: ${e instanceof OpenRouterError ? e.code : 'error'}`)
-      const recorded = await withOpenRouterLock(async () => {
-        if (superseded()) return false
-        await save(KEYS.meta, { ...meta, lastError: error, errorSince: meta.errorSince ?? Date.now(), authFailed: isAuthProblem(e) })
-        return true
-      })
-      if (!recorded) return changedMsg
-      outcome = { ok: false as const, error }
-    }
-    // Side effects can fail (notifications, status bar) without making the refresh itself a failure.
-    try {
-      if (outcome.ok && (await orca.storage.get(KEYS.keyLabel)) == null) {
-        const label = await getKeyMeta(createClient({ key })).catch(() => null)
-        if (label) await withOpenRouterLock(async () => {
-          if (!superseded() && (await orca.storage.get(KEYS.keyLabel)) == null) await save(KEYS.keyLabel, label.label)
+      if (superseded()) return null
+      const error = persisting
+        ? "Couldn't save OpenRouter data. Your last saved data is still available."
+        : describeError(e)
+      const errorSince = meta.errorSince ?? Date.now()
+      openRouterRuntimeError = { error, since: errorSince, authFailed: !persisting && isAuthProblem(e) }
+      orca.log(`openrouter refresh ${persisting ? 'storage' : 'request'} failed: ${persisting ? 'error' : e instanceof OpenRouterError ? e.code : 'error'}`)
+      try {
+        const recorded = await withOpenRouterLock(async () => {
+          if (superseded()) return false
+          await save(KEYS.meta, { ...meta, lastError: error, errorSince, authFailed: !persisting && isAuthProblem(e) })
+          return true
         })
+        if (!recorded) return null
+      } catch {
+        orca.log('openrouter refresh error state could not be saved')
       }
-      await refreshDeepSeek()
-      const alertState = await checkAlerts()
-      await checkDeepSeekAlert(alertState.settings, alertState.ds)
-    } catch (e) {
-      orca.log(`post-refresh step failed: ${e instanceof Error ? e.message : 'error'}`)
+      return { ok: false, error }
     }
-    return outcome
+  }
+
+  // Each provider finishes and publishes on its own. Alert checks are serialized so simultaneous
+  // completions cannot both read and fire the same shared threshold crossing.
+  let alertTail: Promise<void> = Promise.resolve()
+  async function publishProviderUpdate(account: 'openrouter' | 'deepseek', fresh: { openrouter: boolean; deepseek: boolean }): Promise<void> {
+    try {
+      orca.panels.post('report.changed', { at: Date.now(), updated: account })
+    } catch (e) {
+      orca.log(`could not publish ${account} update: ${e instanceof Error ? e.message : 'error'}`)
+    }
+    const run = alertTail.then(async () => {
+      const alertState = await checkAlerts(fresh, 'provider')
+      await checkDeepSeekAlert(alertState.settings, alertState.ds, fresh.deepseek)
+    })
+    alertTail = run.then(() => undefined, () => undefined)
+    try {
+      await run
+    } catch (e) {
+      orca.log(`post-refresh alert step failed: ${e instanceof Error ? e.message : 'error'}`)
+    }
+  }
+
+  // Provider requests are independent. A stalled activity endpoint cannot prevent the other
+  // balance from being persisted, published, or considered for alerts.
+  async function doRefresh(myEpoch: number): Promise<RefreshResult> {
+    const [key, dsKey] = await Promise.all([
+      withOpenRouterLock(async () => epoch === myEpoch ? await orca.secrets.get(MGMT_KEY) : undefined),
+      orca.secrets.get(DS_KEY),
+    ])
+    if (key === undefined) return { ok: false, error: 'The key changed during the refresh.' }
+    if (!key && !dsKey) return { ok: false, error: 'No account connected.' }
+    const fresh = { openrouter: false, deepseek: false }
+    const openRouterTask: Promise<AccountRefreshResult | null> = key
+      ? refreshOpenRouter(key, myEpoch).then(async (result) => {
+          if (result) {
+            fresh.openrouter = result.ok
+            await publishProviderUpdate('openrouter', { ...fresh })
+            if (result.ok) {
+              try {
+                if ((await orca.storage.get(KEYS.keyLabel)) == null) {
+                  const label = await getKeyMeta(createClient({ key })).catch(() => null)
+                  if (label) await withOpenRouterLock(async () => {
+                    if (epoch === myEpoch && (await orca.storage.get(KEYS.keyLabel)) == null) await save(KEYS.keyLabel, label.label)
+                  })
+                }
+              } catch (e) {
+                orca.log(`openrouter label update failed: ${e instanceof Error ? e.message : 'error'}`)
+              }
+            }
+          }
+          return result
+        })
+      : Promise.resolve(null)
+    const deepSeekTask: Promise<AccountRefreshResult | null> = dsKey
+      ? refreshDeepSeek().then(async (result) => {
+          if (result) {
+            fresh.deepseek = result.ok
+            await publishProviderUpdate('deepseek', { ...fresh })
+          }
+          return result
+        })
+      : Promise.resolve(null)
+    const [openrouter, deepseek] = await Promise.all([openRouterTask, deepSeekTask])
+    // Shared budgets use one complete-cycle snapshot. If an enabled configured account failed,
+    // checkAlerts preserves the fired markers and waits for a cycle with complete fresh data.
+    const settledFresh = {
+      openrouter: openrouter?.ok === true,
+      deepseek: deepseek?.ok === true,
+    }
+    const sharedRun = alertTail.then(async () => {
+      await checkAlerts(settledFresh, 'shared')
+    })
+    alertTail = sharedRun.then(() => undefined, () => undefined)
+    try {
+      await sharedRun
+    } catch (e) {
+      orca.log(`post-refresh budget alert step failed: ${e instanceof Error ? e.message : 'error'}`)
+    }
+    if (key && dsKey) {
+      const results = { openrouter, deepseek }
+      const failure = openrouter?.ok === false ? openrouter : deepseek?.ok === false ? deepseek : null
+      const hasSuccess = openrouter?.ok === true || deepseek?.ok === true
+      return hasSuccess
+        ? { ok: true, accounts: results }
+        : { ok: false, error: failure?.error ?? 'The account changed during the refresh.', accounts: results }
+    }
+    return (key ? openrouter : deepseek) ?? { ok: false, error: 'The account changed during the refresh.' }
   }
 
   // Refreshes share one in-flight run, except after the key changed: that one waits for the old run
@@ -956,6 +1040,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   // ---- optional DeepSeek account: balance only; its failures never fail the OpenRouter refresh ----
   let dsEpoch = 0
   let dsWriteTail: Promise<void> = Promise.resolve()
+  let deepSeekRuntimeError: { error: string; authFailed: boolean } | null = null
 
   // Keep each multi-key history update together with account replacement and disconnect.
   // A refresh can be invalidated while fetching, but must not interleave once it starts writing.
@@ -987,28 +1072,44 @@ export default function activate(orca: OrcaWorkerApi): void {
     await saveDeepSeekState({ cache: { ...account, at: now }, snapshots, days, meta: { error: null, authFailed: false } })
   }
 
-  async function refreshDeepSeek(): Promise<void> {
+  async function refreshDeepSeek(): Promise<AccountRefreshResult | null> {
     const key = await orca.secrets.get(DS_KEY)
-    if (!key) return
+    if (!key) return null
     const mine = dsEpoch
+    let persisting = false
     try {
       const account = await getBalance(key)
-      if (mine !== dsEpoch) return
+      if (mine !== dsEpoch) return null
       const now = Date.now()
       await withDsWriteLock(async () => {
         if (mine !== dsEpoch) return
+        persisting = true
         const before = await loadDeepSeekState()
         if (mine !== dsEpoch) return
         await persistAccount(account, now, before)
       })
+      if (mine !== dsEpoch) return null
+      deepSeekRuntimeError = null
+      return { ok: true }
     } catch (e) {
-      if (mine !== dsEpoch) return
-      orca.log(`deepseek refresh failed: ${e instanceof DeepSeekError ? e.code : 'error'}`)
-      await withDsWriteLock(async () => {
-        if (mine !== dsEpoch) return
-        const state = await loadDeepSeekState()
-        await saveDeepSeekState({ ...state, meta: { error: describeDeepSeekError(e), authFailed: e instanceof DeepSeekError && e.code === 'unauthorized' } })
-      })
+      if (mine !== dsEpoch) return null
+      const error = persisting
+        ? "Couldn't save DeepSeek data. Your last saved balance is still available."
+        : describeDeepSeekError(e)
+      const authFailed = !persisting && e instanceof DeepSeekError && e.code === 'unauthorized'
+      deepSeekRuntimeError = { error, authFailed }
+      orca.log(`deepseek refresh ${persisting ? 'storage' : 'request'} failed: ${persisting ? 'error' : e instanceof DeepSeekError ? e.code : 'error'}`)
+      try {
+        await withDsWriteLock(async () => {
+          if (mine !== dsEpoch) return
+          const state = await loadDeepSeekState()
+          await saveDeepSeekState({ ...state, meta: { error, authFailed } })
+        })
+      } catch {
+        orca.log('deepseek refresh error state could not be saved')
+      }
+      if (mine !== dsEpoch) return null
+      return { ok: false, error }
     }
   }
 
@@ -1023,7 +1124,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const state = await loadDeepSeekState()
     const cache = state.cache
     const snaps = state.snapshots
-    const meta = state.meta
+    const meta = deepSeekRuntimeError ?? state.meta
     const now = Date.now()
     const days = state.days
     return {
@@ -1070,6 +1171,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         // Invalidate a refresh that started while the secure store was writing.
         dsEpoch++
         if (!sameAccount) {
+          deepSeekRuntimeError = null
           await deleteAccountState(accountDir, DEEPSEEK_STATE_FILE)
           for (const k of DS_STORE) await orca.storage.delete(k)
         }
@@ -1077,6 +1179,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         await save(KEYS.dsLabel, label)
         const before = sameAccount ? await loadDeepSeekState() : null
         await persistAccount(account, now, before)
+        deepSeekRuntimeError = null
         return { now, label }
       })
       now = saved.now
@@ -1091,12 +1194,14 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('deepseek.test', async () => {
     if (!(await orca.secrets.get(DS_KEY))) return { ok: false as const, error: 'No DeepSeek key saved.' }
-    await refreshDeepSeek()
+    const result = await refreshDeepSeek()
+    if (result) return result
     return dsRefreshResult()
   })
 
   orca.panels.handle('deepseek.clear', async () => {
     dsEpoch++
+    deepSeekRuntimeError = null
     await withDsWriteLock(async () => {
       dsEpoch++
       await orca.secrets.delete(DS_KEY)
@@ -1154,6 +1259,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         }
         await save(KEYS.keyLabel, verified.label)
         await save(KEYS.meta, EMPTY_META)
+        openRouterRuntimeError = null
       })
     } catch (e) {
       if (secretWriteFailed) return { ok: false as const, error: "Couldn't store the key: Orca has no secure key store here. On Linux, install a keyring service such as gnome-keyring, then try again." }
@@ -1175,6 +1281,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('keys.clear', async () => {
     await withOpenRouterLock(async () => {
       epoch++
+      openRouterRuntimeError = null
       await orca.secrets.delete(MGMT_KEY)
       await wipeCaches()
       for (const k of [KEYS.alerts, KEYS.keyLabel] as const) await orca.storage.delete(k)
