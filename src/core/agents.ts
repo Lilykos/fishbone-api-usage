@@ -543,11 +543,22 @@ export function codexStep(st: FileState, line: unknown): CodexStep {
 /** Which message hashes were seen recently, in memory while scanning. */
 export class Seen {
   private m = new Map<number, number>()
-  constructor(flat: number[]) { for (let i = 0; i + 1 < flat.length; i += 2) this.m.set(flat[i], flat[i + 1]) }
+  readonly snapshot: number[] = []
+  private cutoff: number
+  constructor(flatState: number[], now = Date.now()) {
+    this.cutoff = Math.floor(now / HOUR) - SEEN_HOURS
+    for (let i = 0; i + 1 < flatState.length; i += 2) {
+      this.m.set(flatState[i], flatState[i + 1])
+      if (flatState[i + 1] >= this.cutoff) this.snapshot.push(flatState[i], flatState[i + 1])
+    }
+  }
   /** True when this hash was already counted; remembers it otherwise. */
   has(key: number, t: number): boolean {
     if (this.m.has(key)) return true
-    this.m.set(key, Math.floor(t / HOUR))
+    const hour = Math.floor(t / HOUR)
+    this.m.set(key, hour)
+    // Keep progress checkpoints current without retaining old history in the serialized state.
+    if (hour >= this.cutoff) this.snapshot.push(key, hour)
     return false
   }
   flat(now: number): number[] {

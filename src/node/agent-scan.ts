@@ -231,7 +231,8 @@ export async function scanAgents(state: AgentState, opts: ScanOptions): Promise<
     // Files that are gone (Claude Code clears old transcripts) need no bookmark. Nothing is dropped when no file was listed at all.
     pruneMissing(state, kind, listed, { skipIfEmpty: true })
   }
-  const seen = new Seen(state.seen)
+  const seen = new Seen(state.seen, now)
+  state.seen = seen.snapshot
   let touched = 0
   // Progress counts bytes, not files: a handful of huge session files are most of a first read.
   const total = found.reduce((sum, { f }) => { const o = state.files[pathKey(f.path)]?.o ?? 0; return sum + (f.size > o ? f.size - o : f.size) }, 0)
