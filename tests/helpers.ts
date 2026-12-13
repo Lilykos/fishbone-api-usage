@@ -5,7 +5,7 @@
 // This file is scaffolding only. Every assertion, and every transcript's secret payload, stays in the suite that
 // owns it, so a leak check keeps checking the same sentinel text.
 // @ts-ignore node typings are not shipped with Orca's test kit
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { tmpdir } from 'node:os'
 // @ts-ignore node typings are not shipped with Orca's test kit
@@ -206,6 +206,26 @@ export async function makeOpenCodeDb(dir: string, rows: OpenCodeMessage[]): Prom
     )
   }
   return db
+}
+
+/** Builds in a scratch folder, then moves the database and SQLite sidecars to an exact scanner-visible name. */
+export async function makeNamedOpenCodeDb(
+  dir: string,
+  scratchName: string,
+  filename: string,
+  rows: OpenCodeMessage[],
+): Promise<string | null> {
+  const scratch = join(dir, scratchName)
+  mkdirSync(scratch, { recursive: true })
+  const db = await makeOpenCodeDb(scratch, rows)
+  if (!db) return null
+  db.close()
+  const source = join(scratch, 'opencode.db')
+  const target = join(dir, filename)
+  for (const suffix of ['', '-wal', '-shm']) {
+    if (existsSync(source + suffix)) renameSync(source + suffix, target + suffix)
+  }
+  return target
 }
 
 /** One row of OpenCode's credential table: the sign-in OpenCode Go is asked with. */
