@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "fishbone-api-usage",
   "name": "fishbone API Usage",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Coding-harness spend and provider balances in Orca's sidebar: Claude Code, Codex, OpenCode, OMP, Pi and Antigravity usage, plus OpenRouter and DeepSeek balances and available plan limits. Estimates and recorded costs are identified. Keys stay in Orca's encrypted secret store.",
   "author": {
     "name": "Lilykos",
