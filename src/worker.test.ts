@@ -442,12 +442,102 @@ test('a DeepSeek key is verified, stored as a secret and shown masked with its b
   assert.equal(view.balances[0].burnPerDay, null) // one reading is not enough for a rate
 })
 
-test('a rejected DeepSeek key is not stored', async () => {
+test('a rejected DeepSeek key leaves the existing account history usable', async () => {
   const { host, worker } = await connected()
+  const ds = { total: '12.50' }
+  await withFetch(withDeepSeek(ds), () => worker.request('deepseek.save', { apiKey: DS }))
+  ds.total = '10.00'
+  await later(1, () => withFetch(withDeepSeek(ds), () => worker.request('refresh')))
+  const before = (await worker.request('deepseek.get')) as DeepSeekView
   const res = await withFetch(withDeepSeek({ total: '1', status: 401 }), () => worker.request('deepseek.save', { apiKey: DS }))
   assert.deepEqual(res, { ok: false, error: 'DeepSeek rejected this key. It may be mistyped or revoked.' })
-  assert.equal(host.data().secrets.deepseekKey, undefined)
-  assert.equal(await worker.request('deepseek.get'), null)
+  assert.equal(host.data().secrets.deepseekKey, DS)
+  assert.deepEqual((await worker.request('deepseek.get')) as DeepSeekView, before)
+})
+
+test('a failed DeepSeek secret write leaves the prior account history usable', async () => {
+  const now = Date.now()
+  const today = new Date(now).toISOString().slice(0, 10)
+  const host = mockHost({
+    secrets: { deepseekKey: DS },
+    storage: {
+      dsLabel: 'sk-…1234',
+      dsCache: { available: true, balances: [{ currency: 'USD', total: 10, granted: 0, toppedUp: 10 }], at: now },
+      dsSnapshots: [
+        { t: now - 120_000, currency: 'USD', total: 12.5 },
+        { t: now - 60_000, currency: 'USD', total: 10 },
+      ],
+      dsDays: { USD: { [today]: { spent: 2.5, toppedUp: 0 } } },
+    },
+    results: { 'secrets.set': () => { throw new Error('secure store unavailable') } },
+  })
+  const worker = await mountWorker(main, { host })
+  const res = await withFetch(withDeepSeek({ total: '10.00' }), () => worker.request('deepseek.save', { apiKey: DS }))
+  assert.equal((res as { ok: boolean }).ok, false)
+  assert.equal(host.data().secrets.deepseekKey, DS)
+  const view = (await worker.request('deepseek.get')) as DeepSeekView
+  assert.deepEqual(view.balances[0].history.map((p) => p.total), [12.5, 10])
+  assert.equal(view.balances[0].stats.daily.at(-1)?.spent, 2.5)
+})
+
+test('saving the same DeepSeek key keeps balance history and daily spend', async () => {
+  const { host, worker } = await connected()
+  const ds = { total: '12.50' }
+  await withFetch(withDeepSeek(ds), () => worker.request('deepseek.save', { apiKey: DS }))
+  ds.total = '10.00'
+  await later(1, () => withFetch(withDeepSeek(ds), () => worker.request('refresh')))
+  await later(2, () => withFetch(withDeepSeek(ds), () => worker.request('deepseek.save', { apiKey: ` ${DS} ` })))
+  const afterSave = ((await worker.request('deepseek.get')) as DeepSeekView).balances[0]
+  assert.deepEqual(afterSave.history.map((p) => p.total), [12.5, 10, 10])
+  assert.equal(afterSave.stats.daily.at(-1)?.spent, 2.5)
+
+  await later(3, () => withFetch(withDeepSeek(ds), () => worker.request('deepseek.save', { apiKey: DS })))
+  const afterRepeat = ((await worker.request('deepseek.get')) as DeepSeekView).balances[0]
+  assert.equal(afterRepeat.stats.daily.at(-1)?.spent, 2.5)
+  assert.equal((host.data().storage.dsSnapshots as { total: number }[]).filter((s) => s.total === 12.5).length, 1)
+})
+
+test('changing DeepSeek keys starts separate balance history', async () => {
+  const { host, worker } = await connected()
+  await withFetch(withDeepSeek({ total: '12.50' }), () => worker.request('deepseek.save', { apiKey: DS }))
+  const nextKey = 'sk-deepseek-another-test-key-5678'
+  await later(1, () => withFetch(withDeepSeek({ total: '20.00' }), () => worker.request('deepseek.save', { apiKey: nextKey })))
+  const view = (await worker.request('deepseek.get')) as DeepSeekView
+  assert.equal(host.data().secrets.deepseekKey, nextKey)
+  assert.deepEqual(view.balances[0].history.map((p) => p.total), [20])
+  assert.equal(view.balances[0].stats.daily.at(-1)?.spent, 0)
+})
+
+test('a DeepSeek refresh already in flight cannot restore the previous account after a key change', async () => {
+  const { worker } = await connected()
+  await withFetch(withDeepSeek({ total: '12.50' }), () => worker.request('deepseek.save', { apiKey: DS }))
+  let releaseOldRead!: () => void
+  let markOldReadStarted!: () => void
+  const oldReadStarted = new Promise<void>((resolve) => { markOldReadStarted = resolve })
+  const oldReadGate = new Promise<void>((resolve) => { releaseOldRead = resolve })
+  const nextKey = 'sk-deepseek-another-test-key-5678'
+  const or = fakeFetch()
+  const fetchWithGate = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input))
+    if (url.host === 'api.deepseek.com') {
+      const auth = new Headers(init?.headers).get('authorization')
+      if (auth === `Bearer ${DS}`) {
+        markOldReadStarted()
+        await oldReadGate
+        return jsonResponse({ is_available: true, balance_infos: [{ currency: 'USD', total_balance: '10.00', granted_balance: '0.00', topped_up_balance: '10.00' }] })
+      }
+      return jsonResponse({ is_available: true, balance_infos: [{ currency: 'USD', total_balance: '20.00', granted_balance: '0.00', topped_up_balance: '20.00' }] })
+    }
+    return or(input, init)
+  }) as typeof fetch
+  const pending = withFetch(fetchWithGate, () => worker.request('deepseek.test'))
+  await oldReadStarted
+  await later(1, () => withFetch(fetchWithGate, () => worker.request('deepseek.save', { apiKey: nextKey })))
+  releaseOldRead()
+  await pending
+  const view = (await worker.request('deepseek.get')) as DeepSeekView
+  assert.equal(view.balances[0].total, 20)
+  assert.deepEqual(view.balances[0].history.map((p) => p.total), [20])
 })
 
 test('refreshes read the DeepSeek balance, and its failures do not fail the refresh', async () => {

@@ -857,6 +857,21 @@ export default function activate(orca: OrcaWorkerApi): void {
   // ---- optional DeepSeek account: balance only; its failures never fail the OpenRouter refresh ----
   type DsMeta = { error: string | null; authFailed: boolean }
   let dsEpoch = 0
+  let dsWriteTail: Promise<void> = Promise.resolve()
+
+  // Keep each multi-key history update together with account replacement and disconnect.
+  // A refresh can be invalidated while fetching, but must not interleave once it starts writing.
+  async function withDsWriteLock<T>(run: () => Promise<T>): Promise<T> {
+    const previous = dsWriteTail
+    let release!: () => void
+    dsWriteTail = new Promise<void>((resolve) => { release = resolve })
+    await previous
+    try {
+      return await run()
+    } finally {
+      release()
+    }
+  }
 
   /**
    * Writes one balance reading and everything worked out from it: the balance, its snapshots, the daily
@@ -885,12 +900,19 @@ export default function activate(orca: OrcaWorkerApi): void {
       const account = await getBalance(key)
       if (mine !== dsEpoch) return
       const now = Date.now()
-      const before = await load<DeepSeekSnapshot[]>(KEYS.dsSnapshots, [])
-      await persistAccount(account, now, before)
+      await withDsWriteLock(async () => {
+        if (mine !== dsEpoch) return
+        const before = await load<DeepSeekSnapshot[]>(KEYS.dsSnapshots, [])
+        if (mine !== dsEpoch) return
+        await persistAccount(account, now, before)
+      })
     } catch (e) {
       if (mine !== dsEpoch) return
       orca.log(`deepseek refresh failed: ${e instanceof DeepSeekError ? e.code : 'error'}`)
-      await save(KEYS.dsMeta, { error: describeDeepSeekError(e), authFailed: e instanceof DeepSeekError && e.code === 'unauthorized' })
+      await withDsWriteLock(async () => {
+        if (mine !== dsEpoch) return
+        await save(KEYS.dsMeta, { error: describeDeepSeekError(e), authFailed: e instanceof DeepSeekError && e.code === 'unauthorized' })
+      })
     }
   }
 
@@ -934,13 +956,38 @@ export default function activate(orca: OrcaWorkerApi): void {
     } catch (e) {
       return { ok: false as const, error: describeDeepSeekError(e) }
     }
-    dsEpoch++
-    for (const k of DS_STORE) await orca.storage.delete(k)
-    await orca.secrets.set(DS_KEY, key)
-    const now = Date.now()
-    const label = maskKey(key)
-    await save(KEYS.dsLabel, label)
-    await persistAccount(account, now, null)
+    let secretWriteFailed = false
+    let label = maskKey(key)
+    let now = Date.now()
+    try {
+      const saved = await withDsWriteLock(async () => {
+        const previous = await orca.secrets.get(DS_KEY)
+        const sameAccount = previous?.trim() === key
+        // Invalidate any refresh already using the old secret before the write starts.
+        dsEpoch++
+        try {
+          await orca.secrets.set(DS_KEY, key)
+        } catch (e) {
+          secretWriteFailed = true
+          throw e
+        }
+        // Invalidate a refresh that started while the secure store was writing.
+        dsEpoch++
+        if (!sameAccount) {
+          for (const k of DS_STORE) await orca.storage.delete(k)
+        }
+        now = Date.now()
+        await save(KEYS.dsLabel, label)
+        const before = sameAccount ? await load<DeepSeekSnapshot[]>(KEYS.dsSnapshots, []) : null
+        await persistAccount(account, now, before)
+        return { now, label }
+      })
+      now = saved.now
+      label = saved.label
+    } catch {
+      if (secretWriteFailed) return { ok: false as const, error: "Couldn't store the key: Orca has no secure key store here. On Linux, install a keyring service such as gnome-keyring, then try again." }
+      throw new Error('Could not persist DeepSeek account history')
+    }
     orca.panels.post('report.changed', { at: now })
     return { ok: true as const, label }
   })
@@ -953,8 +1000,11 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('deepseek.clear', async () => {
     dsEpoch++
-    await orca.secrets.delete(DS_KEY)
-    for (const k of DS_STORE) await orca.storage.delete(k)
+    await withDsWriteLock(async () => {
+      dsEpoch++
+      await orca.secrets.delete(DS_KEY)
+      for (const k of DS_STORE) await orca.storage.delete(k)
+    })
     orca.panels.post('report.changed', { at: Date.now() })
     return { ok: true as const }
   })
