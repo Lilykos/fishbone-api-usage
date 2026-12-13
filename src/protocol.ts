@@ -225,6 +225,13 @@ export interface Status {
   lastError: string | null
 }
 
+/** The outcome of refreshing one configured account. */
+export type AccountRefreshResult = { ok: true } | { ok: false; error: string }
+/** Combined refresh outcome; account details are included when both providers are configured. */
+export type RefreshResult = AccountRefreshResult & {
+  accounts?: { openrouter: AccountRefreshResult | null; deepseek: AccountRefreshResult | null }
+}
+
 export const BANNER_COLORS = ['purple', 'gold', 'teal', 'rose', 'graphite'] as const
 export type BannerColor = (typeof BANNER_COLORS)[number]
 /** The credits at the top: quietly in the header (the default), or in the coloured banner. */
@@ -398,7 +405,7 @@ declare module 'orca' {
     'agents.get': { output: AgentsView }
     /** Reads whatever is new in the session files now. */
     'agents.scan': { output: { ok: true } }
-    'refresh': { output: { ok: true } | { ok: false; error: string } }
+    'refresh': { output: RefreshResult }
     /** The DeepSeek account, or null when no DeepSeek key is saved. */
     'deepseek.get': { output: DeepSeekView | null }
     /** Verifies a DeepSeek API key by reading its balance, then stores it. */
@@ -410,7 +417,7 @@ declare module 'orca' {
   }
   interface PluginPanelEvents {
     /** The worker finished a refresh; the panel should call report.get again. */
-    'report.changed': { at: number }
+    'report.changed': { at: number; updated?: 'openrouter' | 'deepseek' }
     'settings.changed': { at: number }
     'status.changed': Status
     /** The worker read more of the Claude Code and Codex session files; the panel should call agents.get again. */
