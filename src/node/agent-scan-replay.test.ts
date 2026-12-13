@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { agentRoots, scanAgents } from './agent-scan'
 import { RECENT_WINDOW_MS, Seen, addEvent, agentView, claudeWindow, compactOpencodeMessages, emptyState, forgetAgent, hash32, packState, pathKey, unpackState, type AgentKind, type AgentState, type UsageEvent } from '../core/agents'
-import { DAY, NOW, claudeLine, codexTurn, makeAntigravityDb, makeOpenCodeDb, openSqlite, piLine, withHome, type HomePaths, type HomeScope } from '../../tests/helpers'
+import { DAY, NOW, claudeLine, codexTurn, makeAntigravityDb, makeNamedOpenCodeDb, makeOpenCodeDb, openSqlite, piLine, withHome, type HomePaths, type HomeScope } from '../../tests/helpers'
 
 type Roots = ReturnType<typeof agentRoots>
 
@@ -153,79 +153,31 @@ function moveDbFile(from: string, to: string): void {
  * file renamed to `opencode-nightly.db` (still matching the scanner's `opencode*.db` pattern).
  * Returns the nightly database path, or null when SQLite is unavailable.
  */
+const makeDbRows = makeNamedOpenCodeDb
+
+/** A second OpenCode database holding one finished message. */
 async function makeNightlyDb(opencodeDir: string, id: string, at: string, cost: number): Promise<string | null> {
-  const scratch = join(opencodeDir, 'nightly-tmp')
-  mkdirSync(scratch, { recursive: true })
-  const db = await makeOpenCodeDb(scratch, [{ id, at, cost }])
-  if (!db) return null
-  db.close()
-  const nightly = join(opencodeDir, 'opencode-nightly.db')
-  moveDbFile(join(scratch, 'opencode.db'), nightly)
-  return nightly
+  return makeDbRows(opencodeDir, 'nightly-tmp', 'opencode-nightly.db', [{ id, at, cost }])
 }
 
-/**
- * A second OpenCode database holding the given rows: same-id copies of a message with different creation or
- * update times, for the stale-copy probes. Returns the nightly database path, or null when SQLite is unavailable.
- */
+/** A second OpenCode database holding the given rows. */
 async function makeNightlyDbRows(opencodeDir: string, rows: Parameters<typeof makeOpenCodeDb>[1]): Promise<string | null> {
-  const scratch = join(opencodeDir, 'nightly-rows-tmp')
-  mkdirSync(scratch, { recursive: true })
-  const db = await makeOpenCodeDb(scratch, rows)
-  if (!db) return null
-  db.close()
-  const nightly = join(opencodeDir, 'opencode-nightly.db')
-  moveDbFile(join(scratch, 'opencode.db'), nightly)
-  return nightly
+  return makeDbRows(opencodeDir, 'nightly-rows-tmp', 'opencode-nightly.db', rows)
 }
 
-/**
- * A third OpenCode database (`opencode-third.db`, matching the scanner's pattern) holding the given rows,
- * for a newer copy that only appears at upgrade alongside the stable loser. Returns its path, or null when
- * SQLite is unavailable.
- */
+/** A third OpenCode database (`opencode-third.db`), matching the scanner's sorted file pattern. */
 async function makeThirdDbRows(opencodeDir: string, rows: Parameters<typeof makeOpenCodeDb>[1]): Promise<string | null> {
-  const scratch = join(opencodeDir, 'third-rows-tmp')
-  mkdirSync(scratch, { recursive: true })
-  const db = await makeOpenCodeDb(scratch, rows)
-  if (!db) return null
-  db.close()
-  const third = join(opencodeDir, 'opencode-third.db')
-  moveDbFile(join(scratch, 'opencode.db'), third)
-  return third
+  return makeDbRows(opencodeDir, 'third-rows-tmp', 'opencode-third.db', rows)
 }
 
-/**
- * A fourth OpenCode database (`opencode-fourth.db`) holding the given rows, so a fixture can show three
- * present copies of one message id at upgrade (stable, third and the winner's database) while a fourth
- * database carrying an unrelated row of the saved aggregate is away. Returns its path, or null when
- * SQLite is unavailable.
- */
+/** A fourth OpenCode database (`opencode-fourth.db`) for reconciliation with three present copies. */
 async function makeFourthDbRows(opencodeDir: string, rows: Parameters<typeof makeOpenCodeDb>[1]): Promise<string | null> {
-  const scratch = join(opencodeDir, 'fourth-rows-tmp')
-  mkdirSync(scratch, { recursive: true })
-  const db = await makeOpenCodeDb(scratch, rows)
-  if (!db) return null
-  db.close()
-  const fourth = join(opencodeDir, 'opencode-fourth.db')
-  moveDbFile(join(scratch, 'opencode.db'), fourth)
-  return fourth
+  return makeDbRows(opencodeDir, 'fourth-rows-tmp', 'opencode-fourth.db', rows)
 }
 
-/**
- * An OpenCode database under an exact file name in the folder, holding the given rows. The rounding-drift
- * fixtures name their databases `opencode-aaa.db` / `opencode-zzz.db` so the sorted scan order can be
- * swapped between the public-era scan and the upgrade scan simply by renaming the files.
- */
+/** Builds a database under an exact name; sorted names let fixtures vary scan order. */
 async function makeNamedDbRows(opencodeDir: string, filename: string, rows: Parameters<typeof makeOpenCodeDb>[1]): Promise<string | null> {
-  const scratch = join(opencodeDir, filename + '-build-tmp')
-  mkdirSync(scratch, { recursive: true })
-  const db = await makeOpenCodeDb(scratch, rows)
-  if (!db) return null
-  db.close()
-  const target = join(opencodeDir, filename)
-  moveDbFile(join(scratch, 'opencode.db'), target)
-  return target
+  return makeDbRows(opencodeDir, filename + '-build-tmp', filename, rows)
 }
 
 /** Swaps the contents of two named database files in the folder (via a temporary name). */
@@ -400,8 +352,8 @@ test('OpenCode retention survives a pack/unpack round trip, and an old state unp
   assert.equal(old.opencodeRemainder, undefined)
 })
 
-test('round 7: a round-6 bare DB-key snapshot unpacks to cursors from its files, and malformed cursor entries drop', () => {
-  // States saved by the round-6 code carry `opencodeSeedDbs`, a bare key list. Unpack derives each listed
+test('a bare DB-key snapshot unpacks to cursors from its files, and malformed cursor entries drop', () => {
+  // Older states carry `opencodeSeedDbs`, a bare key list. Unpack derives each listed
   // database's cursor from the `files` entry saved beside it and drops the legacy field, so such a dev-only
   // state neither crashes nor loses eligibility wholesale; a listed key with no file entry gets no cursor.
   const st = emptyState()
@@ -951,7 +903,7 @@ test('a day seeded lazily after its database returns does not keep the loser cop
 
     // Nightly returns. Its cursor (the Dec 5 anchors) initially hides the Dec 4 row from the incremental
     // scan, so Dec 4 is not dirty -- but the full-scan seeding collection still sees the eligible loser
-    // copy for the winner retained in the previous scan, and round 9 seeds Dec 4 on it in this same scan
+    // copy for the winner retained in the previous scan; this scan also seeds Dec 4 on it
     // (saved $0.40 minus loser $0.40 leaves an empty remainder) instead of leaving the duplicate until
     // the updated bump below dirties the day. The old intermediate unseeded step was observational only;
     // the final totals below are unchanged.
@@ -981,9 +933,9 @@ test('a day seeded lazily after its database returns does not keep the loser cop
   })
 })
 
-test('round 9: a loser copy restored after its winner was retained seeds the loser day and debits once', async () => {
+test('a loser copy restored after its winner was retained seeds the loser day and debits once', async () => {
   await withHome(async (h) => {
-    // Round 9, the retained-earlier geometry: the public state counted the $0.40 Dec 4 loser copy of ID
+    // The retained-earlier geometry: the public state counted the $0.40 Dec 4 loser copy of ID
     // shared (in opencode-aaa.db, whose later-updated Dec 5 anchor pins its cursor past the loser) plus an
     // unrelated $0.30 Dec 4 row in nightly: Dec 4 saved $0.70/2. At upgrade both public databases are away
     // and a third database shows the newer $0.60 Dec 3 winner: the winner retains and seeds Dec 3 while
@@ -1091,7 +1043,7 @@ async function roundingOrderScenario(h: HomeScope, aaaIsStable: boolean): Promis
 test('upgrade preserves the saved total exactly when the database scan order reverses the rounding fold', async () => {
   await withHome(async (h) => {
     // A39: the public-era fold (nightly group first, then stable) saved $0.0241 in cost and via; the upgrade
-    // folds stable first, whose sequential round4 fold of the same six raw costs is $0.0243. The seeded
+    // folds stable first, whose sequential fold of the same six raw costs is $0.0243. The seeded
     // subtraction is the rebuild's own fold, so the remainder is the signed difference (-$0.0002) and the
     // rebuilt total is the saved total exactly, on this and every later scan.
     const { migrated, saved } = await roundingOrderScenario(h, false)
@@ -1128,9 +1080,9 @@ test('upgrade preserves the saved total exactly when the reversed rounding fold 
   })
 })
 
-test('round 6 L1: a loser copy in a new third database does not debit the absent row remainder', async () => {
+test('a loser copy in a new third database does not debit the absent row remainder', async () => {
   await withHome(async (h) => {
-    // Round-five blocker 1a: the public state counted ID shared Dec 3 $0.60 in stable (the winner, counted)
+    // The public state counted ID shared Dec 3 $0.60 in stable (the winner, counted)
     // and ID real-absent Dec 4 $0.30 in nightly (counted). Nightly is away at upgrade: Dec 3 seeds and Dec 4
     // stays unseeded and $0.90/2 survives. A NEW third database then appears holding only ID shared Dec 4
     // $0.40 (updated earlier than the winner): that copy never existed during public accounting, so it must
@@ -1201,9 +1153,9 @@ test('round 6 L1: a loser copy in a new third database does not debit the absent
   })
 })
 
-test('round 6 L2 (P10iii): an uncounted middle-database loser does not debit the unrelated absent bucket', async () => {
+test('an uncounted middle-database loser does not debit the unrelated absent bucket', async () => {
   await withHome(async (h) => {
-    // Round-five blocker 2 (P10iii): the public state counted, via the first sorted DB (opencode-aaa.db),
+    // The public state counted, via the first sorted DB (opencode-aaa.db),
     // ID shared Dec 4 $0.40, and an independent $0.30 on Dec 5 in nightly: $0.70/2. The middle database
     // holds an uncounted Dec 5 $0.50 copy of the same id. Construction note: mirroring how Codex's fixture
     // guarantees that copy was never counted, the middle database is added at upgrade here -- it is not in
@@ -1271,9 +1223,9 @@ test('round 6 L2 (P10iii): an uncounted middle-database loser does not debit the
   })
 })
 
-test('round 6 cursor variant: seeding considers a winner below the public cursor on an unsaved day', async () => {
+test('seeding considers a winner below the public cursor on an unsaved day', async () => {
   await withHome(async (h) => {
-    // Additional round-five cursor variant (F2 shape): the public state counted the $0.40 Dec 4 loser copy
+    // Cursor variant: the public state counted the $0.40 Dec 4 loser copy
     // (nightly) plus an independent $0.20 Dec 4 anchor in the winner's database (stable): $0.60/2 all on
     // Dec 4. The anchor's update is LATER than the $0.60 Dec 3 winner's, so the stable (public) cursor sits
     // ahead of the winner. Both databases are present at upgrade, but the incremental query
@@ -1338,9 +1290,9 @@ test('round 6 cursor variant: seeding considers a winner below the public cursor
   })
 })
 
-test('round 6 P10(i): a loser-only bucket that rebuilds all-zero is dropped from the day map', async () => {
+test('a loser-only bucket that rebuilds all-zero is dropped from the day map', async () => {
   await withHome(async (h) => {
-    // Round-five P10(i), closest equivalent construction: the public state counted a stale-model copy on
+    // The public state counted a stale-model copy on
     // Dec 3 saved as $0.0001/1 (via OpenRouter, raw $0.00005). At upgrade that same known-database copy is
     // the visible stale loser with raw cost raised to $0.0002, and a newer $0.60 winner sits on Dec 5 under
     // the real model. Seeding the Dec 3 bucket subtracts the loser from the saved grid unit, leaving a
@@ -1392,9 +1344,9 @@ test('round 6 P10(i): a loser-only bucket that rebuilds all-zero is dropped from
   })
 })
 
-test('round 7 Blocking 1: a known-database loser finished after public accounting does not debit', async () => {
+test('a known-database loser finished after public accounting does not debit', async () => {
   await withHome(async (h) => {
-    // Codex round-6 Blocking 1, faithful 5832237-equivalent construction: aaa holds the counted shared copy
+    // aaa holds the counted shared copy
     // Dec 4 $0.40 (updated Dec 5 09:00:01), nightly an independent Dec 5 $0.30 (updated 09:00:03), and middle
     // a Dec 5 $0.50 copy of the same id (updated 09:00:02) that is UNFINISHED during public accounting. The
     // current scanner standing in for the public one saves $0.70/2 (Dec 4 $0.40 + Dec 5 $0.30) and packs the
@@ -1457,7 +1409,7 @@ test('round 7 Blocking 1: a known-database loser finished after public accountin
     assert.equal(migrated.opencodeSeedCursors?.[pathKey(winner)], undefined, 'the winner database added at upgrade is outside the snapshot')
 
     await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
-    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the Blocking-1 result must be stable on replay')
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.9, 'the saved result must be stable on replay')
 
     // Nightly returns: its independent row consumes the preserved remainder exactly, with no residue.
     moveDbFile(nightly + '.away', nightly)
@@ -1469,9 +1421,9 @@ test('round 7 Blocking 1: a known-database loser finished after public accountin
   })
 })
 
-test('round 7 Blocking 2: seeding runs after restoration even when only unfinished cursor rows are dirty', async () => {
+test('seeding runs after restoration even when only unfinished cursor rows are dirty', async () => {
   await withHome(async (h) => {
-    // Codex round-6 Blocking 2: aaa holds the counted shared Dec 4 $0.40 (updated Dec 5 09:00:01) and bbb an
+    // aaa holds the counted shared Dec 4 $0.40 (updated Dec 5 09:00:01) and bbb an
     // independent Dec 4 $0.20 (updated 09:00:03), so the public-era saved total is $0.60/2 all on Dec 4 (the
     // 5832237-equivalent sequence: only the counted copies are present at the public-era scan). Each database
     // also has a later UNFINISHED Dec 5 row (updated 09:00:04 / 09:00:05) that advances its public cursor.
@@ -1544,14 +1496,14 @@ test('round 7 Blocking 2: seeding runs after restoration even when only unfinish
     assert.equal(migrated.files[pathKey(bbb)].o, Date.parse('2026-12-05T09:00:05Z'), 'the bbb cursor stays on its unfinished row')
 
     await scanAgents(migrated, { now: NOW, roots: h.roots, kinds: ['opencode'] })
-    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.8, 'the Blocking-2 result must be stable on replay')
+    assert.equal(agentView(migrated, 'opencode', NOW).all.cost, 0.8, 'the saved result must be stable on replay')
     assert.equal(migrated.days.opencode['2026-12-03']['kimi-k3'].c, 0.6)
     assert.equal(migrated.days.opencode['2026-12-04']['kimi-k3'].c, 0.2)
   })
 })
 
 /**
- * Round-8 middle-loser scenario shared by the Blocking 1 and completed-validity fixtures: aaa holds the counted
+ * Middle-loser scenario shared by the counted-copy and completion-validity fixtures: aaa holds the counted
  * shared copy Dec 4 $0.40 (updated Dec 5 09:00:01, completed 900 ms after its Dec 4 creation), nightly an
  * independent Dec 5 $0.30 (updated 09:00:03), and middle a Dec 5 $0.50 copy of the same id (updated 09:00:02)
  * that is unfinished during the public-era scan, so the saved aggregate is $0.70/2 split $0.40 Dec 4 + $0.30
@@ -1560,10 +1512,10 @@ test('round 7 Blocking 2: seeding runs after restoration even when only unfinish
  * appears with the newest Dec 3 $0.60 copy (updated 09:00:04). Only the aaa copy may debit: it is the earliest
  * eligible loser in sorted database order and the one copy the saved aggregate counted for the id. Dec 5's
  * $0.30 is an unrelated absent row and must survive, and nightly's return must leave exactly $0.90/2. A
- * legitimately finished copy with the small positive completed time (created + 900 ms, the aaa and Blocking 1
+ * legitimately finished copy with the small positive completed time (created + 900 ms, the aaa and counted-copy
  * middle copies) stays eligible, which the emptied Dec 4 bucket below proves.
  */
-async function round8MiddleLoserScenario(h: HomeScope, middleCompleted: number | string | false): Promise<void> {
+async function middleLoserScenario(h: HomeScope, middleCompleted: number | string | false): Promise<void> {
   const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
     { id: 'shared', at: '2026-12-04T08:00:00Z', updated: '2026-12-05T09:00:01Z', cost: 0.4 },
   ])
@@ -1626,44 +1578,43 @@ async function round8MiddleLoserScenario(h: HomeScope, middleCompleted: number |
   assert.equal(migrated.days.opencode['2026-12-05']['kimi-k3'].v ?? 0, 0, 'no negative via residue remains in the rebuilt row')
 }
 
-test('round 8 Blocking 1: an already-finished but uncounted middle copy does not also debit', async () => {
+test('an already-finished but uncounted middle copy does not also debit', async () => {
   await withHome(async (h) => {
-    // Codex round-7 Blocking 1: both the aaa (Dec 4) and middle (Dec 5) copies finished at or under their
+    // both the aaa (Dec 4) and middle (Dec 5) copies finished at or under their
     // snapshot cursors, yet the saved aggregate counted the id once, from aaa. Exactly one debit per seeded
     // id across all buckets may happen, and it is the earliest database's copy. The middle copy's completion
     // backdated to its creation + 900 ms (Dec 5, at or under its :02 cursor) stands in for the copy that was
     // already finished and skipped by the public first-wins scan.
-    await round8MiddleLoserScenario(h, Date.parse('2026-12-05T08:00:00.900Z'))
+    await middleLoserScenario(h, Date.parse('2026-12-05T08:00:00.900Z'))
   })
 })
 
-test('round 8 completed validity: a JSON false completion does not debit', async () => {
+test('a JSON false completion does not debit', async () => {
   await withHome(async (h) => {
     // The middle copy finishes after public accounting with completion JSON false, which SQLite extracts as
     // numeric 0. A zero completion is not a finished-at-public-time copy, so only the aaa debit may happen.
-    await round8MiddleLoserScenario(h, false)
+    await middleLoserScenario(h, false)
   })
 })
 
-test('round 8 completed validity: a numeric zero completion does not debit', async () => {
+test('a numeric zero completion does not debit', async () => {
   await withHome(async (h) => {
     // The middle copy finishes after public accounting with completion numeric 0: likewise ineligible, while
     // the aaa copy's small positive completed time (creation + 900 ms) remains the one legitimate debit.
-    await round8MiddleLoserScenario(h, 0)
+    await middleLoserScenario(h, 0)
   })
 })
 
-test('round 8 completed validity: a numeric string completion does not debit', async () => {
+test('a numeric string completion does not debit', async () => {
   await withHome(async (h) => {
-    // A numeric-string completion must not be coerced into eligibility: it stays ineligible, as it was when
-    // the Codex probes showed the string variant preserving the saved bucket.
-    await round8MiddleLoserScenario(h, String(Date.parse('2026-12-05T08:00:00.900Z')))
+    // A numeric-string completion must not be coerced into eligibility; it stays ineligible.
+    await middleLoserScenario(h, String(Date.parse('2026-12-05T08:00:00.900Z')))
   })
 })
 
-test('round 8 Blocking 2: a loser-only saved day seeds on restoration without a dirty bump', async () => {
+test('a loser-only saved day seeds on restoration without a dirty bump', async () => {
   await withHome(async (h) => {
-    // Codex round-7 Blocking 2: the public-era scan counted only the aaa shared copy ($0.40 Dec 4); each
+    // the public-era scan counted only the aaa shared copy ($0.40 Dec 4); each
     // database's cursor sits on a later unfinished Dec 5 row (aaa 09:00:04, bbb 09:00:05). The bbb Dec 3
     // $0.60 winner copy (updated 09:00:02, below the bbb cursor) is inserted after the public-era scan,
     // standing in for the copy the public first-wins scanner skipped for aaa. Both databases are then away
@@ -1738,7 +1689,7 @@ test('round 8 Blocking 2: a loser-only saved day seeds on restoration without a 
   })
 })
 
-test('round 10 S1: a loser returning after its day seeded consumes the seeded remainder exactly once', async () => {
+test('a loser returning after its day seeded consumes the seeded remainder exactly once', async () => {
   await withHome(async (h) => {
     // Hole A (seeded-day variant): the public state counted the $0.40 Dec 4 loser copy of ID shared (in
     // opencode-aaa.db, its later-updated Dec 5 anchor pinning the cursor past the loser) plus an unrelated
@@ -1810,7 +1761,7 @@ test('round 10 S1: a loser returning after its day seeded consumes the seeded re
   })
 })
 
-test('round 10 S1b: a corrupt reappeared database neither debits nor strands the duplicate; fixing it lets the pass land once', async () => {
+test('a corrupt reappeared database neither debits nor strands the duplicate; fixing it lets the pass land once', async () => {
   await withHome(async (h) => {
     // The S1 seeded-day geometry, plus a snapshot-known opencode-zzz.db (valid and empty during public
     // accounting, so the snapshot includes it at cursor 0). At the return scan zzz's bytes are garbage:
@@ -1874,7 +1825,7 @@ test('round 10 S1b: a corrupt reappeared database neither debits nor strands the
   })
 })
 
-test('round 10 S2: a second loser database returning after the first debit does not debit again', async () => {
+test('a second loser database returning after the first debit does not debit again', async () => {
   await withHome(async (h) => {
     // Hole B (flapping double-debit): the public state counted ID shared Dec 4 $0.40 in opencode-aaa.db
     // (L1) and an unrelated $0.30 Dec 5 row in nightly; the middle database's Dec 5 $0.50 copy (L2) was
@@ -1955,7 +1906,7 @@ test('round 10 S2: a second loser database returning after the first debit does 
   })
 })
 
-test('round 10 S3: forgetting OpenCode clears the ledger, and a later seeding debit is taken once', async () => {
+test('forgetting OpenCode clears the ledger, and a later seeding debit is taken once', async () => {
   await withHome(async (h) => {
     // The A37 fixture driven to its debited upgrade result (winner $0.60 Dec 3, unrelated $0.30 Dec 4
     // remainder, $0.90/2; the stable Dec 4 loser debit is the id's one debit). Forgetting OpenCode must
@@ -2023,7 +1974,7 @@ test('round 10 S3: forgetting OpenCode clears the ledger, and a later seeding de
   })
 })
 
-test('round 10 S4: the debit ledger and DB presence flags round-trip, and malformed values drop safely', () => {
+test('the debit ledger and DB presence flags round-trip, and malformed values drop safely', () => {
   assert.deepEqual(emptyState().opencodeDebitedIds, [], 'a fresh state starts with an empty ledger')
 
   const st = emptyState()
@@ -2093,7 +2044,7 @@ test('round 10 S4: the debit ledger and DB presence flags round-trip, and malfor
 })
 
 /**
- * Round 9: the `state.seen` evidence the 5832237 public scanner would have saved for the given counted
+ * The `state.seen` evidence the prior public scanner would have saved for the given counted
  * copies -- `[hash32('opencode:' + id), hour bucket of its creation, ...]`, the first counted copy per id
  * in sorted database order (that scanner called `seen.has(ev.key, ev.t)`). The current scanner standing in
  * for it does not populate Seen for OpenCode, so a fixture that needs counted-copy evidence injects it here
@@ -2126,9 +2077,9 @@ async function insertFinishedRow(dbPath: string, row: { id: string; at: string; 
   db.close()
 }
 
-test('round 9 Fix 1: a restored winner below its database cursor upserts in the reappearance pass', async () => {
+test('a restored winner below its database cursor upserts in the reappearance pass', async () => {
   await withHome(async (h) => {
-    // Codex round-8 Blocking 1: aaa holds x Dec 3 $0.40 (updated Dec 5 09:00:01), a visible Dec 4 $0.20
+    // aaa holds x Dec 3 $0.40 (updated Dec 5 09:00:01), a visible Dec 4 $0.20
     // (updated 09:00:02) and an unfinished cursor row (updated 09:00:05); bbb holds x Dec 4 $0.60 (updated
     // 09:00:03, below its unfinished cursor row at 09:00:06). Public accounting (aaa first, Seen first-wins)
     // saved $0.60/2 split $0.40 Dec 3 + $0.20 Dec 4. Standing in for it with the current scanner, bbb starts
@@ -2187,9 +2138,9 @@ test('round 9 Fix 1: a restored winner below its database cursor upserts in the 
   })
 })
 
-test('round 9 Fix 1b: a below-cursor new id in a returning database is retained and consumes its seeded remainder share', async () => {
+test('a below-cursor new id in a returning database is retained and consumes its seeded remainder share', async () => {
   await withHome(async (h) => {
-    // The no-retained-entry half of Fix 1: aaa holds x Dec 3 $0.40 (updated 09:00:01) and visible Dec 4
+    // The no-retained-entry case: aaa holds x Dec 3 $0.40 (updated 09:00:01) and visible Dec 4
     // $0.20 (updated 09:00:02) with an unfinished cursor row (09:00:06); bbb holds an independent Dec 4
     // $0.30 copy (updated 09:00:03) below its own unfinished cursor row (09:00:07). Public saved $0.90/3
     // ($0.40 Dec 3, $0.50 Dec 4). At upgrade bbb is away, so Dec 4 seeds from the visible row alone and its
@@ -2236,13 +2187,13 @@ test('round 9 Fix 1b: a below-cursor new id in a returning database is retained 
 })
 
 /**
- * Codex round-8 Blocking 2 geometry, both variants: aaa holds x Dec 3 $0.60 (updated Dec 5 09:00:04, the
+ * aaa holds x Dec 3 $0.60 (updated Dec 5 09:00:04, the
  * newest copy), middle holds x Dec 4 $0.50 (updated 09:00:02) and nightly an unrelated Dec 4 $0.30 (updated
  * 09:00:03). The public scanner counted x from aaa (sorted first; Seen hour = the Dec 3 creation hour) plus
  * the nightly row: $0.90/2. The middle copy was never counted, so no loser debit may touch Dec 4 -- neither
  * at all-visible seeding, nor while nightly is away erasing its preserved remainder, nor on nightly return.
  */
-async function round9CountedWinnerScenario(h: HomeScope, nightlyAway: boolean): Promise<void> {
+async function countedWinnerScenario(h: HomeScope, nightlyAway: boolean): Promise<void> {
   const aaa = await makeNamedDbRows(h.paths.opencode, 'opencode-aaa.db', [
     { id: 'x', at: '2026-12-03T08:00:00Z', updated: '2026-12-05T09:00:04Z', cost: 0.6 },
   ])
@@ -2300,21 +2251,21 @@ async function round9CountedWinnerScenario(h: HomeScope, nightlyAway: boolean): 
   }
 }
 
-test('round 9 Fix 2: the public-counted winner copy means the sole loser never debits (all visible)', async () => {
+test('the public-counted winner copy means the sole loser never debits (all visible)', async () => {
   await withHome(async (h) => {
-    await round9CountedWinnerScenario(h, false)
+    await countedWinnerScenario(h, false)
   })
 })
 
-test('round 9 Fix 2: the public-counted winner copy preserves the absent unrelated remainder (nightly away, then return)', async () => {
+test('the public-counted winner copy preserves the absent unrelated remainder (nightly away, then return)', async () => {
   await withHome(async (h) => {
-    await round9CountedWinnerScenario(h, true)
+    await countedWinnerScenario(h, true)
   })
 })
 
-test('round 9 Fix 3: two ids colliding in hash32 keep distinct ledger entries, so the second debit is not suppressed', async () => {
+test('two ids colliding in hash32 keep distinct ledger entries, so the second debit is not suppressed', async () => {
   await withHome(async (h) => {
-    // Codex round-8 Blocking 3: these distinct ids collide under hash32('opencode:' + id).
+    // these distinct ids collide under hash32('opencode:' + id).
     const id1 = 'msg_7a94a5c7e077a87ac38d1d91'
     const id2 = 'msg_45a69542b8ced3b9b45c69c4'
     assert.equal(hash32(`opencode:${id1}`), 750580486)

@@ -23,8 +23,8 @@ jobs:
   # runner. So this job downloads the pinned Linux build (~200 MB), checks its published sha256, takes
   # those files from it, and runs the same command `orca plugin test` runs. Verified while adding this job
   # by running the .deb's own CLI (`node out/cli/index.js plugin test .`) against this tree: the suite
-  # passed (246 tests then, 250 with tests/prices.test.mjs, 315 in the current tree) on node 22 with no display, no running Orca
-  # app, no sign-in and no network, and again under `env -i`. Bumping Orca means bumping both the tag and
+  # passed on node 22 with no display, no running Orca app, no sign-in and no network, and again under
+  # `env -i`. Bumping Orca means bumping both the tag and
   # the sha256 (the release's asset digest).
   unit:
     runs-on: ubuntu-latest
@@ -46,8 +46,18 @@ jobs:
           mkdir -p "$RUNNER_TEMP/orca-kit"
           dpkg-deb --fsys-tarfile "$RUNNER_TEMP/$ORCA_DEB" |
             tar -x -C "$RUNNER_TEMP/orca-kit" \
-              ./opt/Orca/resources/app.asar.unpacked/resources/plugins/declarative
+              ./opt/Orca/resources/app.asar.unpacked/resources/plugins/declarative \
+              ./opt/Orca/resources/plugins/declarative \
+              ./opt/Orca/resources/plugins/types
           test -f "$RUNNER_TEMP/orca-kit/opt/Orca/resources/app.asar.unpacked/resources/plugins/declarative/orca-test-register.mjs"
+      - name: Generate Orca declarations and type-check
+        run: |
+          set -euo pipefail
+          resources="$RUNNER_TEMP/orca-kit/opt/Orca/resources"
+          node scripts/generate-types.mjs \
+            --declarative "$resources/plugins/declarative" \
+            --types "$resources/plugins/types"
+          npx --yes --package typescript@5.9.3 -- tsc -p .
       # The file set is the one `orca plugin test` picks up (*.test.ts(x)/mts/js(x)/mjs, skipping
       # dependencies and Orca's generated folder). The kit transpiles the .ts files; the .mjs ones
       # (tests/prices.test.mjs) also run under plain `node --test`.

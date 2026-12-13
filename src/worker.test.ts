@@ -1,7 +1,11 @@
 // Runs src/worker.ts over a mock host with OpenRouter faked at the fetch boundary.
-import { assert, mockHost as baseMockHost, mountWorker, test } from 'orca/testing'
+import { assert, mockHost as baseMockHost, mountWorker, test as baseTest } from 'orca/testing'
 // @ts-ignore node typings are not shipped with Orca's test kit
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { after } from 'node:test'
+// @ts-ignore node typings are not shipped with Orca's test kit
+import { AsyncLocalStorage } from 'node:async_hooks'
+// @ts-ignore node typings are not shipped with Orca's test kit
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { tmpdir } from 'node:os'
 // @ts-ignore node typings are not shipped with Orca's test kit
@@ -18,12 +22,37 @@ import { AGENT_KINDS } from './core/agent-registry'
 import { AGENT_SETTINGS_FALSE, claudeLine, codexTurn, enabledMap, jsonResponse, loadFixture, makeOpenCodeCredentialDb, piLine, withHome, type HomeScope } from '../tests/helpers'
 
 // The agents are on unless switched off, and would read this machine's own session files: every test starts with them off.
-// Each host also gets a throwaway agent-state directory, so a worker mounted outside a withHome
-// throwaway home can never read or write this machine's real agent-state cache file. Individual
-// tests may point FISHBONE_STATE_DIR at their own folder before mounting (resolution is at call time).
+// Each host gets a throwaway agent-state directory; the test hooks restore the environment and remove it.
+const allStateDirs: string[] = []
+const testStateDirs = new AsyncLocalStorage<string[]>()
+let activeStateDirs: string[] | undefined
+const test = (name: string, run: () => unknown): Promise<void> => baseTest(name, async () => {
+  const savedStateDir = process.env.FISHBONE_STATE_DIR
+  const ownStateDirs: string[] = []
+  activeStateDirs = ownStateDirs
+  try {
+    await testStateDirs.run(ownStateDirs, run)
+  } finally {
+    for (const dir of ownStateDirs) rmSync(dir, { recursive: true, force: true })
+    if (savedStateDir === undefined) delete process.env.FISHBONE_STATE_DIR
+    else process.env.FISHBONE_STATE_DIR = savedStateDir
+    activeStateDirs = undefined
+  }
+})
+// A pending worker write can finish after its test wrapper; remove fixture paths once the suite settles too.
+after(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  for (const dir of allStateDirs) rmSync(dir, { recursive: true, force: true })
+})
+
+// Each test may point FISHBONE_STATE_DIR at its own folder before mounting (resolution is at call time).
 type HostOptions = NonNullable<Parameters<typeof baseMockHost>[0]>
 const mockHost = (opts: HostOptions = {}): ReturnType<typeof baseMockHost> => {
-  process.env.FISHBONE_STATE_DIR = mkdtempSync(join(tmpdir(), 'fishbone-state-'))
+  const stateDir = mkdtempSync(join(tmpdir(), 'fishbone-state-'))
+  const ownerDirs = testStateDirs.getStore() ?? activeStateDirs
+  ownerDirs?.push(stateDir)
+  allStateDirs.push(stateDir)
+  process.env.FISHBONE_STATE_DIR = stateDir
   return baseMockHost({ ...opts, settings: { ...AGENT_SETTINGS_FALSE, ...(opts.settings ?? {}) } })
 }
 
