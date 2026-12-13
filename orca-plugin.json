@@ -168,56 +168,56 @@
       {
         "key": "showOpenrouter",
         "title": "Show OpenRouter",
-        "description": "Off hides OpenRouter everywhere in the panel and leaves it out of every total, budget and alert. The key stays saved, and its history keeps filling in.",
+        "description": "Off only hides OpenRouter from the panel, totals, budgets and alerts; its key stays saved and readings continue. Disconnecting removes its cached totals and bookmarks, and reconnecting can recover only data OpenRouter still reports.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "showDeepseek",
         "title": "Show DeepSeek",
-        "description": "Off hides DeepSeek everywhere in the panel and leaves it out of every total, budget and alert. The key stays saved, and its readings keep being taken.",
+        "description": "Off only hides DeepSeek from the panel, totals, budgets and alerts; its key stays saved and readings continue. Disconnecting erases its local history, which cannot be rebuilt from a new balance alone.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "claudeUsage",
         "title": "Show Claude Code",
-        "description": "Estimates what Claude Code costs at API prices from the session files it keeps on this machine (token counts, models and times, never message text), and shows your real 5-hour and weekly limits, asked of Anthropic the way Orca's own usage bar does, with the sign-in Claude Code keeps here. macOS may ask before it reads that from the Keychain. The sign-in is used for that one request and never saved, logged or shown.",
+        "description": "Estimates what Claude Code costs at API prices from the session files it keeps on this machine (token counts, models and times, never message text), and shows your real 5-hour and weekly limits, asked of Anthropic the way Orca's own usage bar does, with the sign-in Claude Code keeps here. macOS may ask before it reads that from the Keychain. The sign-in is used for that one request and never saved, logged or shown. Turning this off removes its cached totals and bookmarks; only surviving session files can be reread.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "opencodeUsage",
         "title": "Show OpenCode",
-        "description": "Estimates what OpenCode costs from the database it keeps on this machine (token counts, models, times and the cost it wrote down, never message text). With a Go subscription, also shows your Go 5-hour, weekly and monthly limits, asked of OpenCode with the sign-in it keeps on this machine (used for that one request, never saved or shown).",
+        "description": "Estimates what OpenCode costs from the database it keeps on this machine (token counts, models, times and the cost it wrote down, never message text). With a Go subscription, also shows your Go 5-hour, weekly and monthly limits, asked of OpenCode with the sign-in it keeps on this machine (used for that one request, never saved or shown). Turning this off removes its cached totals and bookmarks; only surviving database rows can be reread.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "ompUsage",
         "title": "Show OMP",
-        "description": "Estimates what OMP costs from the session files it keeps on this machine (token counts, models, times and the cost it wrote down, never message text). Nothing leaves your machine.",
+        "description": "Estimates what OMP costs from the session files it keeps on this machine (token counts, models, times and the cost it wrote down, never message text). Nothing leaves your machine. Turning this off removes its cached totals and bookmarks; only surviving session files can be reread.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "piUsage",
         "title": "Show Pi",
-        "description": "Reads the cost Pi records in the session files it keeps on this machine (token counts, models, times and the recorded cost, never message text). Pi is counted on its own, apart from OMP. Nothing leaves your machine.",
+        "description": "Reads the cost Pi records in the session files it keeps on this machine (token counts, models, times and the recorded cost, never message text). Pi is counted on its own, apart from OMP. Nothing leaves your machine. Turning this off removes its cached totals and bookmarks; only surviving session files can be reread.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "antigravityUsage",
         "title": "Show Antigravity",
-        "description": "Counts the tokens Antigravity's CLI uses, from the conversation databases it keeps on this machine (token counts, models and times, never message text). Its models have no public price, so it shows tokens, not a cost. Nothing leaves your machine.",
+        "description": "Counts the tokens Antigravity's CLI uses, from the conversation databases it keeps on this machine (token counts, models and times, never message text). Its models have no public price, so it shows tokens, not a cost. Nothing leaves your machine. Turning this off removes its cached totals and bookmarks; only surviving conversation databases can be reread.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "codexUsage",
         "title": "Show Codex",
-        "description": "Estimates what Codex costs at API prices from the session files it keeps on this machine (token counts, models, times and the limits it reports, never message text), and shows when its limits reset. Nothing leaves your machine.",
+        "description": "Estimates what Codex costs at API prices from the session files it keeps on this machine (token counts, models, times and the limits it reports, never message text), and shows when its limits reset. Nothing leaves your machine. Turning this off removes its cached totals and bookmarks; only surviving session files can be reread.",
         "type": "boolean",
         "default": true
       }

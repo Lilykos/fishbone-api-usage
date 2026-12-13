@@ -1,12 +1,14 @@
 import { assert, test } from 'orca/testing'
 // @ts-ignore node typings are not shipped with Orca's test kit
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { tmpdir } from 'node:os'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { join } from 'node:path'
 import { addToDays, burnPerDay, daysFromSnapshots, type DeepSeekAccount, type DeepSeekSnapshot, type DsDays } from '../core/deepseek'
 import { serializedBytes, readAccountState, writeAccountState, OPENROUTER_STATE_FILE, DEEPSEEK_STATE_FILE } from './account-state'
+
+declare const process: { platform: string }
 
 const MIN = 60_000
 const DAY = 24 * 60 * MIN
@@ -104,6 +106,29 @@ test('failed replacement leaves the last good account document readable and retr
     assert.deepEqual(await readAccountState(dir, OPENROUTER_STATE_FILE), good)
     await writeAccountState(dir, OPENROUTER_STATE_FILE, { reading: 2 })
     assert.deepEqual(await readAccountState(dir, OPENROUTER_STATE_FILE), { reading: 2 })
+  })
+})
+
+test('new and replacement account files are owner-only, and new directories are private on POSIX', async () => {
+  if (process.platform === 'win32') return
+  await withTempDir(async (base) => {
+    const parent = join(base, 'user-selected')
+    const dir = join(parent, 'new-account-dir')
+    await writeAccountState(dir, OPENROUTER_STATE_FILE, { reading: 1 })
+    assert.equal(statSync(dir).mode & 0o777, 0o700, 'the newly created app directory is owner-only')
+    const file = join(dir, OPENROUTER_STATE_FILE)
+    assert.equal(statSync(file).mode & 0o777, 0o600, 'the new account file is owner-only')
+
+    chmodSync(file, 0o644)
+    await writeAccountState(dir, OPENROUTER_STATE_FILE, { reading: 2 })
+    assert.equal(statSync(file).mode & 0o777, 0o600, 'atomic replacement restores the owner-only mode')
+
+    await writeAccountState(dir, OPENROUTER_STATE_FILE, { reading: 2 })
+    assert.equal(statSync(file).mode & 0o777, 0o600, 'a second atomic replacement stays owner-only')
+
+    chmodSync(parent, 0o750)
+    await writeAccountState(parent, OPENROUTER_STATE_FILE, { reading: 3 })
+    assert.equal(statSync(parent).mode & 0o777, 0o750, 'an existing user-selected directory keeps its mode')
   })
 })
 

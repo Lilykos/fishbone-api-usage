@@ -2244,7 +2244,7 @@ const PROVIDER_UI = {
     savedText: 'Connected to OpenRouter',
     disconnectedText: 'OpenRouter disconnected',
     removeError: "Couldn't disconnect: ",
-    removeNote: '',
+    removeNote: ' Its local cache will be erased; after reconnecting, only data OpenRouter still reports can be recovered.',
     resultOk: 'Connected to OpenRouter',
     busy: () => state.connBusy, setBusy: (v) => { state.connBusy = v; },
     msg: () => state.keyMsg, setMsg: (m) => { state.keyMsg = m; },
@@ -2270,7 +2270,7 @@ const PROVIDER_UI = {
     savedText: 'Connected to DeepSeek',
     disconnectedText: 'DeepSeek disconnected',
     removeError: "Couldn't remove the DeepSeek key: ",
-    removeNote: ' Its readings are forgotten too.',
+    removeNote: ' Its local readings and derived history will be erased and cannot be rebuilt from a new balance alone.',
     resultOk: 'Connected to DeepSeek · balance updated',
     busy: () => state.dsBusy, setBusy: (v) => { state.dsBusy = v; },
     msg: () => state.dsMsg, setMsg: (m) => { state.dsMsg = m; },
@@ -2348,7 +2348,7 @@ function settingsHtml() {
   const s = state.settings;
   const recent = state.savedAt && Date.now() - state.savedAt < 1600;
   const top = `<div class="set-top"><button type="button" class="btn ghost back" data-act="back" data-fk="back" aria-label="Back to ${esc((PAGES.find(([id]) => id === state.tab) || TABS[0])[1])}">${ICON.back}Back</button><h2 id="h-settings">Settings</h2><p id="set-saved" class="${recent ? 'saved' : 'side'} set-saved" role="status">${recent ? 'Saved' : 'Changes save on their own'}</p></div>`;
-  const account = settingsGroup('conn', 'Accounts', "Connect either or both. Keys are verified once, then kept in Orca's encrypted secret store. The plugin only reads: it never changes anything on an account.", providerSettingsHtml('openrouter') + providerSettingsHtml('deepseek'));
+  const account = settingsGroup('conn', 'Accounts', "Connect either or both. Keys are verified once, then kept in Orca's encrypted secret store. The plugin only reads: it never changes anything on an account. Disconnecting erases that account's local cache; DeepSeek's balance history cannot be rebuilt from a new balance alone.", providerSettingsHtml('openrouter') + providerSettingsHtml('deepseek'));
   if (!s) return top + account + `<p class="${state.settingsErr ? 'err-t' : 'muted'}"${state.settingsErr ? ' role="alert"' : ''}>${state.settingsErr ? "Couldn't load settings: " + esc(said(state.settingsErr)) + ' Close and reopen the panel to try again.' : 'Loading settings…'}</p>`;
   const col = coloured();
   const style = settingsRow('Banner', col ? 'The headline in a coloured banner' : 'The headline sits quietly under the title', `<select class="select" aria-label="Banner style" data-set="bannerStyle" data-fk="set:bannerStyle">${BANNER_STYLES.map(([v, l]) => `<option value="${v}"${(col ? 'coloured' : 'quiet') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`);
@@ -2368,7 +2368,7 @@ function settingsHtml() {
   const lk = linked();
   const srcRow = (key, cls, name, desc, setting) => settingsRow(`<span class="src-t"><span class="prov-av ${cls}" aria-hidden="true">${logo(key, 14)}</span>${name}</span>`, desc, settingsSwitch(setting, 'Show ' + name));
   const notYet = (id) => (lk[id] ? '' : ' Not connected yet: add a key under Accounts.');
-  const sources = settingsGroup('sources', 'Show in the panel', "Hidden sources are excluded from totals and alerts. Turning off an agent also forgets its local usage data.", `
+  const sources = settingsGroup('sources', 'Show in the panel', "Hidden accounts are excluded from totals and alerts but stay connected and keep collecting readings. Turning off an agent removes its cached totals and bookmarks; turning it back on can reread only source files that still exist, so missing session history cannot be recovered.", `
     ${srcRow('openrouter', '', 'OpenRouter', 'Credits, spend, models and keys.' + notYet('openrouter'), 'showOpenrouter')}
     ${srcRow('deepseek', 'ds', 'DeepSeek', 'Balance and estimated spend.' + notYet('deepseek'), 'showDeepseek')}
     ${AGENT_IDS.map((id) => srcRow(id, AGENTS[id].cls, AGENTS[id].name, AGENTS[id].shortDesc, AGENTS[id].setting)).join('')}`);

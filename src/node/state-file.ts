@@ -97,11 +97,12 @@ let tmpCounter = 0
  * back to the quota-limited parts.
  */
 export async function writeStateFile(dir: string, state: AgentState): Promise<void> {
-  await mkdir(dir, { recursive: true })
+  // `mode` applies only to directories this call creates; an existing user-selected parent is untouched.
+  await mkdir(dir, { recursive: true, mode: 0o700 })
   const file = join(dir, STATE_FILE_NAME)
   const tmp = `${file}.${process.pid}.${++tmpCounter}.tmp`
   try {
-    await writeFile(tmp, JSON.stringify(state), 'utf8')
+    await writeFile(tmp, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 })
     await rename(tmp, file)
   } catch (e) {
     await unlink(tmp).catch(() => undefined)

@@ -2,7 +2,7 @@
 // state written there comes back whole (or salvages a torn one), with no temporary file left behind.
 import { assert, test } from 'orca/testing'
 // @ts-ignore node typings are not shipped with Orca's test kit
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { tmpdir } from 'node:os'
 // @ts-ignore node typings are not shipped with Orca's test kit
@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { emptyState, packState, pathKey, type AgentState } from '../core/agents'
 import { STATE_FILE_NAME, deleteStateFile, readStateFile, resolveStateDir, writeStateFile } from './state-file'
 
-declare const process: { env: Record<string, string | undefined> }
+declare const process: { env: Record<string, string | undefined>; platform: string }
 
 const NOW = Date.parse('2026-12-05T12:00:00Z')
 
@@ -123,6 +123,29 @@ test('writing creates the state directory when it does not exist yet', async () 
     const st = fixtureState()
     await writeStateFile(dir, st)
     assert.deepEqual(await readStateFile(dir), st)
+  })
+})
+
+test('new and replacement state files are owner-only, and new directories are private on POSIX', async () => {
+  if (process.platform === 'win32') return
+  await withTempDir(async (base) => {
+    const parent = join(base, 'user-selected')
+    const dir = join(parent, 'new-state-dir')
+    await writeStateFile(dir, fixtureState())
+    assert.equal(statSync(dir).mode & 0o777, 0o700, 'the newly created app directory is owner-only')
+    const file = join(dir, STATE_FILE_NAME)
+    assert.equal(statSync(file).mode & 0o777, 0o600, 'the new state file is owner-only')
+
+    chmodSync(file, 0o644)
+    await writeStateFile(dir, fixtureState())
+    assert.equal(statSync(file).mode & 0o777, 0o600, 'atomic replacement restores the owner-only mode')
+
+    await writeStateFile(dir, fixtureState())
+    assert.equal(statSync(file).mode & 0o777, 0o600, 'a second atomic replacement stays owner-only')
+
+    chmodSync(parent, 0o750)
+    await writeStateFile(parent, fixtureState())
+    assert.equal(statSync(parent).mode & 0o777, 0o750, 'an existing user-selected directory keeps its mode')
   })
 })
 

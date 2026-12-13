@@ -27,7 +27,8 @@ export async function readAccountState<T>(dir: string, name: string): Promise<T 
 
 /** Writes the complete replacement beside its target, then atomically renames it into place. */
 export async function writeAccountState(dir: string, name: string, value: unknown): Promise<void> {
-  await mkdir(dir, { recursive: true })
+  // `mode` applies only to directories this call creates; an existing user-selected parent is untouched.
+  await mkdir(dir, { recursive: true, mode: 0o700 })
   const file = join(dir, name)
   const tmp = `${file}.${process.pid}.${++tmpCounter}.tmp`
   try {
