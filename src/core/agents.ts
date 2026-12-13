@@ -45,6 +45,9 @@ export interface OpencodeRetainedMessage {
   finished?: boolean
 }
 
+/** Shared contribution row for folded identities. */
+export type OpencodeFoldedRow = [date: string, model: string, input: number, cacheRead: number, cacheWrite5m: number, cacheWrite1h: number, output: number, cost: number, via: 0 | 1]
+
 export interface FileState {
   k: AgentKind
   /** Bytes already read (always up to just after a newline). */
@@ -91,6 +94,10 @@ export interface AgentState {
    * count) plus any entries on days that have not seeded yet.
    */
   opencodeMessages?: Record<string, OpencodeRetainedMessage>
+  /** Contribution rows shared by folded ids; repeated tokens/costs only occupy one tuple. */
+  opencodeFoldedRows?: OpencodeFoldedRow[]
+  /** Aligned with `opencodeDebitedIds`: each slot is [row index, updated] or null for a loser debit. */
+  opencodeFoldedMessages?: ([number, number | null] | null)[]
   /**
    * OpenCode: per UTC day, the part of the saved day aggregate that no retained message accounts for (the
    * pre-retention remainder). A day key present here -- even with no models -- means the day has been seeded.
@@ -132,7 +139,7 @@ export interface AgentState {
   scannedAt: number | null
 }
 
-export const emptyState = (): AgentState => ({ v: 1, days: Object.fromEntries(AGENT_KINDS.map((k) => [k, {}])) as Record<AgentKind, AgentDays>, recent: [], limits: null, seen: [], seenEpochs: {}, opencodeMigrated: 1, opencodeMessages: {}, opencodeRemainder: {}, opencodeDebitedIds: [], files: {}, scannedAt: null })
+export const emptyState = (): AgentState => ({ v: 1, days: Object.fromEntries(AGENT_KINDS.map((k) => [k, {}])) as Record<AgentKind, AgentDays>, recent: [], limits: null, seen: [], seenEpochs: {}, opencodeMigrated: 1, opencodeMessages: {}, opencodeFoldedRows: [], opencodeFoldedMessages: [], opencodeRemainder: {}, opencodeDebitedIds: [], files: {}, scannedAt: null })
 
 const HOUR = 3_600_000
 export const KEEP_DAYS = 120
@@ -198,6 +205,14 @@ function normalizeState(o: AgentState): AgentState {
   // entry saved before `updated`/`finished` existed likewise keeps them absent; the scan reads a missing
   // update as the oldest possible, so the next present copy replaces it instead of crashing on it.
   if (o.opencodeMessages !== undefined && (typeof o.opencodeMessages !== 'object' || o.opencodeMessages === null || Array.isArray(o.opencodeMessages))) delete o.opencodeMessages
+  if (o.opencodeFoldedRows !== undefined && (!Array.isArray(o.opencodeFoldedRows) || o.opencodeFoldedRows.some((row) => !Array.isArray(row) || row.length !== 9 || typeof row[0] !== 'string' || typeof row[1] !== 'string' || row.slice(2, 8).some((n: unknown) => typeof n !== 'number' || !Number.isFinite(n)) || (row[8] !== 0 && row[8] !== 1)))) {
+    delete o.opencodeFoldedRows
+    delete o.opencodeFoldedMessages
+  }
+  if (o.opencodeFoldedMessages !== undefined) {
+    if (!Array.isArray(o.opencodeFoldedMessages)) delete o.opencodeFoldedMessages
+    else o.opencodeFoldedMessages = o.opencodeFoldedMessages.map((entry) => Array.isArray(entry) && entry.length === 2 && Number.isInteger(entry[0]) && entry[0] >= 0 && entry[0] < (o.opencodeFoldedRows?.length ?? 0) && (entry[1] === null || typeof entry[1] === 'number' && Number.isFinite(entry[1])) ? entry as [number, number | null] : null)
+  }
   if (o.opencodeRemainder !== undefined && (typeof o.opencodeRemainder !== 'object' || o.opencodeRemainder === null || Array.isArray(o.opencodeRemainder))) delete o.opencodeRemainder
   // The snapshot cursors likewise stay absent in a pre-snapshot state (the scan captures them at the next
   // scan entry). A malformed map is dropped rather than trusted as an eligibility set, and a malformed
@@ -216,9 +231,17 @@ function normalizeState(o: AgentState): AgentState {
   // dropped on its own (a numeric entry is a dev-only hash-era ledger record, treated as absent), so no
   // phantom debit suppresses a legitimate one.
   if (o.opencodeDebitedIds !== undefined) {
-    if (!Array.isArray(o.opencodeDebitedIds)) delete o.opencodeDebitedIds
-    else o.opencodeDebitedIds = o.opencodeDebitedIds.filter((v) => typeof v === 'string')
-  }
+    if (!Array.isArray(o.opencodeDebitedIds)) {
+      delete o.opencodeDebitedIds
+      delete o.opencodeFoldedMessages
+    } else {
+      // Folded slots use the ledger's positions. Filter both arrays with the same original indices;
+      // otherwise an invalid ledger entry shifts every later id onto another id's contribution.
+      const valid = o.opencodeDebitedIds.map((v) => typeof v === 'string')
+      if (o.opencodeFoldedMessages) o.opencodeFoldedMessages = o.opencodeFoldedMessages.filter((_, i) => valid[i])
+      o.opencodeDebitedIds = o.opencodeDebitedIds.filter((v): v is string => typeof v === 'string')
+    }
+  } else delete o.opencodeFoldedMessages
   // Presence flags round-trip as saved; a non-boolean flag is unknown presence, dropped like an absent one.
   if (o.files && typeof o.files === 'object') for (const f of Object.values(o.files)) if (f && typeof f === 'object' && f.present !== undefined && typeof f.present !== 'boolean') delete f.present
   // A state saved by the round-6 code carries the snapshot as a bare key list (`opencodeSeedDbs`) instead of
@@ -622,9 +645,12 @@ export function forgetAgent(state: AgentState, kind: AgentKind): boolean {
   if (kind === 'opencode') {
     // The retained messages must go with the days, or the next rebuild would resurrect what was forgotten.
     if (state.opencodeMessages && Object.keys(state.opencodeMessages).length) had = true
+    if (state.opencodeFoldedMessages?.some(Boolean)) had = true
     if (state.opencodeRemainder && Object.keys(state.opencodeRemainder).length) had = true
     if (state.opencodeDebitedIds && state.opencodeDebitedIds.length) had = true
     state.opencodeMessages = {}
+    state.opencodeFoldedRows = []
+    state.opencodeFoldedMessages = []
     state.opencodeRemainder = {}
     // The ledger goes with them: a forgotten agent rebuilds from its present databases, and a debit entry
     // left behind would suppress the one legitimate seeding debit of the rebuilt history.
@@ -654,6 +680,7 @@ export function prune(state: AgentState, now: number): void {
   // otherwise; keying it to PRUNED_KINDS keeps the two horizons from drifting into a new, invented one.
   if (PRUNED_KINDS.includes('opencode')) {
     if (state.opencodeMessages) for (const [id, m] of Object.entries(state.opencodeMessages)) if (m.date < oldest) delete state.opencodeMessages[id]
+    if (state.opencodeFoldedMessages) for (const [i, m] of state.opencodeFoldedMessages.entries()) if (m && (state.opencodeFoldedRows?.[m[0]]?.[0] ?? '') < oldest) state.opencodeFoldedMessages[i] = null
     if (state.opencodeRemainder) for (const d of Object.keys(state.opencodeRemainder)) if (d < oldest) delete state.opencodeRemainder[d]
   }
   const cut = Math.floor(now / 60_000) - RECENT_MINUTES
@@ -668,10 +695,9 @@ export function prune(state: AgentState, now: number): void {
  * the size: on a real machine all ~18,450 retained messages were dated within the last 12 days (a burst
  * history inside the 30-day window), the age cutoff folded nothing, and the packed state still exceeded
  * Orca's 5 MiB storage quota. One retained entry is ~210 bytes of JSON, so the newest 4,000 seeded-day
- * entries cost ~4,000 x ~210 B = ~0.84 MB (plus any unseeded-day entries, below, and the ledger's id
- * strings) -- the recent per-message detail stays well under the quota however large the recent history
- * grows, where before it grew without bound. A day's remainder row is a few numbers per model, so folding
- * is what makes the bound cheap. Totals do not move: the day aggregate is untouched here, and at the next
+ * entries cost ~4,000 x ~210 B = ~0.84 MB (plus any unseeded-day entries, below, and the identity
+ * ledger). The retained detail stays bounded; exact IDs still grow with history. A day's remainder row is
+ * a few numbers per model, so folding is what makes the bound cheap. Totals do not move: the day aggregate is untouched here, and at the next
  * rebuild of the day the remainder merges into the same day/model buckets the retained entries folded from,
  * so retained-plus-remainder recomputes the same aggregate (`rebuildDayAggregate` in the scan).
  *
@@ -700,16 +726,36 @@ export function prune(state: AgentState, now: number): void {
  * twice, and if the compacted state could not be saved this scan, the next scan redoes the fold from the
  * oversized saved state and saves then.
  *
- * Residual bound, unchanged by the count cap: a message changed after being folded (by age or by count)
- * can double-count. Its folded amount lives on in the remainder, and the later changed copy upserts a
- * new retained entry while the remainder keeps the old amount, so the day can over-count by at most that
- * old amount per changed-after-fold message. That is the accepted price of bounding the map: the
- * alternative of keeping every message's detail forever is what exceeded the storage quota.
+ * The shared folded rows and aligned ledger slots preserve enough per-id information to replace a later
+ * changed copy exactly. States compacted by older code have only the debit ID, so their prior amount and
+ * update clock cannot be recovered; those IDs are kept idempotent without guessing an update delta.
  */
+function discardUnreferencedFoldedRows(state: AgentState): void {
+  const rows = state.opencodeFoldedRows
+  if (!rows?.length) return
+  const slots = state.opencodeFoldedMessages ?? []
+  const referenced = new Set<number>()
+  for (const slot of slots) if (slot) referenced.add(slot[0])
+  if (referenced.size === rows.length) return
+  const remap = new Map<number, number>()
+  const live: OpencodeFoldedRow[] = []
+  for (const slot of slots) {
+    if (!slot) continue
+    let index = remap.get(slot[0])
+    if (index === undefined) {
+      index = live.length
+      live.push(rows[slot[0]])
+      remap.set(slot[0], index)
+    }
+    slot[0] = index
+  }
+  state.opencodeFoldedRows = live
+}
+
 export function compactOpencodeMessages(state: AgentState, now: number): void {
   const messages = state.opencodeMessages
   const remainder = state.opencodeRemainder
-  if (!messages || !remainder) return
+  if (!messages || !remainder) { discardUnreferencedFoldedRows(state); return }
   const cutoff = daysAgo(now, OPENCODE_COMPACT_DAYS)
   // Seeded-day candidates only (a remainder key present, even empty); unseeded-day entries neither fold
   // nor count toward the cap. Sorted oldest first by (date, updated, id) so the fold order -- and the
@@ -737,19 +783,30 @@ export function compactOpencodeMessages(state: AgentState, now: number): void {
     toFold.push(pair)
     excess--
   }
-  if (!toFold.length) return
+  if (!toFold.length) { discardUnreferencedFoldedRows(state); return }
   toFold.sort(byAge)
-  let debited: Set<string> | undefined
+  let debitIndex: Map<string, number> | undefined
+  let rowIndex: Map<string, number> | undefined
   for (const [id, entry] of toFold) {
     const row = (remainder[entry.date][entry.model] ??= { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0 })
     row.input += entry.tokens.input; row.cacheRead += entry.tokens.cacheRead; row.cacheWrite5m += entry.tokens.cacheWrite5m
     row.cacheWrite1h += entry.tokens.cacheWrite1h; row.output += entry.tokens.output; row.n++
     row.c = round4((row.c ?? 0) + entry.cost)
     if (entry.via) row.v = round4((row.v ?? 0) + entry.cost)
-    debited ??= new Set((state.opencodeDebitedIds ??= []).filter((v): v is string => typeof v === 'string'))
-    if (!debited.has(id)) { debited.add(id); state.opencodeDebitedIds!.push(id) }
+    const ledger = (state.opencodeDebitedIds ??= [])
+    debitIndex ??= new Map(ledger.map((value, index) => [value, index]))
+    let slot = debitIndex.get(id)
+    if (slot === undefined) { slot = ledger.length; ledger.push(id); debitIndex.set(id, slot) }
+    const rows = (state.opencodeFoldedRows ??= [])
+    const foldedRow: OpencodeFoldedRow = [entry.date, entry.model, entry.tokens.input, entry.tokens.cacheRead, entry.tokens.cacheWrite5m, entry.tokens.cacheWrite1h, entry.tokens.output, entry.cost, entry.via ? 1 : 0]
+    rowIndex ??= new Map(rows.map((value, index) => [JSON.stringify(value), index]))
+    const key = JSON.stringify(foldedRow)
+    let rowSlot = rowIndex.get(key)
+    if (rowSlot === undefined) { rowSlot = rows.length; rows.push(foldedRow); rowIndex.set(key, rowSlot) }
+    ;(state.opencodeFoldedMessages ??= [])[slot] = [rowSlot, typeof entry.updated === 'number' && Number.isFinite(entry.updated) ? entry.updated : null]
     delete messages[id]
   }
+  discardUnreferencedFoldedRows(state)
 }
 
 // ---- the view ----

@@ -9,7 +9,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { antigravityModels, antigravityStep } from '../core/antigravity'
 import { AGENTS, type AgentEntry, type AgentSource } from '../core/agent-registry'
-import { AGENT_KINDS, KEEP_DAYS, RECENT_WINDOW_MS, Seen, addEvent, addOnce, codexStep, compactOpencodeMessages, hash32, opencodeEvent, parseClaude, parsePi, pathKey, prune, seenEpoch, seenKey, type AgentKind, type AgentState, type DayModel, type FileState, type OpencodeRetainedMessage, type OpencodeRow, type Tokens, type UsageEvent } from '../core/agents'
+import { AGENT_KINDS, KEEP_DAYS, RECENT_WINDOW_MS, Seen, addEvent, addOnce, codexStep, compactOpencodeMessages, hash32, opencodeEvent, parseClaude, parsePi, pathKey, prune, seenEpoch, seenKey, type AgentKind, type AgentState, type DayModel, type FileState, type OpencodeFoldedRow, type OpencodeRetainedMessage, type OpencodeRow, type Tokens, type UsageEvent } from '../core/agents'
 import { round4 } from '../core/util'
 
 declare const process: { env: Record<string, string | undefined> }
@@ -907,8 +907,10 @@ async function consumeReappearedLosers(state: AgentState, dbPaths: string[], cou
   const remainder = (state.opencodeRemainder ??= {})
   const ledger = (state.opencodeDebitedIds ??= [])
   const debited = new Set(ledger.filter((v): v is string => typeof v === 'string'))
+  const ledgerIndex = new Map(ledger.map((id, index) => [id, index]))
+  const foldedSlots = (state.opencodeFoldedMessages ??= [])
   const markDebited = (id: string): void => {
-    if (!debited.has(id)) { debited.add(id); ledger.push(id) }
+    if (!debited.has(id)) { debited.add(id); ledgerIndex.set(id, ledger.length); ledger.push(id) }
   }
   const affected = new Set<string>()
   // Seeds one upsert-affected day that has no remainder key yet, before the upsert below mutates the
@@ -928,11 +930,11 @@ async function consumeReappearedLosers(state: AgentState, dbPaths: string[], cou
   // seeded first (see `seedDayForUpsert`), and an id entering retention here consumes its share of a seeded
   // winner day's remainder exactly as the rebuild's winner-consumption loop does (an id that already had a
   // retained entry consumes nothing: its share was accounted when it entered). The ledger is untouched.
-  const upsertWinningCopy = (id: string, best: OpencodeRow & { updated: number }, ev: UsageEvent, retainedBefore: OpencodeRetainedMessage | undefined): void => {
+  const upsertWinningCopy = (id: string, best: OpencodeRow & { updated: number }, ev: UsageEvent, retainedBefore: OpencodeRetainedMessage | undefined, foldedBefore = false, consume = true): void => {
     seedDayForUpsert(ev.date)
     if (retainedBefore && retainedBefore.date !== ev.date) seedDayForUpsert(retainedBefore.date)
     messages[id] = { date: ev.date, model: ev.model, tokens: { ...ev.tokens }, cost: ev.cost ?? 0, via: ev.via ?? false, updated: Number.isFinite(best.updated) ? best.updated : 0, finished: best.completed !== null }
-    if (!retainedBefore) {
+    if (!retainedBefore && !foldedBefore && consume) {
       const row = remainder[ev.date]?.[ev.model]
       if (row) {
         subtractContribution(row, ev.tokens, 1, ev.cost ?? 0, ev.via ? ev.cost ?? 0 : 0)
@@ -969,7 +971,23 @@ async function consumeReappearedLosers(state: AgentState, dbPaths: string[], cou
       // so without this it would be lost forever. An unfinished copy (no event) retains nothing.
       if (!retained) {
         if (!bestEv || best.completed === null) continue
-        upsertWinningCopy(id, best, bestEv, undefined)
+        const index = ledgerIndex.get(id)
+        const slot = index === undefined ? null : foldedSlots[index]
+        const old = slot && state.opencodeFoldedRows?.[slot[0]]
+        if (old) {
+          if ((Number.isFinite(best.updated) ? best.updated : 0) <= (slot![1] ?? Number.NEGATIVE_INFINITY)) continue
+          const oldDay = remainder[old[0]]
+          const oldRow = oldDay?.[old[1]]
+          if (oldRow) {
+            subtractContribution(oldRow, { input: old[2], cacheRead: old[3], cacheWrite5m: old[4], cacheWrite1h: old[5], output: old[6] }, 1, old[7], old[8] ? old[7] : 0)
+            if (rowIsEmpty(oldRow)) delete oldDay[old[1]]
+          }
+          foldedSlots[index!] = null
+          affected.add(old[0])
+          upsertWinningCopy(id, best, bestEv, undefined, true)
+        } else if (!debited.has(id)) {
+          upsertWinningCopy(id, best, bestEv, undefined, false, !!eligibleLoserEvent(best, snapshotCursor) && best.updated <= snapshotCursor)
+        }
         continue
       }
       // A copy that wins the preference ordering over the retained entry upserts here: the incremental scan
@@ -1053,10 +1071,9 @@ async function consumeReappearedLosers(state: AgentState, dbPaths: string[], cou
  * total also preserves any replay inflation already in it, rather than deflating the day to whatever rows are
  * visible now -- the accepted trade-off for never losing the spend of a database absent at upgrade. A wholly
  * missing day there (no winning present, retained or seeded-loser finished row in any present database) is still
- * left untouched and unseeded. When an id first enters retention on an already-seeded day, its contribution is
- * subtracted from that day's remainder -- it is taken to be the pre-retention share the remainder carried for
- * it, clamped at zero (a negative money remainder is left untouched, see `subtractContribution`) -- while an
- * id already retained simply replaces its own winning entry and leaves the remainder alone.
+ * left untouched and unseeded. On an already-seeded day a genuinely new id adds its full contribution.
+ * A snapshot-era id whose previous amount may be in the unidentified migration remainder consumes that
+ * share. A folded id replaces its recorded contribution; an already retained id replaces its detail.
  *
  * The rounds 6-10 guards bound that seeding. Loser-debit eligibility: a losing copy subtracts only when its
  * database is in the persisted snapshot AND it was already finished at public accounting -- any non-null
@@ -1171,6 +1188,13 @@ async function rebuildOpencodeDays(state: AgentState, dbPaths: string[], days: S
   }
   // Everything below mutates retained state, so it runs only after every database has been read.
   const messages = (state.opencodeMessages ??= {})
+  const foldedSlots = (state.opencodeFoldedMessages ??= [])
+  const folded = new Map<string, { row: OpencodeFoldedRow; updated: number | null; index: number }>()
+  for (const [index, id] of (state.opencodeDebitedIds ?? []).entries()) {
+    const slot = foldedSlots[index]
+    const row = slot && state.opencodeFoldedRows?.[slot[0]]
+    if (row) folded.set(id, { row, updated: slot![1], index })
+  }
   const remainder = (state.opencodeRemainder ??= {})
   const seededBefore = new Set(Object.keys(remainder))
   const asEvent = retainedAsEvent
@@ -1199,11 +1223,27 @@ async function rebuildOpencodeDays(state: AgentState, dbPaths: string[], days: S
     return candidate.updated > retainedUpdated
   }
   const winning = new Map<string, PresentOpencode>()
-  for (const [id, candidate] of present) if (winsOverRetained(candidate, messages[id])) winning.set(id, candidate)
+  for (const [id, candidate] of present) {
+    const prior = folded.get(id)
+    if (prior) {
+      if (candidate.updated > (prior.updated ?? Number.NEGATIVE_INFINITY)) winning.set(id, candidate)
+    } else if (messages[id]) {
+      if (winsOverRetained(candidate, messages[id])) winning.set(id, candidate)
+    } else if (!debited.has(id)) {
+      // Old compacted states have a debit-ledger id but no contribution record. Its unchanged return
+      // cannot be added safely, and the prior amount of a changed return is irrecoverable.
+      winning.set(id, candidate)
+    }
+  }
   const existedBefore = new Map<string, string>()
   for (const id of present.keys()) {
     const m = messages[id]
     if (m) existedBefore.set(id, m.date)
+  }
+  const foldedBefore = new Map<string, { row: OpencodeFoldedRow; index: number }>()
+  for (const id of winning.keys()) {
+    const prior = folded.get(id)
+    if (prior) foldedBefore.set(id, prior)
   }
   // Ids seeded in this rebuild: winning entries entering retention for the first time. Their losing copies
   // are the ones an already-seeded day's remainder may be carrying (see the consumption loop below: that
@@ -1344,6 +1384,7 @@ async function rebuildOpencodeDays(state: AgentState, dbPaths: string[], days: S
     const before = existedBefore.get(id)
     if (before !== undefined && before !== candidate.ev.date) recompute.add(before)
   }
+  for (const entry of foldedBefore.values()) recompute.add(entry.row[0])
   // In a full-scan seeding rebuild, winners and picked losers outside the dirty window join the recompute
   // set too: a winner on an unsaved day must seed and rebuild its new day aggregate in this same pass, and
   // a picked loser on a saved day outside the window must debit that day when it seeds. (A saved day
@@ -1414,13 +1455,30 @@ async function rebuildOpencodeDays(state: AgentState, dbPaths: string[], days: S
     // remainder is empty by construction.
     for (const loser of losers) if (state.days.opencode[day]?.[loser.ev.model]) markDebited(loser.id)
   }
+  // A changed folded id replaces the exact contribution saved at compaction. Remove that contribution
+  // from its old day's remainder before the new winning version enters retention.
+  for (const [id, entry] of foldedBefore) {
+    const old = entry.row
+    const dayRemainder = remainder[old[0]]
+    const row = dayRemainder?.[old[1]]
+    if (row) {
+      subtractContribution(row, { input: old[2], cacheRead: old[3], cacheWrite5m: old[4], cacheWrite1h: old[5], output: old[6] }, 1, old[7], old[8] ? old[7] : 0)
+      if (rowIsEmpty(row)) delete dayRemainder[old[1]]
+    }
+    foldedSlots[entry.index] = null
+  }
   // An id entering retention on an already-seeded day consumes the remainder share it represents. This
   // is the winner's own share, not a loser debit, so it neither consults nor marks the ledger: the id's
   // one loser debit (a different bucket's counted copy) remains available to the paths below and to the
   // reappearance consumption pass.
   for (const [id, candidate] of winning) {
     const ev = candidate.ev
-    if (existedBefore.has(id) || !seededBefore.has(ev.date)) continue
+    if (existedBefore.has(id) || foldedBefore.has(id) || !seededBefore.has(ev.date)) continue
+    // Ordinary ingestion adds a genuinely new id. Only a pre-retention snapshot can carry an
+    // unidentified prior contribution for this id; a row already finished and updated by that
+    // snapshot cursor is conservatively treated as its returning historical copy.
+    const source = (allRowsById.get(id) ?? []).find((copy) => copy.row === byId.get(id))
+    if (!source || !eligibleLoserEvent(source.row, seedCursors[source.dbKey]) || source.row.updated > seedCursors[source.dbKey]) continue
     const dayRemainder = remainder[ev.date]
     const row = dayRemainder?.[ev.model]
     if (!row) continue

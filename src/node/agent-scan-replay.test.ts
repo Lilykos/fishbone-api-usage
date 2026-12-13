@@ -2052,6 +2052,21 @@ test('round 10 S4: the debit ledger and DB presence flags round-trip, and malfor
   assert.ok(filtered)
   assert.deepEqual(filtered!.opencodeDebitedIds, ['shared', 'other'], 'only string ledger entries survive unpack; numeric hash-era entries drop as absent')
 
+  entries.opencodeFoldedRows = [
+    ['2026-12-03', 'kimi-k3', 111, 0, 0, 0, 1, 0.11, 1],
+    ['2026-12-04', 'kimi-k3', 222, 0, 0, 0, 2, 0.22, 0],
+  ]
+  entries.opencodeFoldedMessages = [null, [0, 123], null, null, [1, 456]]
+  const aligned = unpackState([JSON.stringify(entries)])
+  assert.ok(aligned)
+  assert.deepEqual(aligned!.opencodeDebitedIds, ['shared', 'other'])
+  assert.deepEqual(aligned!.opencodeFoldedMessages, [[0, 123], [1, 456]], 'filtering invalid ledger ids preserves their folded slots')
+
+  entries.opencodeDebitedIds = 'not-an-array'
+  const noLedger = unpackState([JSON.stringify(entries)])
+  assert.ok(noLedger)
+  assert.equal(noLedger!.opencodeFoldedMessages, undefined, 'folded slots without a usable id ledger are discarded')
+
   // A counted-Seen value saved beside the state by an older build is dropped at unpack whatever its shape:
   // the field no longer exists, so neither a well-formed map nor a malformed one is kept or trusted.
   for (const legacy of [{ [String(hash32('opencode:shared'))]: 491234, '42': 491235 }, 'not-a-map', { good: 491234, bad: 'nope', negative: -1, nil: null }]) {
@@ -2871,6 +2886,153 @@ test('compaction count boundary: 4000 recent seeded entries fold none, the 4001s
   assert.deepEqual(st.opencodeRemainder['2026-12-03']['kimi-k3'], { input: 111, cacheRead: 22, cacheWrite5m: 3, cacheWrite1h: 4, output: 33, n: 1, c: 0.11, v: 0.11 }, 'exactly the oldest entry\'s amount lands in its day remainder')
   assert.deepEqual(st.opencodeRemainder['2026-12-04']['kimi-k3'], { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0, c: 0, v: 0 }, 'no other day remainder moves')
   assert.ok(st.opencodeMessages['m-0'], 'the next-oldest entry survives')
+})
+
+test('folded identity storage accounts for varied token counts and costs', () => {
+  const st = emptyState()
+  const date = new Date(NOW - 31 * DAY).toISOString().slice(0, 10)
+  st.opencodeRemainder = { [date]: {} }
+  for (let i = 0; i < 30_000; i++) {
+    st.opencodeMessages![`varied-${i.toString().padStart(5, '0')}`] = {
+      date, model: 'kimi-k3',
+      tokens: { input: 100 + i, cacheRead: i % 37, cacheWrite5m: i % 13, cacheWrite1h: i % 7, output: i % 101 },
+      cost: (i + 1) / 100_000, via: i % 2 === 0, updated: i, finished: true,
+    }
+  }
+  compactOpencodeMessages(st, NOW)
+  assert.equal(Object.keys(st.opencodeMessages!).length, 0)
+  assert.equal(st.opencodeDebitedIds!.length, 30_000)
+  assert.equal(st.opencodeFoldedMessages!.length, 30_000)
+  assert.equal(st.opencodeFoldedRows!.length, 30_000, 'varied contributions require a distinct row per id')
+  assert.equal(st.opencodeRemainder![date]['kimi-k3'].n, 30_000)
+  const bytes = packState(st).join('').length
+  assert.ok(bytes < 5_242_880, `varied 30,000-row history fits the storage quota (${bytes} bytes)`)
+  console.log(`OpenCode 30,000 varied folded identities: ${bytes} serialized bytes including ids and debit ledger`)
+})
+
+test('a folded id keeps its winner across stale copies and replaces it on a newer finished copy', async () => {
+  await withHome(async (h) => {
+    const at = Date.parse('2026-10-30T08:00:00Z')
+    const db = await makeOpenCodeDb(h.paths.opencode, [{ id: 'copied', at, updated: at + 2000, cost: 0.04, input: 1000, provider: 'openrouter' }])
+    if (!db) return
+    db.close()
+    const nightly = await makeNightlyDbRows(h.paths.opencode, [{ id: 'copied', at, updated: at + 1000, cost: 0.09, input: 2000, provider: 'openrouter' }])
+    if (!nightly) return
+    let st = emptyState()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(st.days.opencode['2026-10-30']['kimi-k3'].c, 0.04)
+    assert.equal(st.days.opencode['2026-10-30']['kimi-k3'].n, 1)
+    assert.deepEqual(Object.keys(st.opencodeMessages ?? {}), [])
+    assert.deepEqual(st.opencodeDebitedIds, ['copied'])
+    moveDbFile(join(h.paths.opencode, 'opencode.db'), join(h.paths.opencode, 'opencode.db.away'))
+    st = unpackState(packState(st))!
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(st.days.opencode['2026-10-30']['kimi-k3'].c, 0.04, 'the stale copy does not replace a folded winner')
+    moveDbFile(join(h.paths.opencode, 'opencode.db.away'), join(h.paths.opencode, 'opencode.db'))
+    const newer = await openSqlite(nightly)
+    if (!newer) return
+    newer.prepare("UPDATE session_message SET time_updated = ?, data = json_set(data, '$.cost', 0.07, '$.tokens.input', 3000) WHERE id = 'copied'").run(at + 5000)
+    newer.close()
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    const day = st.days.opencode['2026-10-30']['kimi-k3']
+    assert.equal(day.c, 0.07)
+    assert.equal(day.v, 0.07)
+    assert.equal(day.n, 1)
+    assert.equal(day.input, 3000)
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    assert.equal(st.days.opencode['2026-10-30']['kimi-k3'].c, 0.07, 'the newer copy remains idempotent')
+    for (let i = 0; i < 5; i++) {
+      const update = await openSqlite(nightly)
+      if (!update) return
+      update.prepare("UPDATE session_message SET time_updated = ?, data = json_set(data, '$.cost', ?, '$.tokens.input', ?) WHERE id = 'copied'").run(at + 6000 + i, 0.08 + i * 0.01, 3100 + i)
+      update.close()
+      await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+      assert.equal(st.days.opencode['2026-10-30']['kimi-k3'].n, 1)
+      assert.equal(st.days.opencode['2026-10-30']['kimi-k3'].input, 3100 + i)
+      assert.equal(st.opencodeFoldedRows?.length, 1, 'replaced folded rows do not accumulate')
+      assert.equal(st.opencodeDebitedIds?.length, 1, 'one id retains one ledger slot')
+    }
+  })
+})
+
+test('a new OpenCode id adds to a compacted day while folded and unchanged ids stay idempotent', async () => {
+  await withHome(async (h) => {
+    const start = Date.parse('2026-12-05T00:00:00Z')
+    const rows: Parameters<typeof makeOpenCodeDb>[1] = Array.from({ length: 4001 }, (_, i) => ({
+      id: `history-${i}`, at: start + i * 1000, cost: 0.01, provider: 'openrouter',
+    }))
+    const db = await makeOpenCodeDb(h.paths.opencode, rows)
+    if (!db) return
+    db.close()
+    let state = emptyState()
+    const reference = new Map<string, { cost: number; input: number }>(rows.map((row) => [row.id, { cost: row.cost, input: 1000 }]))
+    const check = (count: number, cost: number, actual = state) => {
+      assert.equal(reference.size, count)
+      assert.equal(Math.round([...reference.values()].reduce((sum, row) => sum + row.cost, 0) * 100) / 100, cost)
+      const day = actual.days.opencode['2026-12-05']['kimi-k3']
+      assert.equal(day.n, reference.size)
+      assert.equal(day.input, [...reference.values()].reduce((sum, row) => sum + row.input, 0))
+      assert.equal(day.cacheRead, reference.size * 500)
+      assert.equal(day.output, reference.size * 120)
+      assert.equal(day.c, cost)
+      assert.equal(day.v, cost)
+      assert.equal(agentView(actual, 'opencode', NOW).all.cost, cost)
+      assert.equal(agentView(actual, 'opencode', NOW).all.via, cost)
+    }
+    await scanAgents(state, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4001, 40.01)
+    assert.equal(Object.keys(state.opencodeMessages ?? {}).length, 4000)
+    const oldCompacted = unpackState(packState(state))!
+    delete oldCompacted.opencodeFoldedRows
+    delete oldCompacted.opencodeFoldedMessages
+    const changed = await openSqlite(join(h.paths.opencode, 'opencode.db'))
+    if (!changed) return
+    const oldest = changed.prepare("SELECT session_id, type, seq, time_created, time_updated, data FROM session_message WHERE id = 'history-0'").get() as { session_id: string; type: string; seq: number; time_created: number; time_updated: number; data: string }
+    changed.prepare("DELETE FROM session_message WHERE id = 'history-0'").run()
+    changed.prepare("INSERT INTO session_message SELECT ?, session_id, type, seq + 5000, time_created + 5000000, time_updated + 5000000, data FROM session_message WHERE id = 'history-1'").run('new-same-cost')
+    changed.close()
+    reference.set('new-same-cost', { cost: 0.01, input: 1000 })
+    await scanAgents(state, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4002, 40.02)
+    await scanAgents(oldCompacted, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4002, 40.02, oldCompacted)
+    await scanAgents(oldCompacted, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4002, 40.02, oldCompacted)
+    const repeatStarted = Date.now()
+    await scanAgents(state, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4002, 40.02)
+    console.log(`OpenCode 4,001-row history: serialized ${packState(state).join('').length} bytes including ids and debit ledger; unchanged repeat ${Date.now() - repeatStarted} ms`)
+    state = unpackState(packState(state))!
+    await scanAgents(state, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4002, 40.02)
+    const changedAgain = await openSqlite(join(h.paths.opencode, 'opencode.db'))
+    if (!changedAgain) return
+    changedAgain.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run('history-0', oldest.session_id, oldest.type, oldest.seq, oldest.time_created, oldest.time_updated, oldest.data)
+    changedAgain.prepare("INSERT INTO session_message SELECT ?, session_id, type, seq + 6000, time_created + 6000000, time_updated + 6000000, json_set(data, '$.cost', 0.07, '$.tokens.input', 1800) FROM session_message WHERE id = 'history-1'").run('new-different-cost')
+    changedAgain.close()
+    reference.set('new-different-cost', { cost: 0.07, input: 1800 })
+    await scanAgents(state, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4003, 40.09)
+    await scanAgents(oldCompacted, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4003, 40.09, oldCompacted)
+    const updatedFolded = await openSqlite(join(h.paths.opencode, 'opencode.db'))
+    if (!updatedFolded) return
+    updatedFolded.prepare("UPDATE session_message SET time_updated = ?, data = json_set(data, '$.cost', 0.03, '$.tokens.input', 2000) WHERE id = 'history-0'").run(start + 8_000_000)
+    updatedFolded.close()
+    reference.set('history-0', { cost: 0.03, input: 2000 })
+    await scanAgents(state, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4003, 40.11)
+    state = unpackState(packState(state))!
+    await scanAgents(state, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4003, 40.11)
+    const dbPath = join(h.paths.opencode, 'opencode.db')
+    renameSync(dbPath, dbPath + '.away')
+    await scanAgents(state, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4003, 40.11)
+    renameSync(dbPath + '.away', dbPath)
+    await scanAgents(state, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    check(4003, 40.11)
+  })
 })
 
 // ---- Bootstrap-scan compaction (B1) ----
