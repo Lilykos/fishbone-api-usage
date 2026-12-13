@@ -12,7 +12,8 @@ import { fetchClaudeLimits } from './node/claude-limits'
 import { readOpenCodeLogin } from './node/opencode-login'
 import { fetchGoUsage, goWindows, type GoUsage } from './core/opencode-go'
 import type { ClaudeLimits } from './core/claude-limits'
-import { AGENT_KINDS, agentView, emptyState, forgetAgent, packState, unpackState, type AgentKind, type AgentState } from './core/agents'
+import { AGENT_KINDS, agentView, emptyState, forgetAgent, unpackState, type AgentKind, type AgentState } from './core/agents'
+import { deleteStateFile, readStateFile, resolveStateDir, writeStateFile } from './node/state-file'
 import type { AgentSettingKey } from './core/agent-registry'
 import { utcDay } from './core/dates'
 import { agentRoots, presentKinds, scanAgents } from './node/agent-scan'
@@ -39,7 +40,7 @@ const KEYS = {
   agentState: 'agentState',
 } as const
 type StorageKey = (typeof KEYS)[keyof typeof KEYS]
-/** An agent's saved state is split into `agentState.0`, `agentState.1` and so on. */
+/** Legacy only: an older agent state is split into `agentState.0`, `agentState.1` and so on (the state itself now lives in its cache file). */
 type AgentPartKey = `${typeof KEYS.agentState}.${number}`
 type AnyStorageKey = StorageKey | AgentPartKey
 
@@ -510,9 +511,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   const agentNotes: Partial<Record<AgentKind, string>> = {}
   /** Bumped when both are turned off, so a scan still running then cannot save what it read. */
   let agentEpoch = 0
+  /** The tail of the queue every agent-state file write/clear joins, so they run one at a time in call order. */
+  let agentStoreChain: Promise<void> = Promise.resolve()
+  /** The tail of the queue agent-settings applications join, so they run one at a time in call order (see applyAgentSettings). */
+  let agentApplyChain: Promise<void> = Promise.resolve()
 
-  // Orca keeps a value up to 256 KB, so the state is saved in pieces: agentState says how many, agentState.0, .1, ... hold them.
-  async function readAgentStore(): Promise<AgentState | null> {
+  // The agent state lives in the plugin's own cache file (src/node/state-file.ts), outside Orca's
+  // storage quota. Older versions saved it there in pieces: agentState says how many,
+  // agentState.0, .1, ... hold them. Those legacy parts are read once, migrated to the file, and
+  // deleted; the file is the state from then on.
+  async function readLegacyAgentStore(): Promise<AgentState | null> {
     const head = (await orca.storage.get(KEYS.agentState)) as { parts?: unknown } | null
     if (!head || typeof head.parts !== 'number') return null
     const parts: string[] = []
@@ -524,19 +532,79 @@ export default function activate(orca: OrcaWorkerApi): void {
     return unpackState(parts)
   }
 
-  async function writeAgentStore(st: AgentState): Promise<void> {
-    const before = (await orca.storage.get(KEYS.agentState)) as { parts?: unknown } | null
-    const parts = packState(st)
-    for (let i = 0; i < parts.length; i++) await save(`${KEYS.agentState}.${i}` as AgentPartKey, parts[i])
-    await save(KEYS.agentState, { parts: parts.length })
-    // A state that shrank leaves pieces behind.
-    for (let i = parts.length; i < (typeof before?.parts === 'number' ? before.parts : 0); i++) await orca.storage.delete(`${KEYS.agentState}.${i}` as AgentPartKey)
-  }
-
-  async function clearAgentStore(): Promise<void> {
+  async function deleteLegacyAgentStore(): Promise<void> {
     const head = (await orca.storage.get(KEYS.agentState)) as { parts?: unknown } | null
     for (let i = 0; i < (typeof head?.parts === 'number' ? head.parts : 0); i++) await orca.storage.delete(`${KEYS.agentState}.${i}` as AgentPartKey)
     await orca.storage.delete(KEYS.agentState)
+  }
+
+  // The file wins when it yields a state; the legacy parts are then left untouched until the next
+  // write cleans them up. With no usable file, a legacy state is migrated: written to the file
+  // first and deleted from storage only once that write has succeeded, so a failed migration
+  // keeps serving the legacy state and retries on the next load.
+  async function readAgentStore(): Promise<AgentState | null> {
+    const dir = resolveStateDir()
+    const fromFile = await readStateFile(dir)
+    if (fromFile) return fromFile
+    const legacy = await readLegacyAgentStore()
+    if (!legacy) return null
+    try {
+      await writeStateFile(dir, legacy)
+    } catch (e) {
+      orca.log(`agent state migration to its file failed: ${e instanceof Error ? e.message : 'error'}`)
+      return legacy
+    }
+    try {
+      await deleteLegacyAgentStore()
+    } catch (e) {
+      orca.log(`removing the old saved agent state failed: ${e instanceof Error ? e.message : 'error'}`)
+    }
+    return legacy
+  }
+
+  // Writes and clears are serialized through one promise chain: a scan saving on progress and a
+  // settings change saving (or clearing) at the same moment must not interleave their file
+  // writes and legacy-part deletions, and the last call enqueued must be the last to land. The
+  // chain itself never rejects -- each failure is swallowed into it so later writes still run --
+  // while the promise handed back to each caller carries that caller's own success or failure.
+  // Reads stay off the chain: a read during a write sees the old or the new whole file, which
+  // the atomic rename in writeStateFile guarantees.
+  function enqueueAgentStoreWrite<T>(run: () => Promise<T>): Promise<T> {
+    const result = agentStoreChain.then(run)
+    agentStoreChain = result.then(
+      () => undefined,
+      () => undefined,
+    )
+    return result
+  }
+
+  // Writes go to the file only; a failure propagates (the caller logs it as a background task
+  // failure) rather than falling back to the quota-limited parts. Legacy parts still around
+  // after a successful write are migration leftovers and are deleted best-effort.
+  function writeAgentStore(st: AgentState): Promise<void> {
+    return enqueueAgentStoreWrite(async () => {
+      await writeStateFile(resolveStateDir(), st)
+      try {
+        await deleteLegacyAgentStore()
+      } catch (e) {
+        orca.log(`removing the old saved agent state failed: ${e instanceof Error ? e.message : 'error'}`)
+      }
+    })
+  }
+
+  // Both homes of the state go, whichever fails: a failure to delete the file must not keep the
+  // legacy parts (or vice versa), so the file error surfaces only after both were attempted.
+  function clearAgentStore(): Promise<void> {
+    return enqueueAgentStoreWrite(async () => {
+      let failure: unknown
+      try {
+        await deleteStateFile(resolveStateDir())
+      } catch (e) {
+        failure = e
+      }
+      await deleteLegacyAgentStore()
+      if (failure !== undefined) throw failure
+    })
   }
 
   function loadAgentState(): Promise<AgentState> {
@@ -722,8 +790,19 @@ export default function activate(orca: OrcaWorkerApi): void {
     agentTimer = handle
   }
 
+  // Applications run one at a time, in call order: a panel settings change reaches applyAgentSettings
+  // twice (once awaited through applySettings, once detached through onDidChange when the host echoes
+  // the change), and the second copy must not return before the first copy's write -- or clear -- has
+  // landed, or the caller observes the pre-change file. Like settingsQueue, the chain swallows each
+  // failure so later applications still run, while each caller receives its own outcome.
+  function applyAgentSettings(): Promise<void> {
+    const run = agentApplyChain.then(() => applyAgentSettingsOnce())
+    agentApplyChain = run.catch(() => undefined)
+    return run
+  }
+
   // Turning one on reads its files; turning one off forgets everything read from them; with both off nothing is kept at all.
-  async function applyAgentSettings(): Promise<void> {
+  async function applyAgentSettingsOnce(): Promise<void> {
     const settings = await readSettings()
     // Forget the limits of an agent that went off, ask for those that are on (with every agent off, both are forgotten).
     syncLimits(settings)

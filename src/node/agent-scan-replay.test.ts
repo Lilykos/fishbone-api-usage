@@ -2776,3 +2776,72 @@ test('compaction count boundary: 4000 recent seeded entries fold none, the 4001s
   assert.deepEqual(st.opencodeRemainder['2026-12-04']['kimi-k3'], { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 0, c: 0, v: 0 }, 'no other day remainder moves')
   assert.ok(st.opencodeMessages['m-0'], 'the next-oldest entry survives')
 })
+
+// ---- Bootstrap-scan compaction (B1) ----
+// On the first scan after upgrading from a pre-retention (public) state every saved day is UNSEEDED, so the
+// compaction at the top of the OpenCode section folds nothing (seeded-only invariant). That same scan then
+// seeds every day and retains every database message; without a second compaction after seeding/rebuild the
+// persisted pack stays oversized, its save fails on quota, and every later scan repeats the same oversized
+// first-seed scan forever. B1 builds exactly that public-shaped state plus a present database holding 12,000
+// recent messages and requires ONE scan to leave a pack that fits.
+
+test('bootstrap scan compacts newly seeded days in the same pass so the packed state fits (B1)', async () => {
+  await withHome(async (h) => {
+    const st = emptyState()
+    // Public-shaped pre-retention state: day aggregates only, no retention fields, no migration flag, and no
+    // file cursors yet (the database has never been read by this state).
+    delete st.opencodeMigrated
+    delete st.opencodeMessages
+    delete st.opencodeRemainder
+    delete st.opencodeDebitedIds
+    assert.equal(st.opencodeMigrated, undefined)
+    assert.equal(st.opencodeMessages, undefined)
+    assert.equal(st.opencodeRemainder, undefined)
+    assert.deepEqual(st.files, {})
+    // 12,000 finished messages over the 10 days ending at NOW (2026-11-26..2026-12-05), 1,200 per day, all
+    // inside the 30-day age window so only the 4,000 count cap can fold them. Each message carries the fixture
+    // defaults (input 1000, cacheRead 500, output 100 + reasoning 20) and $0.01 of OpenCode-recorded cost, so
+    // the public-era day aggregate below is exactly what the public scanner would have saved for these rows:
+    // per day input 1200*1000, cacheRead 1200*500, output 1200*120, n 1200, c 1200*0.01 = 12.
+    const rows: Parameters<typeof makeOpenCodeDb>[1] = []
+    for (let daysAgo = 9; daysAgo >= 0; daysAgo--) {
+      const date = new Date(NOW - daysAgo * DAY).toISOString().slice(0, 10)
+      st.days.opencode[date] = {
+        'kimi-k3': { input: 1200 * 1000, cacheRead: 1200 * 500, cacheWrite5m: 0, cacheWrite1h: 0, output: 1200 * 120, n: 1200, c: 12 },
+      }
+      const dayStart = Date.parse(date + 'T00:00:00Z')
+      for (let i = 0; i < 1200; i++) {
+        rows.push({ id: `b1-${daysAgo}-${i}-aaaaaaaaaaaaaaaaaaaa`, at: dayStart + i * 1000, cost: 0.01 })
+      }
+    }
+    const db = await makeOpenCodeDb(h.paths.opencode, rows)
+    if (!db) return
+    db.close()
+    // Database truth: 12,000 * $0.01 and 12,000 * (1000 + 500 + 120) tokens.
+    const before = agentView(st, 'opencode', NOW).all
+    assert.equal(before.cost, 120, 'the public-shaped aggregate carries the database truth before the scan')
+    assert.equal(before.tokens, 12_000 * 1620)
+
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+
+    // Seeding happened in this pass (every day now has a remainder key and the migration flag is set) ...
+    assert.equal(st.opencodeMigrated, 1, 'the bootstrap scan completes the migration')
+    assert.equal(Object.keys(st.opencodeRemainder ?? {}).length, 10, 'every saved day seeded in the bootstrap scan')
+    // ... and the newly seeded days were compacted in the SAME pass: at most the 4,000 cap stays retained.
+    assert.equal(Object.keys(st.opencodeMessages ?? {}).length, 4000, 'the bootstrap scan folds newly seeded entries down to the 4000 cap')
+    const afterPack = packState(st).join('').length
+    assert.ok(afterPack < 2 * 1024 * 1024, `the post-bootstrap pack is under 2 MiB (got ${afterPack})`)
+    assert.ok(afterPack < 5_242_880, `the post-bootstrap pack fits the storage quota (got ${afterPack})`)
+    // Totals are the database truth, unchanged by seeding plus compaction.
+    assert.deepEqual(agentView(st, 'opencode', NOW).all, before, 'bootstrap seeding and compaction preserve the totals')
+    assert.equal(agentView(st, 'opencode', NOW).all.cost, 120)
+    assert.equal(agentView(st, 'opencode', NOW).all.tokens, 12_000 * 1620)
+
+    // A second scan is a no-op for size and totals: already seeded and already at the cap, nothing folds again.
+    await scanAgents(st, { now: NOW, roots: h.roots, kinds: ['opencode'] })
+    const secondPack = packState(st).join('').length
+    assert.ok(Math.abs(secondPack - afterPack) < 1000, `the second scan leaves the packed length unchanged (got ${secondPack} from ${afterPack})`)
+    assert.equal(Object.keys(st.opencodeMessages ?? {}).length, 4000, 'the second scan keeps the same 4000 entries')
+    assert.deepEqual(agentView(st, 'opencode', NOW).all, before, 'the second scan preserves the totals')
+  })
+})

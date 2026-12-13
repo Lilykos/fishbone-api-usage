@@ -65,7 +65,9 @@ export interface HomeScope {
   paths: HomePaths
 }
 
-const ENV_KEYS = ['HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_CONFIG_HOME'] as const
+// FISHBONE_STATE_DIR is saved/restored (and cleared inside) so a suite running in a throwaway home
+// resolves its agent state file from that HOME, never from a directory an earlier suite pointed at.
+const ENV_KEYS = ['HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'FISHBONE_STATE_DIR'] as const
 
 // SQLite handles opened by the builders below, so withHome can close them even when a test did not.
 const openDbs: { path: string; db: { close(): void } }[] = []
@@ -113,6 +115,7 @@ export async function withHome<T>(
     delete process.env.CLAUDE_CONFIG_DIR
     delete process.env.CODEX_HOME
     delete process.env.XDG_CONFIG_HOME
+    delete process.env.FISHBONE_STATE_DIR
     const scope: HomeScope = { home, roots: agentRoots({}, home), paths }
     if (setup) await setup(scope)
     return await run(scope)

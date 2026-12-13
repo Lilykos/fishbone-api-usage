@@ -346,6 +346,15 @@ export async function scanAgents(state: AgentState, opts: ScanOptions): Promise<
         // exactly the seeded-day geometry it exists for. A throw here leaves cursors uncommitted and
         // presence flags untouched, so the next scan retries the whole pass.
         if (reappeared.length) await consumeReappearedLosers(state, reappeared, countedSeen)
+        // Compact again after the rebuild (B1): the fold at the top of this section only touches seeded days,
+        // and a bootstrap scan has none -- every saved day is unseeded then, so it folds nothing. This same
+        // scan seeds those days and retains every database message; without a second fold the state saved
+        // after this scan carries the full unseeded retention, and every later scan repeats the same
+        // oversized first-seed scan. Folding here, after seeding and the reappearance pass and before the
+        // cursor commit, bounds the retained map in the same pass that grew it. When this whole block is
+        // skipped because a database read failed (`failed`), the fold is simply deferred: the next
+        // successful scan seeds (if needed) and folds then.
+        compactOpencodeMessages(state, now)
         for (const scan of scans) {
           const f = state.files[scan.key]
           if (f) f.o = scan.next

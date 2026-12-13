@@ -1,18 +1,30 @@
 // Runs src/worker.ts over a mock host with OpenRouter faked at the fetch boundary.
 import { assert, mockHost as baseMockHost, mountWorker, test } from 'orca/testing'
 // @ts-ignore node typings are not shipped with Orca's test kit
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+// @ts-ignore node typings are not shipped with Orca's test kit
+import { tmpdir } from 'node:os'
 // @ts-ignore node typings are not shipped with Orca's test kit
 import { join } from 'node:path'
+
+declare const process: { env: Record<string, string | undefined> }
 import * as main from './worker'
 import type { DeepSeekView, Report, Settings, Status } from './protocol'
 import type { HarnessInsights } from './core/agent-insights'
+import { emptyState, packState, type AgentState } from './core/agents'
+import { writeStateFile } from './node/state-file'
 import { AGENT_KINDS } from './core/agent-registry'
 import { AGENT_SETTINGS_FALSE, claudeLine, codexTurn, enabledMap, jsonResponse, loadFixture, makeOpenCodeCredentialDb, piLine, withHome, type HomeScope } from '../tests/helpers'
 
 // The agents are on unless switched off, and would read this machine's own session files: every test starts with them off.
+// Each host also gets a throwaway agent-state directory, so a worker mounted outside a withHome
+// throwaway home can never read or write this machine's real agent-state cache file. Individual
+// tests may point FISHBONE_STATE_DIR at their own folder before mounting (resolution is at call time).
 type HostOptions = NonNullable<Parameters<typeof baseMockHost>[0]>
-const mockHost = (opts: HostOptions = {}): ReturnType<typeof baseMockHost> => baseMockHost({ ...opts, settings: { ...AGENT_SETTINGS_FALSE, ...(opts.settings ?? {}) } })
+const mockHost = (opts: HostOptions = {}): ReturnType<typeof baseMockHost> => {
+  process.env.FISHBONE_STATE_DIR = mkdtempSync(join(tmpdir(), 'fishbone-state-'))
+  return baseMockHost({ ...opts, settings: { ...AGENT_SETTINGS_FALSE, ...(opts.settings ?? {}) } })
+}
 
 const MGMT = 'sk-or-v1-fake-management-key'
 const QUERY = { range: '30d', measure: 'cost' } as const
@@ -712,7 +724,15 @@ test('an agent that is switched off is not read, and nothing is kept when both a
 test('each agent is read while its own setting is on, and forgotten when it goes off', async () => {
   await withHome(async (h) => {
     const { host, worker } = await connected()
-    const stored = () => JSON.stringify(Object.entries(host.data().storage as Record<string, unknown>).filter(([k]) => k.startsWith('agentState')))
+    // The persisted agent state: the cache file first, plus any legacy storage parts still around.
+    const stored = () => {
+      const fromStorage = JSON.stringify(Object.entries(host.data().storage as Record<string, unknown>).filter(([k]) => k.startsWith('agentState')))
+      let fromFile = ''
+      try {
+        fromFile = readFileSync(join(process.env.FISHBONE_STATE_DIR ?? '', 'agent-state.json'), 'utf8')
+      } catch { /* no state file saved yet */ }
+      return fromStorage + fromFile
+    }
     await worker.request('settings.set', { codexUsage: true })
     let view = await untilScanned(worker, 1)
     assert.deepEqual(view.enabled, enabledMap(['codex']))
@@ -907,4 +927,77 @@ test("OpenCode Go limits are asked with the sign-in OpenCode keeps, which is nev
       assert.ok(!JSON.stringify(host.data()).includes('SECRET'))
     })
   }, agentFiles)
+})
+
+// ---- the agent state file: legacy storage parts migrate to it, and the file wins over them ----
+
+/** A saved state whose only history is today's Codex tokens (1M input tokens price at $1 for this model). */
+const codexState = (input: number): AgentState => {
+  const st = emptyState()
+  const today = new Date().toISOString().slice(0, 10)
+  st.days.codex[today] = { 'gpt-6.1-terra': { input, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0, n: 1 } }
+  return st
+}
+
+/** The mock-storage shape an older worker saved a state in: a head saying how many parts, and the parts. */
+const legacyStorageFor = (st: AgentState): Record<string, string | { parts: number }> => {
+  const parts = packState(st)
+  const storage: Record<string, string | { parts: number }> = { agentState: { parts: parts.length } }
+  parts.forEach((part, i) => { storage[`agentState.${i}`] = part })
+  return storage
+}
+
+const agentStateKeys = (host: { data: () => { storage: unknown } }): string[] =>
+  Object.keys(host.data().storage as Record<string, unknown>).filter((k) => k.startsWith('agentState'))
+
+test('a legacy storage agent state migrates to the state file and leaves storage', async () => {
+  await withHome(async (h) => {
+    const host = mockHost({ storage: legacyStorageFor(codexState(1_000_000)), settings: { codexUsage: true } })
+    const stateDir = join(h.home, 'state')
+    process.env.FISHBONE_STATE_DIR = stateDir
+    const worker = await mountWorker(main, { host })
+    const view = await untilScanned(worker, 1)
+    assert.equal(costOfAgent(view, 'codex'), 1, 'the legacy totals are served')
+    const today = new Date().toISOString().slice(0, 10)
+    const saved = JSON.parse(readFileSync(join(stateDir, 'agent-state.json'), 'utf8')) as AgentState
+    assert.equal(saved.days.codex[today]['gpt-6.1-terra'].input, 1_000_000, 'the state file now holds the legacy state')
+    assert.deepEqual(agentStateKeys(host), [], 'the legacy parts and head are deleted after the file write')
+  })
+})
+
+test('an agent state file wins over legacy storage parts, which the next write removes', async () => {
+  await withHome(async (h) => {
+    const host = mockHost({ storage: legacyStorageFor(codexState(1_000_000)), settings: { codexUsage: true } })
+    const stateDir = join(h.home, 'state')
+    process.env.FISHBONE_STATE_DIR = stateDir
+    await writeStateFile(stateDir, codexState(2_000_000))
+    const worker = await mountWorker(main, { host })
+    const view = await untilScanned(worker, 1)
+    assert.equal(costOfAgent(view, 'codex'), 2, 'the file state wins over the legacy parts')
+    const today = new Date().toISOString().slice(0, 10)
+    const saved = JSON.parse(readFileSync(join(stateDir, 'agent-state.json'), 'utf8')) as AgentState
+    assert.equal(saved.days.codex[today]['gpt-6.1-terra'].input, 2_000_000, 'the file state is what the scan saved back')
+    assert.deepEqual(agentStateKeys(host), [], 'the first write after the load removes the legacy parts')
+  })
+})
+
+test('when the state file cannot be written, a legacy agent state is still served and kept', async () => {
+  await withHome(async (h) => {
+    const host = mockHost({ storage: legacyStorageFor(codexState(1_000_000)), settings: { codexUsage: true } })
+    // A regular file where the state directory should be: every state-file write fails.
+    const bogusDir = join(h.home, 'not-a-dir')
+    writeFileSync(bogusDir, 'x')
+    process.env.FISHBONE_STATE_DIR = bogusDir
+    const worker = await mountWorker(main, { host })
+    // The scan cannot save, so scannedAt may never land; wait until it has either landed or errored.
+    let view: (AgentsReply & { error: string | null }) | null = null
+    for (let i = 0; i < 200; i++) {
+      view = (await worker.request('agents.get')) as AgentsReply & { error: string | null }
+      if (view.agents.length === 1 && !view.scanning && (view.scannedAt || view.error)) break
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    assert.ok(view)
+    assert.equal(costOfAgent(view!, 'codex'), 1, 'the legacy state is still served from memory')
+    assert.ok(agentStateKeys(host).length > 0, 'the legacy parts are retained when the migration write fails')
+  })
 })
