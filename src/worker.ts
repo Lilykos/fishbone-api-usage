@@ -533,19 +533,33 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function deleteLegacyAgentStore(): Promise<void> {
-    const head = (await orca.storage.get(KEYS.agentState)) as { parts?: unknown } | null
-    for (let i = 0; i < (typeof head?.parts === 'number' ? head.parts : 0); i++) await orca.storage.delete(`${KEYS.agentState}.${i}` as AgentPartKey)
-    await orca.storage.delete(KEYS.agentState)
+    // Interrupted legacy writes can leave gaps and parts beyond the recorded count,
+    // even with no head at all. Only delete numbered parts, then the head last.
+    const keys = await orca.storage.keys()
+    for (const key of keys) {
+      if (/^agentState\.\d+$/.test(key)) await orca.storage.delete(key)
+    }
+    if (keys.includes(KEYS.agentState)) await orca.storage.delete(KEYS.agentState)
   }
 
-  // The file wins when it yields a state; the legacy parts are then left untouched until the next
-  // write cleans them up. With no usable file, a legacy state is migrated: written to the file
-  // first and deleted from storage only once that write has succeeded, so a failed migration
-  // keeps serving the legacy state and retries on the next load.
+  async function cleanupMigratedState(): Promise<void> {
+    try {
+      await deleteLegacyAgentStore()
+    } catch (e) {
+      orca.log(`removing the old saved agent state failed: ${e instanceof Error ? e.message : 'error'}`)
+    }
+  }
+
+  // A usable file lets us free quota before a potentially long scan. Otherwise migrate
+  // the legacy state first. If the write fails, keep serving the legacy state and
+  // retry migration on the next load.
   async function readAgentStore(): Promise<AgentState | null> {
     const dir = resolveStateDir()
     const fromFile = await readStateFile(dir)
-    if (fromFile) return fromFile
+    if (fromFile) {
+      await cleanupMigratedState()
+      return fromFile
+    }
     const legacy = await readLegacyAgentStore()
     if (!legacy) return null
     try {
@@ -554,11 +568,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.log(`agent state migration to its file failed: ${e instanceof Error ? e.message : 'error'}`)
       return legacy
     }
-    try {
-      await deleteLegacyAgentStore()
-    } catch (e) {
-      orca.log(`removing the old saved agent state failed: ${e instanceof Error ? e.message : 'error'}`)
-    }
+    await cleanupMigratedState()
     return legacy
   }
 
@@ -584,11 +594,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   function writeAgentStore(st: AgentState): Promise<void> {
     return enqueueAgentStoreWrite(async () => {
       await writeStateFile(resolveStateDir(), st)
-      try {
-        await deleteLegacyAgentStore()
-      } catch (e) {
-        orca.log(`removing the old saved agent state failed: ${e instanceof Error ? e.message : 'error'}`)
-      }
+      await cleanupMigratedState()
     })
   }
 

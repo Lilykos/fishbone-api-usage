@@ -965,7 +965,7 @@ test('a legacy storage agent state migrates to the state file and leaves storage
   })
 })
 
-test('an agent state file wins over legacy storage parts, which the next write removes', async () => {
+test('an agent state file wins over legacy storage parts, which are removed on load', async () => {
   await withHome(async (h) => {
     const host = mockHost({ storage: legacyStorageFor(codexState(1_000_000)), settings: { codexUsage: true } })
     const stateDir = join(h.home, 'state')
@@ -977,7 +977,21 @@ test('an agent state file wins over legacy storage parts, which the next write r
     const today = new Date().toISOString().slice(0, 10)
     const saved = JSON.parse(readFileSync(join(stateDir, 'agent-state.json'), 'utf8')) as AgentState
     assert.equal(saved.days.codex[today]['gpt-6.1-terra'].input, 2_000_000, 'the file state is what the scan saved back')
-    assert.deepEqual(agentStateKeys(host), [], 'the first write after the load removes the legacy parts')
+    assert.deepEqual(agentStateKeys(host), [], 'the legacy parts are removed')
+  })
+})
+
+test('cleanup finds orphaned agent parts across gaps without touching other storage', async () => {
+  await withHome(async (h) => {
+    const storage = { 'agentState.2': 'old', 'agentState.51': 'tail', 'agentState.other': 'keep', unrelated: 'keep' }
+    const host = mockHost({ storage, settings: { codexUsage: true } })
+    const stateDir = join(h.home, 'state')
+    process.env.FISHBONE_STATE_DIR = stateDir
+    await writeStateFile(stateDir, codexState(2_000_000))
+    const worker = await mountWorker(main, { host })
+    assert.equal(costOfAgent(await untilScanned(worker, 1), 'codex'), 2)
+    assert.deepEqual(agentStateKeys(host), ['agentState.other'])
+    assert.equal(host.data().storage.unrelated, 'keep')
   })
 })
 
