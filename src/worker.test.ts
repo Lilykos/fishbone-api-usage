@@ -12,7 +12,8 @@ import * as main from './worker'
 import type { DeepSeekView, Report, Settings, Status } from './protocol'
 import type { HarnessInsights } from './core/agent-insights'
 import { emptyState, packState, type AgentState } from './core/agents'
-import { writeStateFile } from './node/state-file'
+import { resolveStateDir, writeStateFile } from './node/state-file'
+import { readAccountState, writeAccountState, OPENROUTER_STATE_FILE, DEEPSEEK_STATE_FILE } from './node/account-state'
 import { AGENT_KINDS } from './core/agent-registry'
 import { AGENT_SETTINGS_FALSE, claudeLine, codexTurn, enabledMap, jsonResponse, loadFixture, makeOpenCodeCredentialDb, piLine, withHome, type HomeScope } from '../tests/helpers'
 
@@ -224,6 +225,27 @@ test('per-key activity is fetched for recently used keys, and only again when us
   assert.equal(calls.length, 4) // usage changed: both refetched
 })
 
+test('a burst of manual refreshes shares one account write', async () => {
+  const host = mockHost({ secrets: { mgmtKey: MGMT } })
+  const worker = await mountWorker(main, { host })
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const calls: string[] = []
+  const fake = fakeFetch({ gate })
+  const tracked = (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push(new URL(String(input)).pathname)
+    return fake(input, init)
+  }
+  const first = withFetch(tracked as typeof fetch, () => worker.request('refresh'))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const burst = Array.from({ length: 8 }, () => worker.request('refresh'))
+  release()
+  await Promise.all([first, ...burst])
+  assert.equal(calls.filter((path) => path.endsWith('/credits')).length, 1)
+  const stored = await readAccountState<{ snapshots: unknown[] }>(resolveStateDir(), OPENROUTER_STATE_FILE)
+  assert.equal(stored!.snapshots.length, 1)
+})
+
 test('a failing per-key request does not fail the refresh', async () => {
   const host = mockHost({ secrets: { mgmtKey: MGMT } })
   const worker = await mountWorker(main, { host })
@@ -340,8 +362,25 @@ test('old stored history is pruned on refresh', async () => {
   const host = mockHost({ secrets: { mgmtKey: MGMT }, storage: { rows: [old] } })
   const worker = await mountWorker(main, { host })
   await withFetch(fakeFetch(), () => worker.request('refresh'))
-  const rows = host.data().storage.rows as { date: string }[]
+  const state = await readAccountState<{ rows: { date: string }[] }>(resolveStateDir(), OPENROUTER_STATE_FILE)
+  const rows = state!.rows
   assert.ok(rows.length > 0 && rows.every((r) => r.date > '2020-01-01'))
+})
+
+test('legacy account history is migrated intact before the old quota-bound values are removed', async () => {
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)
+  const row = { date: yesterday, model: 'saved-model', endpoint: 'saved-endpoint', usage: 2, byokUsage: 1, requests: 3, prompt: 4, completion: 5, reasoning: 0, cached: 1 }
+  const host = mockHost({ secrets: { mgmtKey: MGMT }, storage: {
+    cache: { credits: { totalCredits: 50, totalUsage: 10 }, keys: [] }, rows: [row], snapshots: [], keyRows: { savedHash: [row] }, keyFetch: { savedHash: { usage: 1, day: new Date().toISOString().slice(0, 10) } }, keyAgents: { savedHash: 'Codex' },
+  } })
+  const worker = await mountWorker(main, { host })
+  const report = await worker.request('report.get', QUERY) as Report
+  assert.ok(report.daily.some((d) => d.total === 3), 'the pre-upgrade daily spend remains visible')
+  assert.deepEqual(host.data().storage.rows, undefined, 'the legacy rows are removed after migration')
+  const persisted = await readAccountState<{ rows: typeof row[]; keyRows: Record<string, typeof row[]>; keyAgents: Record<string, string> }>(resolveStateDir(), OPENROUTER_STATE_FILE)
+  assert.deepEqual(persisted!.rows, [row])
+  assert.deepEqual(persisted!.keyRows.savedHash, [row])
+  assert.equal(persisted!.keyAgents.savedHash, 'Codex')
 })
 
 test('two quick settings changes both apply, and a non-threshold change does not re-arm alerts', async () => {
@@ -371,9 +410,9 @@ test('only the changed settings are written', async () => {
 
 test('replacing the key with another account\'s key discards the old account\'s data', async () => {
   const { host, worker } = await connected()
-  assert.ok((host.data().storage.rows as unknown[]).length > 0)
+  assert.ok((await readAccountState<{ rows: unknown[] }>(resolveStateDir(), OPENROUTER_STATE_FILE))!.rows.length > 0)
   await withFetch(fakeFetch({ emptyActivity: true }), () => worker.request('keys.save', { mgmtKey: 'sk-or-v1-another-account-key' }))
-  assert.deepEqual(host.data().storage.rows, []) // no leftovers from the first account
+  assert.deepEqual((await readAccountState<{ rows: unknown[] }>(resolveStateDir(), OPENROUTER_STATE_FILE))!.rows, []) // no leftovers from the first account
   assert.equal(host.data().secrets.mgmtKey, 'sk-or-v1-another-account-key')
 })
 
@@ -494,7 +533,8 @@ test('saving the same DeepSeek key keeps balance history and daily spend', async
   await later(3, () => withFetch(withDeepSeek(ds), () => worker.request('deepseek.save', { apiKey: DS })))
   const afterRepeat = ((await worker.request('deepseek.get')) as DeepSeekView).balances[0]
   assert.equal(afterRepeat.stats.daily.at(-1)?.spent, 2.5)
-  assert.equal((host.data().storage.dsSnapshots as { total: number }[]).filter((s) => s.total === 12.5).length, 1)
+  const persistedDs = await readAccountState<{ snapshots: { total: number }[] }>(resolveStateDir(), DEEPSEEK_STATE_FILE)
+  assert.equal(persistedDs!.snapshots.filter((s) => s.total === 12.5).length, 1)
 })
 
 test('changing DeepSeek keys starts separate balance history', async () => {
@@ -679,8 +719,9 @@ test('DeepSeek Stats count drops as spend and rises as top-ups, and survive a re
   assert.equal(stats.toppedUp30d, 10)
   assert.ok(stats.trackedSince)
   // An account tracked before daily records existed gets them rebuilt from its readings.
-  const stored = host.data().storage as Record<string, unknown>
-  delete stored.dsDays
+  const stored = await readAccountState<Record<string, unknown> & { snapshots: unknown[] }>(resolveStateDir(), DEEPSEEK_STATE_FILE)
+  delete stored!.days
+  await writeAccountState(resolveStateDir(), DEEPSEEK_STATE_FILE, stored)
   const again = ((await worker.request('deepseek.get')) as DeepSeekView).balances[0].stats
   assert.equal(again.spentMonth, 1)
 })
@@ -688,8 +729,9 @@ test('DeepSeek Stats count drops as spend and rises as top-ups, and survive a re
 test('removing the DeepSeek key also forgets its daily records', async () => {
   const { host, worker } = await connected()
   await withFetch(withDeepSeek({ total: '5' }), () => worker.request('deepseek.save', { apiKey: DS }))
-  assert.ok((host.data().storage as Record<string, unknown>).dsDays)
+  assert.ok((await readAccountState(resolveStateDir(), DEEPSEEK_STATE_FILE)) !== null)
   await worker.request('deepseek.clear')
+  assert.equal(await readAccountState(resolveStateDir(), DEEPSEEK_STATE_FILE), null)
   assert.equal((host.data().storage as Record<string, unknown>).dsDays, undefined)
 })
 
@@ -1104,4 +1146,89 @@ test('when the state file cannot be written, a legacy agent state is still serve
     assert.equal(costOfAgent(view!, 'codex'), 1, 'the legacy state is still served from memory')
     assert.ok(agentStateKeys(host).length > 0, 'the legacy parts are retained when the migration write fails')
   })
+})
+
+// Pause after a refresh has loaded its starting state, while it fetches per-key activity.
+function gatedKeyActivity(): { fetch: typeof fetch; started: Promise<void>; release: () => void } {
+  let start!: () => void
+  let release!: () => void
+  const started = new Promise<void>((resolve) => { start = resolve })
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const base = fakeFetch({ usageBump: 1, emptyActivity: true })
+  let blocked = false
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input))
+    if (!blocked && url.pathname.endsWith('/activity') && url.searchParams.has('api_key_hash')) {
+      blocked = true
+      start()
+      await gate
+    }
+    return base(input, init)
+  }) as typeof globalThis.fetch
+  return { fetch, started, release }
+}
+
+test('a label edited during per-key fetch survives the refresh commit', async () => {
+  const { worker } = await connected()
+  const first = ((await worker.request('report.get', QUERY)) as Report).keys[0]
+  const gated = gatedKeyActivity()
+  await withFetch(gated.fetch, async () => {
+    const refresh = worker.request('refresh')
+    await gated.started
+    await worker.request('key.setAgent', { hash: first.hash, agent: 'Codex' })
+    gated.release()
+    await refresh
+  })
+  assert.equal(((await worker.request('report.get', QUERY)) as Report).keys.find((k) => k.hash === first.hash)?.agent, 'Codex')
+})
+
+test('disconnect during per-key fetch cannot restore migrated account data', async () => {
+  const { host, worker } = await connected()
+  const gated = gatedKeyActivity()
+  await withFetch(gated.fetch, async () => {
+    const refresh = worker.request('refresh')
+    await gated.started
+    await worker.request('keys.clear')
+    gated.release()
+    await refresh
+  })
+  assert.deepEqual(host.data().secrets, {})
+  assert.equal(await readAccountState(resolveStateDir(), OPENROUTER_STATE_FILE), null)
+  assert.equal(await worker.request('report.get', QUERY), null)
+})
+
+test('replacement during per-key fetch cannot merge or wipe the new account', async () => {
+  const { host, worker } = await connected()
+  const first = ((await worker.request('report.get', QUERY)) as Report).keys[0]
+  await worker.request('key.setAgent', { hash: first.hash, agent: 'old account' })
+  const gated = gatedKeyActivity()
+  await withFetch(gated.fetch, async () => {
+    const oldRefresh = worker.request('refresh')
+    await gated.started
+    const replacement = worker.request('keys.save', { mgmtKey: 'sk-or-v1-new-account' })
+    for (let i = 0; i < 100 && host.data().secrets.mgmtKey !== 'sk-or-v1-new-account'; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    assert.equal(host.data().secrets.mgmtKey, 'sk-or-v1-new-account')
+    gated.release()
+    await Promise.all([oldRefresh, replacement])
+  })
+  const state = await readAccountState<{ rows: unknown[]; keyAgents: Record<string, string> }>(resolveStateDir(), OPENROUTER_STATE_FILE)
+  assert.deepEqual(state!.rows, [])
+  assert.deepEqual(state!.keyAgents, {})
+  assert.equal(host.data().secrets.mgmtKey, 'sk-or-v1-new-account')
+})
+
+test('a rejected replacement secret preserves the previous OpenRouter history', async () => {
+  const host = mockHost({
+    secrets: { mgmtKey: MGMT },
+    results: { 'secrets.set': () => { throw new Error('secure store unavailable') } },
+  })
+  const worker = await mountWorker(main, { host })
+  await withFetch(fakeFetch(), () => worker.request('refresh'))
+  const before = await readAccountState(resolveStateDir(), OPENROUTER_STATE_FILE)
+  const result = await withFetch(fakeFetch(), () => worker.request('keys.save', { mgmtKey: 'sk-or-v1-new-account' }))
+  assert.equal((result as { ok: boolean }).ok, false)
+  assert.equal(host.data().secrets.mgmtKey, MGMT)
+  assert.deepEqual(await readAccountState(resolveStateDir(), OPENROUTER_STATE_FILE), before)
 })

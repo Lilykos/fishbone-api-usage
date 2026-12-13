@@ -14,6 +14,7 @@ import { fetchGoUsage, goWindows, type GoUsage } from './core/opencode-go'
 import type { ClaudeLimits } from './core/claude-limits'
 import { AGENT_KINDS, agentView, emptyState, forgetAgent, unpackState, type AgentKind, type AgentState } from './core/agents'
 import { deleteStateFile, readStateFile, resolveStateDir, writeStateFile } from './node/state-file'
+import { deleteAccountState, readAccountState, writeAccountState, OPENROUTER_STATE_FILE, DEEPSEEK_STATE_FILE } from './node/account-state'
 import type { AgentSettingKey } from './core/agent-registry'
 import { utcDay } from './core/dates'
 import { agentRoots, presentKinds, scanAgents } from './node/agent-scan'
@@ -53,6 +54,21 @@ const CACHE_KEYS: readonly StorageKey[] = [KEYS.rows, KEYS.snapshots, KEYS.cache
 interface Cache {
   credits: { totalCredits: number; totalUsage: number } | null
   keys: KeyInfo[]
+}
+/** History and account rows move together so one refresh is one recoverable file replacement. */
+interface OpenRouterState {
+  cache: Cache
+  rows: DayRow[]
+  snapshots: Snapshot[]
+  keyRows: Record<string, DayRow[]>
+  keyFetch: Record<string, { usage: number; day: string }>
+  keyAgents: Record<string, string>
+}
+interface DeepSeekState {
+  cache: (DeepSeekAccount & { at: number }) | null
+  snapshots: DeepSeekSnapshot[]
+  days: DsDays
+  meta: { error: string | null; authFailed: boolean }
 }
 interface Meta {
   lastRefreshAt: number | null
@@ -200,6 +216,79 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orca.storage.set(key, value as never)
   }
 
+  const accountDir = resolveStateDir()
+  let openRouterLegacyCleaned = false
+  let deepSeekLegacyCleaned = false
+  let openRouterTail: Promise<void> = Promise.resolve()
+  function withOpenRouterLock<T>(run: () => Promise<T>): Promise<T> {
+    const result = openRouterTail.then(run)
+    openRouterTail = result.then(() => undefined, () => undefined)
+    return result
+  }
+
+  function loadOpenRouterState(): Promise<OpenRouterState> {
+    return withOpenRouterLock(loadOpenRouterStateUnlocked)
+  }
+
+  async function loadOpenRouterStateUnlocked(): Promise<OpenRouterState> {
+    const stored = await readAccountState<OpenRouterState>(accountDir, OPENROUTER_STATE_FILE)
+    if (stored && stored.cache && Array.isArray(stored.rows) && Array.isArray(stored.snapshots)) {
+      if (!openRouterLegacyCleaned) {
+        for (const k of [KEYS.cache, KEYS.rows, KEYS.snapshots, KEYS.keyRows, KEYS.keyFetch, KEYS.keyAgents] as const) await orca.storage.delete(k)
+        openRouterLegacyCleaned = true
+      }
+      return { cache: { credits: stored.cache.credits ?? null, keys: stored.cache.keys ?? [] }, rows: stored.rows, snapshots: stored.snapshots, keyRows: stored.keyRows ?? {}, keyFetch: stored.keyFetch ?? {}, keyAgents: stored.keyAgents ?? {} }
+    }
+    if (stored !== null) throw new Error('Invalid OpenRouter account state')
+    // Upgrade existing installations in place. The old values are deleted only after the complete
+    // replacement file is durable, so a failed migration remains retryable on the next read.
+    const legacy: OpenRouterState = {
+      cache: await load<Cache>(KEYS.cache, EMPTY_CACHE),
+      rows: await load<DayRow[]>(KEYS.rows, []),
+      snapshots: await load<Snapshot[]>(KEYS.snapshots, []),
+      keyRows: await load<Record<string, DayRow[]>>(KEYS.keyRows, {}),
+      keyFetch: await load<Record<string, { usage: number; day: string }>>(KEYS.keyFetch, {}),
+      keyAgents: await load<Record<string, string>>(KEYS.keyAgents, {}),
+    }
+    if (legacy.cache.credits || legacy.cache.keys.length || legacy.rows.length || legacy.snapshots.length || Object.keys(legacy.keyRows).length || Object.keys(legacy.keyFetch).length || Object.keys(legacy.keyAgents).length) {
+      await writeAccountState(accountDir, OPENROUTER_STATE_FILE, legacy)
+      for (const k of [KEYS.cache, KEYS.rows, KEYS.snapshots, KEYS.keyRows, KEYS.keyFetch, KEYS.keyAgents] as const) await orca.storage.delete(k)
+    }
+    return legacy
+  }
+
+  async function saveOpenRouterState(state: OpenRouterState): Promise<void> {
+    await writeAccountState(accountDir, OPENROUTER_STATE_FILE, state)
+  }
+
+  async function loadDeepSeekState(): Promise<DeepSeekState> {
+    const stored = await readAccountState<DeepSeekState>(accountDir, DEEPSEEK_STATE_FILE)
+    if (stored && Array.isArray(stored.snapshots)) {
+      if (!deepSeekLegacyCleaned) {
+        for (const k of [KEYS.dsCache, KEYS.dsSnapshots, KEYS.dsDays, KEYS.dsMeta] as const) await orca.storage.delete(k)
+        deepSeekLegacyCleaned = true
+      }
+      return { cache: stored.cache ?? null, snapshots: stored.snapshots, days: stored.days ?? daysFromSnapshots(stored.snapshots), meta: stored.meta ?? { error: null, authFailed: false } }
+    }
+    if (stored !== null) throw new Error('Invalid DeepSeek account state')
+    const legacy: DeepSeekState = {
+      cache: await load<(DeepSeekAccount & { at: number }) | null>(KEYS.dsCache, null),
+      snapshots: await load<DeepSeekSnapshot[]>(KEYS.dsSnapshots, []),
+      days: (await orca.storage.get(KEYS.dsDays)) == null ? {} : await load<DsDays>(KEYS.dsDays, {}),
+      meta: await load(KEYS.dsMeta, { error: null, authFailed: false }),
+    }
+    if (legacy.cache || legacy.snapshots.length || Object.keys(legacy.days).length) {
+      if (!Object.keys(legacy.days).length && legacy.snapshots.length) legacy.days = daysFromSnapshots(legacy.snapshots)
+      await writeAccountState(accountDir, DEEPSEEK_STATE_FILE, legacy)
+      for (const k of [KEYS.dsCache, KEYS.dsSnapshots, KEYS.dsDays, KEYS.dsMeta] as const) await orca.storage.delete(k)
+    }
+    return legacy
+  }
+
+  async function saveDeepSeekState(state: DeepSeekState): Promise<void> {
+    await writeAccountState(accountDir, DEEPSEEK_STATE_FILE, state)
+  }
+
   async function status(): Promise<Status> {
     const meta = await load<Meta>(KEYS.meta, EMPTY_META)
     const accounts = { openrouter: (await orca.secrets.get(MGMT_KEY)) !== null, deepseek: (await orca.secrets.get(DS_KEY)) !== null }
@@ -243,7 +332,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   // One notification per threshold crossing, not one per poll. The DeepSeek view is read once here and
   // handed to the low-balance check that follows, since both alerts look at the same balance numbers.
   async function checkAlerts(): Promise<{ settings: Settings; ds: DeepSeekView | null }> {
-    const cache = await load<Cache>(KEYS.cache, EMPTY_CACHE)
+    const cache = (await loadOpenRouterState()).cache
     const alerts = await load<Alerts>(KEYS.alerts, EMPTY_ALERTS)
     const next = { ...alerts }
     const settings = await readSettings()
@@ -335,10 +424,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     client: ReturnType<typeof createClient>,
     keys: KeyInfo[],
     now: number,
+    previous: Pick<OpenRouterState, 'keyRows' | 'keyFetch'>,
   ): Promise<{ rows: Record<string, DayRow[]>; fetched: Record<string, { usage: number; day: string }> }> {
     const day = utcDay(now)
-    const rows = await load<Record<string, DayRow[]>>(KEYS.keyRows, {})
-    const fetched = await load<Record<string, { usage: number; day: string }>>(KEYS.keyFetch, {})
+    const rows = { ...previous.keyRows }
+    const fetched = { ...previous.keyFetch }
     const live = new Set(keys.map((k) => k.hash))
     for (const h of Object.keys(rows)) if (!live.has(h)) delete rows[h]
     for (const h of Object.keys(fetched)) if (!live.has(h)) delete fetched[h]
@@ -361,17 +451,18 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function currentReport(range: Range, measure: Measure, settings?: Settings): Promise<Report | null> {
-    const cache = await load<Cache>(KEYS.cache, EMPTY_CACHE)
+    const stored = await loadOpenRouterState()
+    const cache = stored.cache
     if (!cache.credits) return null
     const meta = await load<Meta>(KEYS.meta, EMPTY_META)
     settings ??= await readSettings()
-    const agents = await load<Record<string, string>>(KEYS.keyAgents, {})
+    const agents = stored.keyAgents
     const report = buildReport({
-      rows: await load<DayRow[]>(KEYS.rows, []),
+      rows: stored.rows,
       keys: cache.keys,
-      keyRows: await load<Record<string, DayRow[]>>(KEYS.keyRows, {}),
+      keyRows: stored.keyRows,
       credits: cache.credits,
-      snapshots: await load<Snapshot[]>(KEYS.snapshots, []),
+      snapshots: stored.snapshots,
       now: Date.now(),
       range,
       measure,
@@ -388,13 +479,15 @@ export default function activate(orca: OrcaWorkerApi): void {
   let epoch = 0
 
   async function wipeCaches(): Promise<void> {
+    await deleteAccountState(accountDir, OPENROUTER_STATE_FILE)
     for (const k of CACHE_KEYS) await orca.storage.delete(k)
   }
 
   // Reads every connected account. OpenRouter and DeepSeek are independent: either one alone is
   // enough, and one failing never stops the other from being read.
   async function doRefresh(myEpoch: number): Promise<RefreshResult> {
-    const key = await orca.secrets.get(MGMT_KEY)
+    const key = await withOpenRouterLock(async () => epoch === myEpoch ? await orca.secrets.get(MGMT_KEY) : undefined)
+    if (key === undefined) return { ok: false as const, error: 'The key changed during the refresh.' }
     if (!key) {
       if (!(await orca.secrets.get(DS_KEY))) return { ok: false as const, error: 'No account connected.' }
       try {
@@ -416,38 +509,40 @@ export default function activate(orca: OrcaWorkerApi): void {
       const [credits, rawKeys, rawRows] = await Promise.all([getCredits(client), listKeys(client), getActivity(client)])
       const now = Date.now()
       const keys = normalizeKeys(rawKeys)
-      const keyData = await fetchKeyRows(client, keys, now)
-      if (superseded()) return changedMsg
-      const rows = pruneRows(mergeDays(await load<DayRow[]>(KEYS.rows, []), normalizeActivity(rawRows)), now)
-      const snapshots = addSnapshot(await load<Snapshot[]>(KEYS.snapshots, []), {
-        t: now,
-        totalUsage: credits.totalUsage,
-        totalCredits: credits.totalCredits,
+      const previous = await withOpenRouterLock(async () => superseded() ? null : loadOpenRouterStateUnlocked())
+      if (!previous) return changedMsg
+      const keyData = await fetchKeyRows(client, keys, now, previous)
+      const committed = await withOpenRouterLock(async () => {
+        if (superseded()) return false
+        const current = await loadOpenRouterStateUnlocked()
+        const rows = pruneRows(mergeDays(current.rows, normalizeActivity(rawRows)), now)
+        const snapshots = addSnapshot(current.snapshots, {
+          t: now, totalUsage: credits.totalUsage, totalCredits: credits.totalCredits,
+        })
+        await saveOpenRouterState({ ...current, cache: { credits, keys }, rows, snapshots, keyRows: keyData.rows, keyFetch: keyData.fetched })
+        await save(KEYS.meta, { lastRefreshAt: now, lastError: null, errorSince: null, authFailed: false })
+        return true
       })
-      await save(KEYS.rows, rows)
-      await save(KEYS.snapshots, snapshots)
-      await save(KEYS.cache, { credits, keys })
-      await save(KEYS.keyRows, keyData.rows)
-      await save(KEYS.keyFetch, keyData.fetched)
-      await save(KEYS.meta, { lastRefreshAt: now, lastError: null, errorSince: null, authFailed: false })
-      // The key changed while we were writing: take it all back rather than leave the old account's data.
-      if (superseded()) {
-        await wipeCaches()
-        return changedMsg
-      }
+      if (!committed) return changedMsg
       outcome = { ok: true as const }
     } catch (e) {
       const error = describeError(e)
       orca.log(`refresh failed: ${e instanceof OpenRouterError ? e.code : 'error'}`)
-      if (superseded()) return changedMsg
-      await save(KEYS.meta, { ...meta, lastError: error, errorSince: meta.errorSince ?? Date.now(), authFailed: isAuthProblem(e) })
+      const recorded = await withOpenRouterLock(async () => {
+        if (superseded()) return false
+        await save(KEYS.meta, { ...meta, lastError: error, errorSince: meta.errorSince ?? Date.now(), authFailed: isAuthProblem(e) })
+        return true
+      })
+      if (!recorded) return changedMsg
       outcome = { ok: false as const, error }
     }
     // Side effects can fail (notifications, status bar) without making the refresh itself a failure.
     try {
       if (outcome.ok && (await orca.storage.get(KEYS.keyLabel)) == null) {
         const label = await getKeyMeta(createClient({ key })).catch(() => null)
-        if (label) await save(KEYS.keyLabel, label.label)
+        if (label) await withOpenRouterLock(async () => {
+          if (!superseded() && (await orca.storage.get(KEYS.keyLabel)) == null) await save(KEYS.keyLabel, label.label)
+        })
       }
       await refreshDeepSeek()
       const alertState = await checkAlerts()
@@ -542,9 +637,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (keys.includes(KEYS.agentState)) await orca.storage.delete(KEYS.agentState)
   }
 
+  let legacyAgentCleaned = false
   async function cleanupMigratedState(): Promise<void> {
+    if (legacyAgentCleaned) return
     try {
       await deleteLegacyAgentStore()
+      legacyAgentCleaned = true
     } catch (e) {
       orca.log(`removing the old saved agent state failed: ${e instanceof Error ? e.message : 'error'}`)
     }
@@ -609,12 +707,13 @@ export default function activate(orca: OrcaWorkerApi): void {
         failure = e
       }
       await deleteLegacyAgentStore()
+      legacyAgentCleaned = true
       if (failure !== undefined) throw failure
     })
   }
 
   function loadAgentState(): Promise<AgentState> {
-    agentLoad ??= readAgentStore().then((stored) => stored ?? emptyState())
+    agentLoad ??= enqueueAgentStoreWrite(readAgentStore).then((stored) => stored ?? emptyState())
     return agentLoad
   }
 
@@ -855,7 +954,6 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // ---- optional DeepSeek account: balance only; its failures never fail the OpenRouter refresh ----
-  type DsMeta = { error: string | null; authFailed: boolean }
   let dsEpoch = 0
   let dsWriteTail: Promise<void> = Promise.resolve()
 
@@ -878,18 +976,15 @@ export default function activate(orca: OrcaWorkerApi): void {
    * records folded from them and the cleared error. `before` is null for a fresh account (a key just
    * saved); otherwise it is the readings already kept. The caller checks the epoch before calling.
    */
-  async function persistAccount(account: DeepSeekAccount, now: number, before: DeepSeekSnapshot[] | null): Promise<void> {
-    const snapshots = addSnapshots(before ?? [], account, now)
+  async function persistAccount(account: DeepSeekAccount, now: number, before: DeepSeekState | null): Promise<void> {
+    const snapshots = addSnapshots(before?.snapshots ?? [], account, now)
     let days: DsDays
     if (before === null) days = daysFromSnapshots(snapshots)
     else {
-      days = (await orca.storage.get(KEYS.dsDays)) == null ? daysFromSnapshots(before) : await load<DsDays>(KEYS.dsDays, {})
-      for (const b of account.balances) days = addToDays(days, [...before].reverse().find((s) => s.currency === b.currency), { t: now, currency: b.currency, total: b.total })
+      days = before.days
+      for (const b of account.balances) days = addToDays(days, [...before.snapshots].reverse().find((s) => s.currency === b.currency), { t: now, currency: b.currency, total: b.total })
     }
-    await save(KEYS.dsCache, { ...account, at: now })
-    await save(KEYS.dsSnapshots, snapshots)
-    await save(KEYS.dsDays, days)
-    await save(KEYS.dsMeta, { error: null, authFailed: false })
+    await saveDeepSeekState({ cache: { ...account, at: now }, snapshots, days, meta: { error: null, authFailed: false } })
   }
 
   async function refreshDeepSeek(): Promise<void> {
@@ -902,7 +997,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const now = Date.now()
       await withDsWriteLock(async () => {
         if (mine !== dsEpoch) return
-        const before = await load<DeepSeekSnapshot[]>(KEYS.dsSnapshots, [])
+        const before = await loadDeepSeekState()
         if (mine !== dsEpoch) return
         await persistAccount(account, now, before)
       })
@@ -911,25 +1006,26 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.log(`deepseek refresh failed: ${e instanceof DeepSeekError ? e.code : 'error'}`)
       await withDsWriteLock(async () => {
         if (mine !== dsEpoch) return
-        await save(KEYS.dsMeta, { error: describeDeepSeekError(e), authFailed: e instanceof DeepSeekError && e.code === 'unauthorized' })
+        const state = await loadDeepSeekState()
+        await saveDeepSeekState({ ...state, meta: { error: describeDeepSeekError(e), authFailed: e instanceof DeepSeekError && e.code === 'unauthorized' } })
       })
     }
   }
 
   /** What the last DeepSeek read left behind, in the result shape the refresh and the connection test answer with. */
   async function dsRefreshResult(): Promise<RefreshResult> {
-    const meta = await load<DsMeta>(KEYS.dsMeta, { error: null, authFailed: false })
+    const meta = (await loadDeepSeekState()).meta
     return meta.error ? { ok: false as const, error: meta.error } : { ok: true as const }
   }
 
   async function deepSeekView(): Promise<DeepSeekView | null> {
     if (!(await orca.secrets.get(DS_KEY))) return null
-    const cache = await load<(DeepSeekAccount & { at: number }) | null>(KEYS.dsCache, null)
-    const snaps = await load<DeepSeekSnapshot[]>(KEYS.dsSnapshots, [])
-    const meta = await load<DsMeta>(KEYS.dsMeta, { error: null, authFailed: false })
+    const state = await loadDeepSeekState()
+    const cache = state.cache
+    const snaps = state.snapshots
+    const meta = state.meta
     const now = Date.now()
-    // Accounts tracked before daily records existed get them rebuilt from the readings kept.
-    const days = (await orca.storage.get(KEYS.dsDays)) == null ? daysFromSnapshots(snaps) : await load<DsDays>(KEYS.dsDays, {})
+    const days = state.days
     return {
       label: await load<string>(KEYS.dsLabel, 'DeepSeek key'),
       available: cache ? cache.available : null,
@@ -974,11 +1070,12 @@ export default function activate(orca: OrcaWorkerApi): void {
         // Invalidate a refresh that started while the secure store was writing.
         dsEpoch++
         if (!sameAccount) {
+          await deleteAccountState(accountDir, DEEPSEEK_STATE_FILE)
           for (const k of DS_STORE) await orca.storage.delete(k)
         }
         now = Date.now()
         await save(KEYS.dsLabel, label)
-        const before = sameAccount ? await load<DeepSeekSnapshot[]>(KEYS.dsSnapshots, []) : null
+        const before = sameAccount ? await loadDeepSeekState() : null
         await persistAccount(account, now, before)
         return { now, label }
       })
@@ -1003,6 +1100,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     await withDsWriteLock(async () => {
       dsEpoch++
       await orca.secrets.delete(DS_KEY)
+      await deleteAccountState(accountDir, DEEPSEEK_STATE_FILE)
       for (const k of DS_STORE) await orca.storage.delete(k)
     })
     orca.panels.post('report.changed', { at: Date.now() })
@@ -1031,23 +1129,36 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!mgmt || /\s/.test(mgmt)) return { ok: false as const, error: 'Enter the management key.' }
     const verified = await verifyKey(mgmt)
     if (!verified.ok) return verified
-    const previous = await orca.secrets.get(MGMT_KEY)
+    let secretWriteFailed = false
     try {
-      await orca.secrets.set(MGMT_KEY, mgmt)
-    } catch {
-      return {
-        ok: false as const,
-        error: "Couldn't store the key: Orca has no secure key store here. On Linux, install a keyring service such as gnome-keyring, then try again.",
-      }
+      await withOpenRouterLock(async () => {
+        const previous = await orca.secrets.get(MGMT_KEY)
+        epoch++
+        // Keep a recoverable copy until the secure store accepts the replacement.
+        const backup = previous && previous !== mgmt ? await loadOpenRouterStateUnlocked() : null
+        try {
+          // Clear old data before exposing the replacement key, including after interrupted cleanup.
+          if (previous !== mgmt) {
+            await wipeCaches()
+            await orca.storage.delete(KEYS.alerts)
+          }
+          try {
+            await orca.secrets.set(MGMT_KEY, mgmt)
+          } catch (e) {
+            secretWriteFailed = true
+            throw e
+          }
+        } catch (e) {
+          if (backup) await saveOpenRouterState(backup)
+          throw e
+        }
+        await save(KEYS.keyLabel, verified.label)
+        await save(KEYS.meta, EMPTY_META)
+      })
+    } catch (e) {
+      if (secretWriteFailed) return { ok: false as const, error: "Couldn't store the key: Orca has no secure key store here. On Linux, install a keyring service such as gnome-keyring, then try again." }
+      throw e
     }
-    epoch++
-    // A different key may belong to another account: its numbers must not mix with the old ones.
-    if (previous !== null && previous !== mgmt) {
-      await wipeCaches()
-      await orca.storage.delete(KEYS.alerts)
-    }
-    await save(KEYS.keyLabel, verified.label)
-    await save(KEYS.meta, EMPTY_META)
     await refresh()
     await reschedule()
     return verified
@@ -1062,10 +1173,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('keys.clear', async () => {
-    epoch++
-    await orca.secrets.delete(MGMT_KEY)
-    await wipeCaches()
-    for (const k of [KEYS.alerts, KEYS.keyLabel] as const) await orca.storage.delete(k)
+    await withOpenRouterLock(async () => {
+      epoch++
+      await orca.secrets.delete(MGMT_KEY)
+      await wipeCaches()
+      for (const k of [KEYS.alerts, KEYS.keyLabel] as const) await orca.storage.delete(k)
+    })
     await postStatus()
     orca.panels.post('report.changed', { at: Date.now() })
     return { ok: true as const }
@@ -1113,10 +1226,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       throw Object.assign(new Error('Invalid key.'), { code: 'invalid_params' })
     }
     const label = typeof agent === 'string' ? agent.replace(/\s+/g, ' ').trim().slice(0, 40) : ''
-    const all = await load<Record<string, string>>(KEYS.keyAgents, {})
-    if (label) all[hash] = label
-    else delete all[hash]
-    await save(KEYS.keyAgents, all)
+    await withOpenRouterLock(async () => {
+      const state = await loadOpenRouterStateUnlocked()
+      const all = state.keyAgents
+      if (label) all[hash] = label
+      else delete all[hash]
+      await saveOpenRouterState({ ...state, keyAgents: all })
+    })
     orca.panels.post('report.changed', { at: Date.now() })
     return { ok: true as const, agent: label || null }
   })
