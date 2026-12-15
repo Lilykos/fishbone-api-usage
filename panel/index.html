@@ -169,19 +169,19 @@ html:not(.light) .seg button[aria-selected="true"], html:not(.light) .seg button
 .link:hover { text-decoration-color: currentColor; }
 .spinner { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--fb-border); border-top-color: var(--fb-fg); display: inline-block; animation: spin .8s linear infinite; }
 
-/* ---------- header (fishbone guide §5.1): the lockup and controls, the accounts, the credits ---------- */
-.fb-head { margin: -12px -12px 0; padding: 12px; display: flex; flex-direction: column; gap: 12px; background: linear-gradient(180deg, var(--fb-header-wash), transparent); box-shadow: inset 0 -1px 0 var(--fb-divider); }
+/* ---------- compact brand header and controls ---------- */
+.fb-head { margin: -12px -12px 0; padding: 12px; background: linear-gradient(180deg, var(--fb-header-wash), transparent); box-shadow: inset 0 -1px 0 var(--fb-divider); }
 .hd-id { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 /* The lockup: the logo, then the wordmark with its top on the logo's top. The wordmark's viewBox is in logo
    heights × 100, taller than 100 for the descenders, so at the logo's height × (109.23 / 100) the name's
    baseline sits exactly on the logo's bottom. The refresh and ⋯ buttons sit at the row's end. */
-.hd-row { --hd-logo: 37px; display: flex; align-items: flex-start; min-width: 0; }
+.hd-row { --hd-logo: 24px; display: flex; align-items: center; min-width: 0; }
 .hd-logo { flex: none; width: var(--hd-logo); height: var(--hd-logo); display: block; }
 .hd-logo svg { display: block; width: 100%; height: 100%; }
-.hd-title { flex: none; margin: 0 0 0 10px; line-height: 0; }
+.hd-title { flex: none; margin: 0 0 0 8px; line-height: 0; }
 .hd-wm { display: block; height: calc(var(--hd-logo) * 1.0923); width: calc(var(--hd-logo) * 2.4484); color: var(--fb-fg); --fb-wm-faded: var(--fb-fg-muted); }
 .hd-ctx { font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hd-ctl { display: flex; align-items: center; gap: 2px; flex: none; margin: calc((var(--hd-logo) - 28px) / 2) 0 0 auto; }
+.hd-ctl { display: flex; align-items: center; gap: 2px; flex: none; margin: 0 0 0 auto; }
 
 /* ---------- the coloured banner (an option in Settings) ---------- */
 .banner { position: relative; overflow: hidden; display: flex; align-items: center; gap: 14px; border-radius: 12px; padding: 14px 16px; background: var(--bn-bg); box-shadow: inset 0 0 0 1px var(--bn-line); color: var(--bn-fg); }
@@ -473,14 +473,11 @@ html:not(.light) .kav { color: hsl(var(--h) 70% 72%); background: hsl(var(--h) 5
 .bn-facts { font-size: 12px; color: var(--bn-fg-2); margin-top: 4px; }
 .bn-facts .hl-f { color: inherit; }
 
-/* ---------- tabs (guide §5.9): underlined, never coloured; they scroll when the panel is narrow ---------- */
-.tabs { display: flex; gap: 0; box-shadow: inset 0 -1px 0 var(--fb-border); overflow-x: auto; scrollbar-width: none; margin: -4px -12px 0; padding: 0 6px; }
-.tabs::-webkit-scrollbar { display: none; }
-.tabs [role="tab"] { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 38px; padding: 0 9px; border: 0; background: none; color: var(--fb-fg-muted); font-size: 12.5px; font-weight: 500; cursor: pointer; box-shadow: inset 0 -2px 0 transparent; }
-.tabs [role="tab"]:hover { color: var(--fb-fg); }
-.tabs [role="tab"][aria-selected="true"] { color: var(--fb-fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--fb-accent); }
-.tabs [role="tab"]:focus-visible { outline-offset: -2px; }
-.tab-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--fb-warning-ink); }
+/* ---------- named detail pages ---------- */
+.page-attn { margin: -4px 0 0; color: var(--fb-fg-muted); font-size: 12px; line-height: 18px; }
+.page-head { display: flex; align-items: center; gap: 8px; min-height: 32px; min-width: 0; margin: -4px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--fb-border); }
+.page-head h2 { font-size: 14px; line-height: 20px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.page-head .back { min-height: 28px; flex: none; }
 .tabpanel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .tabpanel > * { min-width: 0; }
 
@@ -521,7 +518,6 @@ html:not(.light) .kav { color: hsl(var(--h) 70% 72%); background: hsl(var(--h) 5
 .acct-sec { padding: 4px 0 6px; }
 
 @media (max-width: 400px) {
-  .tabs [role="tab"] { padding: 0 6px; }
   .ac-h { gap: 6px; }
 }
 @media (max-width: 260px) {
@@ -651,14 +647,14 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; --id-opencode: #b9
 /* ---------- the services' logos, in their identity colours ---------- */
 .lg { display: block; flex: none; }
 .prov-av .lg { width: 60%; height: 60%; }
-.tab-ic, .ag-ic { display: inline-flex; align-items: center; flex: none; color: color-mix(in srgb, var(--id-openrouter) 80%, var(--fb-fg)); }
-.tab-ic.ds, .ag-ic.ds { color: color-mix(in srgb, var(--id-deepseek) 80%, var(--fb-fg)); }
-.tab-ic.cl, .ag-ic.cl { color: color-mix(in srgb, var(--id-claude) 85%, var(--fb-fg)); }
-.tab-ic.cx, .ag-ic.cx { color: color-mix(in srgb, var(--id-codex) 85%, var(--fb-fg)); }
-.tab-ic.oc, .ag-ic.oc { color: color-mix(in srgb, var(--id-opencode) 85%, var(--fb-fg)); }
-.tab-ic.om, .ag-ic.om { color: color-mix(in srgb, var(--id-omp) 85%, var(--fb-fg)); }
-.tab-ic.pi, .ag-ic.pi { color: color-mix(in srgb, var(--id-pi) 85%, var(--fb-fg)); }
-.tab-ic.agy, .ag-ic.agy { color: color-mix(in srgb, var(--id-antigravity) 85%, var(--fb-fg)); }
+.ag-ic { display: inline-flex; align-items: center; flex: none; color: color-mix(in srgb, var(--id-openrouter) 80%, var(--fb-fg)); }
+.ag-ic.ds { color: color-mix(in srgb, var(--id-deepseek) 80%, var(--fb-fg)); }
+.ag-ic.cl { color: color-mix(in srgb, var(--id-claude) 85%, var(--fb-fg)); }
+.ag-ic.cx { color: color-mix(in srgb, var(--id-codex) 85%, var(--fb-fg)); }
+.ag-ic.oc { color: color-mix(in srgb, var(--id-opencode) 85%, var(--fb-fg)); }
+.ag-ic.om { color: color-mix(in srgb, var(--id-omp) 85%, var(--fb-fg)); }
+.ag-ic.pi { color: color-mix(in srgb, var(--id-pi) 85%, var(--fb-fg)); }
+.ag-ic.agy { color: color-mix(in srgb, var(--id-antigravity) 85%, var(--fb-fg)); }
 .prov-av.off .lg { opacity: .8; }
 </style>
 </head>
@@ -695,14 +691,13 @@ const AGENT_IDS = Object.keys(AGENTS);
 // Every agent's switch is `<id>Usage` unless its entry names another key.
 for (const id of AGENT_IDS) if (!AGENTS[id].setting) AGENTS[id].setting = id + 'Usage';
 const AGENT_SETTINGS = AGENT_IDS.map((id) => AGENTS[id].setting);
-// Every source is an equal: each has a tab of its own, and Overview gives each a full-width card.
-const TABS = [['overview', 'Overview'], ['balance', 'Balance'], ...AGENT_IDS.map((id) => [id, AGENTS[id].tab])];
+// Every source is an equal: each has its own page, and Overview gives each a compact row.
+const CORE_PAGES = [['overview', 'Overview'], ['balance', 'Balance'], ...AGENT_IDS.map((id) => [id, AGENTS[id].tab])];
 // OpenRouter and DeepSeek are pages inside Balance, not tabs: the tab bar is spend by agent plus Balance.
 const SUBPAGES = { openrouter: 'balance', deepseek: 'balance' };
-const PAGES = [...TABS, ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek']];
-const tabOf = (id) => SUBPAGES[id] || id;
+const PAGES = [...CORE_PAGES, ['openrouter', 'OpenRouter'], ['deepseek', 'DeepSeek']];
 // Old saved prefs and links said 'left' for what is now Balance.
-const pageId = (id) => (id === 'left' ? 'balance' : id);
+const pageId = (id) => (id === 'left' || id === 'balances' ? 'balance' : id);
 // An agent has a tab when it has anything on this machine. Until the worker says, only Claude Code and Codex
 // are assumed: they are the two harnesses the panel shipped with, so older workers do not get empty extra tabs.
 const agentHere = (k) => (state.agents && state.agents.present ? !!state.agents.present[k] : !!(AGENTS[k] && AGENTS[k].preLoadTab));
@@ -710,8 +705,7 @@ const agentHere = (k) => (state.agents && state.agents.present ? !!state.agents.
 const agentOn = (k) => (state.settings && typeof state.settings[AGENTS[k].setting] === 'boolean' ? state.settings[AGENTS[k].setting] : !(state.agents && state.agents.enabled) || state.agents.enabled[k] !== false);
 const agentShown = (k) => agentHere(k) && agentOn(k);
 const hasAgentSources = () => !!(state.agents && state.agents.present && AGENT_IDS.some((k) => state.agents.present[k]));
-const visibleTabs = () => TABS.filter(([id]) => (AGENT_IDS.includes(id) ? agentShown(id) || (state.tab === id && !state.agents && agentOn(id)) : true));
-const pageShown = (id) => (SUBPAGES[id] ? shownSrc(id) : visibleTabs().some(([t]) => t === id));
+const pageShown = (id) => SUBPAGES[id] ? shownSrc(id) : AGENT_IDS.includes(id) ? agentShown(id) || (!state.agents && agentOn(id)) : CORE_PAGES.some(([page]) => page === id);
 const PROVIDERS = { openrouter: { name: 'OpenRouter', cls: '' }, deepseek: { name: 'DeepSeek', cls: 'ds' } };
 // The four services' logos (branding/logos, from LobeHub Icons, MIT; the marks belong to their owners and only identify the service).
 // One path each, drawn in the colour around them. `claude` is Claude Code's own mark.
@@ -775,7 +769,9 @@ const WORDMARK = `<svg class="hd-wm" xmlns="http://www.w3.org/2000/svg" viewBox=
 
 const state = {
   tab: 'overview',
-  view: 'main',            // 'main' (the tabs) or 'settings', a full view opened from the ⋯ menu
+  view: 'main',            // 'main' page or Settings
+  returnTo: null,          // page, originating row and scroll position for Back
+  settingsReturn: null,    // active page and scroll position when Settings opens
   range: '30d',
   period: 'today',
   measure: 'cost',
@@ -1138,13 +1134,12 @@ const scopeLabel = (rep) => {
 };
 const modelVal = (m) => (TOK() ? m.prompt + m.completion : m.cost);
 
-/* ---------- rendering: header, headline, menu, tabs ---------- */
+/* ---------- rendering: compact header, page headings, and navigation menu ---------- */
 
 // "~12 days", read out as "about 12 days".
 const approxDays = (n) => `<span aria-hidden="true">~</span><span class="sr-only">about </span>${days(n)}`;
 
-// The headline (guide §5.1): the selected period's coding-harness spend, then only what needs the person
-// (an account or plan running out, offline or refused). Provider balances themselves live in Balance.
+// Attention facts summarize account state; spend and balances stay with their pages.
 function headline() {
   const { soonest, items } = balances();
   const many = connected().length > 1;
@@ -1209,16 +1204,18 @@ function bannerHtml(preview) {
   return `<section class="banner ${bannerClass()}${attrs}><div class="bn-main">${inner}</div></section>`;
 }
 
-// fishbone guide §5.1: the logo and wordmark with the panel's controls, a context line naming the connected
-// accounts under them, then the headline (unless the coloured banner carries it). Every state of the panel opens with it.
+// Compact brand and controls. Account names and spend live in their pages, not in this repeated header.
 function headerHtml() {
   const st = state.status;
-  const ready = !!(st && (st.configured || hasAgentSources()));
-  const agentNames = AGENT_IDS.filter(agentShown).map((k) => AGENTS[k].name);
-  const ctx = !st ? '' : !ready ? 'Not connected yet' : connected().map(nameOf).concat(agentNames).join(', ');
-  return `<header class="fb-head">
-    <div class="hd-id"><div class="hd-row">${LOGO}<h1 class="hd-title">${WORDMARK}</h1>${st ? controlsHtml() : ''}</div>${ctx ? `<p class="hd-ctx">${esc(ctx)}</p>` : ''}</div>${ready && !coloured() ? headlineHtml() : ''}
-  </header>`;
+  return `<header class="fb-head"><div class="hd-row">${LOGO}<h1 class="hd-title">${WORDMARK}</h1>${st ? controlsHtml() : ''}</div></header>`;
+}
+
+function pageAttentionHtml() {
+  const h = headline();
+  const ws = warnings();
+  const facts = ws.length ? h.facts.filter((f) => /offline|couldn't|rejected|waiting|used up/i.test(f.html)) : h.facts;
+  const callouts = state.tab === 'overview' || state.tab === 'balance' ? '' : warningsHtml();
+  return callouts + (facts.length ? `<p class="page-attn" role="status">${factsHtml(facts, true)}</p>` : '');
 }
 
 function warningsHtml() {
@@ -1236,22 +1233,19 @@ function controlsHtml() {
   const sep = '<div class="menu-sep" role="separator"></div>';
   const top = [a.openrouter ? item('add-credits', '', 'Add OpenRouter credits', ICON.ext) : '', a.deepseek ? item('ds-topup', '', 'Top up DeepSeek', ICON.ext) : ''].join('');
   const exp = a.openrouter ? item('export', 'daily', 'Export daily spend', 'CSV') + item('export', 'models', 'Export models', 'CSV') + item('export', 'keys', 'Export keys', 'CSV') : '';
-  const menu = state.menu ? `<div class="menu" id="more-menu" role="menu" aria-label="More">${item('settings', '', 'Settings')}${top ? sep + top : ''}${exp ? sep + exp : ''}</div>` : '';
+  const menu = state.menu ? `<div class="menu" id="more-menu" role="menu" aria-label="Navigation and actions">${item('tab', 'overview', 'Overview')}${item('tab', 'balance', 'Balance')}${sep}${item('settings', '', 'Settings')}${top ? sep + top : ''}${exp ? sep + exp : ''}</div>` : '';
   return `<div class="hd-ctl">
     <button type="button" class="icon-btn${busy ? ' spin' : ''}" data-act="refresh" data-fk="refresh" aria-label="Refresh now" title="Refresh"${busy ? ' disabled' : ''}>${ICON.refresh}</button>
     <div class="menu-wrap"><button type="button" class="icon-btn" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="${state.menu}"${state.menu ? ' aria-controls="more-menu"' : ''} data-act="menu" data-fk="menu"${state.exporting ? ' disabled' : ''}>${state.exporting ? '<span class="spinner" aria-hidden="true"></span>' : ICON.more}</button>${menu}</div>
   </div>`;
 }
 
-// Underlined tabs (guide §5.9, the W3C tab pattern). A 5px dot marks a tab with something that needs the person.
+// A named page header replaces the tab strip. Keep the tab action contract for existing source rows.
 function tabsHtml() {
-  const look = { balance: warnings().length > 0 || (accounts().openrouter && (keysNeedLook(state.report) || orState() === 'error')) || (accounts().deepseek && dsNeedsLook()) };
-  const tab = ([id, label]) => {
-    const p = PROVIDERS[id] || AGENTS[id];
-    const sel = tabOf(state.tab) === id;
-    return `<button type="button" role="tab" id="tab-${id}" aria-controls="tabpanel" aria-selected="${sel}" tabindex="${sel ? 0 : -1}" data-act="tab" data-val="${id}" data-fk="tab:${id}">${p ? `<span class="tab-ic ${p.cls}" aria-hidden="true">${logo(id, 14)}</span>` : ''}<span>${label}</span>${look[id] ? '<span class="tab-dot" aria-hidden="true"></span><span class="sr-only">, needs attention</span>' : ''}</button>`;
-  };
-  return `<div class="tabs" role="tablist" aria-label="Views">${visibleTabs().map(tab).join('')}</div>${state.exportMessage ? `<p class="menu-msg${state.exportMessage.ok ? ' ok' : ''}" role="status">${esc(state.exportMessage.text)}</p>` : ''}`;
+  const isDetail = state.tab !== 'overview';
+  const title = (PAGES.find(([id]) => id === state.tab) || CORE_PAGES[0])[1];
+  const nav = isDetail ? `<div class="page-head"><button type="button" class="btn ghost back" data-act="back" data-fk="page-back" aria-label="Back to ${esc(state.returnTo && PAGES.find(([id]) => id === state.returnTo.id)?.[1] || 'Overview')}">${ICON.back}Back</button><h2 id="page-title">${esc(title)}</h2></div>` : '<h2 id="page-title" class="sr-only">Overview</h2>';
+  return `${nav}${state.exportMessage ? `<p class="menu-msg${state.exportMessage.ok ? ' ok' : ''}" role="status">${esc(state.exportMessage.text)}</p>` : ''}`;
 }
 
 /* ---------- rendering: Overview ---------- */
@@ -1910,7 +1904,7 @@ function goLimitsHtml(a) {
 
 function agentCardHtml(a) {
   const m = AGENTS[a.kind];
-  // The tab already says which agent this is: the name is only for screen readers, and the plan and the estimate mark are all that show.
+  // The detail heading names the agent; keep a screen reader label, plus the plan and estimate mark.
   const rec = isRecorded(a.kind);
   const tok = tokensOnly(a.kind);
   const head = `<h2 id="h-ag-${a.kind}" class="sr-only">${m.name}</h2><div class="ag-meta"><span class="badge neutral" title="${esc(tok ? TOKENS_TIP(m.name) : rec ? RECORDED_TIP(m.name) : ESTIMATE_TIP)}">${provenance(m.mode, true)}</span>${a.plan ? `<div class="ag-plan"><div class="k">Plan</div><div class="v">${esc(a.plan)}</div></div>` : ''}</div>`;
@@ -1942,7 +1936,7 @@ function agentCardHtml(a) {
   return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}${grid}${viaLine}${wins}${trend}${models}</section>`;
 }
 
-// One tab for each agent: its own switch, its own numbers.
+// One detail page for each agent, with its own switch and figures.
 function agentTabHtml(kind) {
   const m = AGENTS[kind];
   const rec = isRecorded(kind);
@@ -2350,7 +2344,7 @@ function settingsGroup(id, title, about, body) {
 function settingsHtml() {
   const s = state.settings;
   const recent = state.savedAt && Date.now() - state.savedAt < 1600;
-  const top = `<div class="set-top"><button type="button" class="btn ghost back" data-act="back" data-fk="back" aria-label="Back to ${esc((PAGES.find(([id]) => id === state.tab) || TABS[0])[1])}">${ICON.back}Back</button><h2 id="h-settings">Settings</h2><p id="set-saved" class="${recent ? 'saved' : 'side'} set-saved" role="status">${recent ? 'Saved' : 'Changes save on their own'}</p></div>`;
+  const top = `<div class="set-top"><button type="button" class="btn ghost back" data-act="back" data-fk="back" aria-label="Back to ${esc((PAGES.find(([id]) => id === state.tab) || CORE_PAGES[0])[1])}">${ICON.back}Back</button><h2 id="h-settings">Settings</h2><p id="set-saved" class="${recent ? 'saved' : 'side'} set-saved" role="status">${recent ? 'Saved' : 'Changes save on their own'}</p></div>`;
   const account = settingsGroup('conn', 'Accounts', "Connect either or both. Keys are verified once, then kept in Orca's encrypted secret store. The plugin only reads: it never changes anything on an account. Disconnecting erases that account's local cache; DeepSeek's balance history cannot be rebuilt from a new balance alone.", providerSettingsHtml('openrouter') + providerSettingsHtml('deepseek'));
   if (!s) return top + account + `<p class="${state.settingsErr ? 'err-t' : 'muted'}"${state.settingsErr ? ' role="alert"' : ''}>${state.settingsErr ? "Couldn't load settings: " + esc(said(state.settingsErr)) + ' Close and reopen the panel to try again.' : 'Loading settings…'}</p>`;
   const col = coloured();
@@ -2419,9 +2413,9 @@ function bodyHtml() {
   const h = headerHtml() + (coloured() ? bannerHtml() : '');
   if (state.view === 'settings') return h + noticesHtml() + settingsHtml() + footHtml();
   if (!st.configured && !hasAgentSources()) return headerHtml() + noticesHtml() + setupHtml();
-  if (!pageShown(state.tab)) state.tab = 'overview';
+  if (!pageShown(state.tab)) { state.tab = 'overview'; state.returnTo = null; }
   const views = AGENT_IDS.reduce((m, id) => ({ ...m, [id]: () => agentTabHtml(id) }), { overview: overviewHtml, balance: leftHtml, openrouter: openrouterHtml, deepseek: deepseekHtml });
-  return `${h}${tabsHtml()}${noticesHtml()}<div class="tabpanel${state.loading ? ' busy' : ''}" id="tabpanel" role="tabpanel" aria-labelledby="tab-${tabOf(state.tab)}">${SUBPAGES[state.tab] ? `<button type="button" class="link crumb" data-act="tab" data-val="balance" data-fk="crumb:balance">${ICON.back}Balance</button>` : ''}${views[state.tab]()}</div>${footHtml()}`;
+  return `${h}${tabsHtml()}${pageAttentionHtml()}${noticesHtml()}<div class="tabpanel${state.loading ? ' busy' : ''}" id="tabpanel" data-page="${state.tab}" role="region" aria-labelledby="page-title">${views[state.tab]()}</div>${footHtml()}`;
 }
 function render() {
   const app = $('#app');
@@ -2435,17 +2429,7 @@ function render() {
   });
   const box = app.querySelector('#u-models .mbox');
   const boxTop = box ? box.scrollTop : 0;
-  const tabsBefore = app.querySelector('.tabs');
-  const tabsX = tabsBefore ? tabsBefore.scrollLeft : 0;
   app.innerHTML = bodyHtml();
-  // The tab bar scrolls sideways when the sidebar is narrow: keep its place, and keep the selected tab in view.
-  const tabs = app.querySelector('.tabs'), selTab = tabs && tabs.querySelector('[aria-selected="true"]');
-  if (tabs && selTab) {
-    const left = selTab.getBoundingClientRect().left - tabs.getBoundingClientRect().left + tabsX, right = left + selTab.offsetWidth;
-    let x = tabsX;
-    if (left - 6 < x) x = left - 6; else if (right + 6 > x + tabs.clientWidth) x = right + 6 - tabs.clientWidth;
-    tabs.scrollLeft = Math.max(0, x);
-  }
   const box2 = app.querySelector('#u-models .mbox');
   if (box2 && boxTop) box2.scrollTop = boxTop;
   Object.keys(keep).forEach((id) => {
@@ -2468,7 +2452,7 @@ function focusFk(fk) {
 
 /* ---------- state transitions ---------- */
 
-// The OpenRouter tab, with its chart and heatmap, is on screen.
+// The OpenRouter detail page, with its chart and heatmap, is on screen.
 const onCharts = () => state.view === 'main' && state.tab === 'openrouter' && !!state.report;
 
 async function refreshStatus() {
@@ -2558,7 +2542,7 @@ function setProviderMsg(id, ok, text) {
   if (el) { el.className = 'msg ' + (ok ? 'ok-t' : 'err-t'); el.textContent = text; el.setAttribute('role', ok ? 'status' : 'alert'); }
 }
 
-// A key saved from setup opens on Overview; from a tab or Settings, the person stays where they are.
+// A key saved from setup opens on Overview; from a detail page or Settings, the person stays where they are.
 function afterConnect() {
   if (!(state.status && state.status.configured)) { state.tab = 'overview'; state.view = 'main'; }
 }
@@ -2628,6 +2612,7 @@ function askRemoveProvider(id) {
   render();
   focusFk(u.removeYes);
 }
+function cancelProviderRemove(id) { cancelRemoveProvider(id); }
 function cancelRemoveProvider(id) {
   const u = PROVIDER_UI[id];
   u.setConfirm(false);
@@ -2723,18 +2708,49 @@ function saveSetting(field, value) {
   });
 }
 
-function selectTab(id, focus) {
+function selectTab(id, originFk) {
+  id = pageId(id);
+  if (!PAGES.some(([page]) => page === id) || !pageShown(id)) id = 'overview';
+  if (id !== state.tab) state.returnTo = { id: state.tab, fk: originFk || '', scrollY: window.scrollY, previous: state.returnTo };
   state.tab = id;
+  state.view = 'main';
   state.menu = false;
   state.hover = null;
   savePrefs();
   render();
   window.scrollTo(0, 0);
-  if (focus) focusFk('tab:' + id);
+  focusFk(id === 'overview' ? 'menu' : 'page-back');
 }
 
-// Settings is a full view from the ⋯ menu; Back or Escape returns to the tab it came from.
+function goBack() {
+  if (state.view === 'settings') {
+    state.view = 'main';
+    state.replaceOpen = false;
+    state.dsAddOpen = false;
+    const dest = state.settingsReturn;
+    state.settingsReturn = null;
+    if (dest && !pageShown(dest.id)) state.tab = 'overview';
+    render();
+    window.scrollTo(0, dest ? dest.scrollY : 0);
+    if (dest && dest.fk && focusFk(dest.fk)) return;
+    focusFk('menu');
+    return;
+  }
+  const dest = state.returnTo;
+  const target = dest && pageShown(dest.id) ? dest.id : 'overview';
+  state.tab = target;
+  state.returnTo = target === 'overview' ? null : (dest && dest.previous || null);
+  state.menu = false;
+  savePrefs();
+  render();
+  window.scrollTo(0, dest ? dest.scrollY : 0);
+  if (dest && dest.fk && focusFk(dest.fk)) return;
+  if (target === 'overview') focusFk('menu');
+}
+
+// Settings is a full view from the More menu; Back or Escape returns to its source page.
 function openSettings(open) {
+  if (state.view !== 'settings') state.settingsReturn = { id: state.tab, fk: 'menu', scrollY: window.scrollY };
   state.view = 'settings';
   state.menu = false;
   state.keyMsg = null;
@@ -2750,14 +2766,8 @@ function openSettings(open) {
   focusFk(open === 'openrouter' ? 'mgmt' : open === 'deepseek' ? 'ds-key' : 'back');
   loadSettings();
 }
-function closeSettings() {
-  state.view = 'main';
-  state.replaceOpen = false;
-  state.dsAddOpen = false;
-  render();
-  window.scrollTo(0, 0);
-  focusFk('menu');
-}
+function closeSettings() { goBack(); }
+
 /* ---------- events ---------- */
 
 const app = $('#app');
@@ -2780,7 +2790,7 @@ app.addEventListener('click', (e) => {
       if (linked().openrouter) loadData(true).then(() => focusFk('period:' + v));
     } break;
     case 'total-note': state.totalNoteOpen = !state.totalNoteOpen; render(); break;
-    case 'tab': if (state.tab !== v || state.view !== 'main') { state.view = 'main'; selectTab(v); } break;
+    case 'tab': if (state.tab !== pageId(v) || state.view !== 'main' || state.menu) { selectTab(v, el.closest('.menu') ? 'menu' : (el.dataset.fk || 'menu')); } break;
     case 'agents-on': saveSetting(AGENTS[v].setting, true); break;
     case 'agents-off': saveSetting(AGENTS[v].setting, false); break;
     case 'agents-scan': req('agents.scan').then(loadAgents, loadAgents); break;
@@ -2870,6 +2880,8 @@ app.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     if (state.menu) { e.preventDefault(); state.menu = false; render(); focusFk('menu'); return; }
+    if (state.confirmDisc) { e.preventDefault(); cancelProviderRemove('openrouter'); return; }
+    if (state.dsConfirm) { e.preventDefault(); cancelProviderRemove('deepseek'); return; }
     if (state.view === 'settings') { e.preventDefault(); closeSettings(); return; }
     if (state.pin) { state.pin = null; render(); return; }
   }
@@ -2890,14 +2902,7 @@ app.addEventListener('keydown', (e) => {
     if (items.length) items[e.key === 'ArrowUp' ? items.length - 1 : 0].focus();
     return;
   }
-  // Tabs (W3C tab pattern): arrows move and select, wrapping; Home and End jump to the ends.
-  if (t.getAttribute && t.getAttribute('role') === 'tab') {
-    const ids = visibleTabs().map(([id]) => id);
-    const i = ids.indexOf(tabOf(t.dataset.val));
-    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ids.length - 1 }[e.key];
-    if (to != null) { e.preventDefault(); selectTab(ids[(to + ids.length) % ids.length], true); }
-    return;
-  }
+  if (e.key === 'Escape' && state.tab !== 'overview' && state.view === 'main') { e.preventDefault(); goBack(); return; }
   const cell = t.closest && t.closest('.heat .cell');
   if (cell) {
     const d = cell.dataset.d;
