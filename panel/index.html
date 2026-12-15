@@ -627,13 +627,15 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; --id-opencode: #b9
 .lwin-h .v.warn { color: var(--fb-warning-ink); }
 .lwin .meter.unknown { background: repeating-linear-gradient(90deg, var(--fb-border) 0 6px, transparent 6px 10px); opacity: .6; }
 .lwin-m { font-size: 11px; line-height: 1.45; color: var(--fb-fg-muted); }
-.lbal { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; grid-template-areas: 'av name value' 'av sub sub'; gap: 2px 10px; align-items: center; width: 100%; padding: 10px 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.lbal { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: 'av name value' 'av state currency'; gap: 1px 9px; align-items: center; width: 100%; min-height: 40px; padding: 5px 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
 .lbal + .lbal { border-top: 1px solid var(--fb-border); }
 .lbal:hover .lname b { text-decoration: underline; }
 .lbal .prov-av { grid-area: av; }
 .lbal .lname { grid-area: name; }
-.lbal .lval { grid-area: value; font-size: 15px; line-height: 21px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.lbal .lsub { grid-area: sub; font-size: 11px; line-height: 15px; color: var(--fb-fg-muted); }
+.lbal .prov-av { width: 24px; height: 24px; }
+.lbal .lval { grid-area: value; grid-row: 1 / span 2; align-self: center; font-size: 14px; line-height: 19px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.lbal .lstate { grid-area: state; font-size: 10px; line-height: 13px; color: var(--fb-fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lbal .lcurrency { grid-area: currency; grid-row: 2; font-size: 10px; line-height: 13px; color: var(--fb-fg-muted); text-align: right; }
 .lbal.warn .lval { color: var(--fb-warning-ink); }
 @media (max-width: 280px) { .lwin { padding-left: 0; } .lhead { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 7px; } }
 .ag-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -1422,45 +1424,44 @@ function leftPlansHtml() {
   return '<p class="note-row">No coding harness is switched on, so there are no plan limits to show. Turn one on in Settings.</p>';
 }
 
-function leftBalanceRow(p, name, cls, value, sub, tone, detail, fk, spoken) {
-  return `<button type="button" class="lbal${tone ? ' ' + tone : ''}" data-act="tab" data-val="${p}" data-fk="${esc(fk || 'balance:' + p)}" aria-label="${esc((spoken || name) + ' details')}"><span class="prov-av ${cls}" aria-hidden="true">${logo(p)}</span><span class="lname"><b>${esc(name)}</b><small>${esc(detail)}</small></span><span class="lval">${value}</span><span class="lsub">${sub}</span></button>`;
+function leftBalanceRow(p, name, cls, value, currency, stateText, tone, fk) {
+  const label = `${name}: ${value} ${currency}${stateText ? ', ' + stateText : ''}; open details`;
+  return `<button type="button" class="lbal${tone ? ' ' + tone : ''}" data-act="tab" data-val="${p}" data-fk="${esc(fk || 'balance:' + p)}" aria-label="${esc(label)}"><span class="prov-av ${cls}" aria-hidden="true">${logo(p)}</span><span class="lname"><b>${esc(name)}</b></span><span class="lval">${esc(value)}</span><span class="lstate">${esc(stateText || 'Reported balance')}</span><span class="lcurrency">${esc(currency)}</span></button>`;
 }
 
 function leftBalancesHtml() {
-  const shown = connected();
   const rows = [];
-  // An account that is on but not connected still gets a row: its page is where it is connected.
-  for (const p of Object.keys(PROVIDERS)) if (shownSrc(p) && !linked()[p]) rows.push(leftBalanceRow(p, nameOf(p), PROVIDERS[p].cls || '', '—', 'Connect it to see its balance', '', 'not connected'));
-  if (!shown.length && !rows.length) return '<p class="note-row">OpenRouter and DeepSeek are switched off. Turn them on in Settings to see their balances.</p>';
+  const shown = connected();
   if (shown.includes('openrouter')) {
     const s = orState();
-    if (s === 'loading') rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', '—', 'Reading the balance…', '', 'USD · reported balance'));
-    else if (s === 'error') rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', '—', rejected(orError()) ? 'Key rejected · open details to replace it' : "Couldn't read the balance · open details", 'warn', 'USD · not read'));
+    if (s === 'loading') rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', '—', 'USD', state.loading ? 'Reading…' : 'Loading', '', 'balance:openrouter'));
+    else if (s === 'error') rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', '—', 'USD', rejected(orError()) ? 'Key rejected' : 'Could not read', 'warn', 'balance:openrouter'));
     else {
-      const b = state.report.balance;
-      const runway = b.daysLeft != null ? `${approxDays(Math.max(0, Math.round(b.daysLeft)))} left` : b.burnPerDay === 0 ? 'No credit spend in 7 days' : 'Runway after more history';
-      const rate = b.burnPerDay != null ? `${money(b.burnPerDay)} a day` : '';
-      const stale = state.report.stale ? ' · offline' : '';
-      rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', esc(money(b.remaining)), [runway, rate].filter(Boolean).join(' · ') + stale, orShort(state.report) ? 'warn' : '', 'USD · reported balance'));
+      const rep = state.report, observedAt = rep.observedAt || (state.status && state.status.accountObservedAt && state.status.accountObservedAt.openrouter);
+      const stateText = rep.stale ? `Offline · read ${observedAt ? shortTime(observedAt) : 'time unknown'}` : rejected(orError()) ? `Key rejected · read ${observedAt ? shortTime(observedAt) : 'time unknown'}` : 'Reported balance';
+      rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', money(rep.balance.remaining), 'USD', stateText, orShort(rep) ? 'warn' : '', 'balance:openrouter'));
     }
   }
   if (shown.includes('deepseek')) {
-    const s = dsState();
-    if (s === 'loading') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', 'Reading the balance…', '', 'reported balance', 'balance:deepseek'));
-    else if (s === 'error') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', "Couldn't read the balance · open details", 'warn', 'not read', 'balance:deepseek'));
-    else if (s === 'waiting') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', 'Waiting for the first reading', '', 'reported balance', 'balance:deepseek'));
-    else if (s === 'rejected' && !state.ds.balances.length) rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', 'Key rejected · open details to replace it', 'warn', 'not read', 'balance:deepseek'));
-    else {
-      const ds = state.ds;
-      for (const b of ds.balances) {
-        const runway = b.daysLeft != null ? `${approxDays(Math.max(0, Math.round(b.daysLeft)))} left` : b.burnPerDay === 0 ? 'No spend in 7 days' : 'Runway after more history';
-        const rate = b.burnPerDay != null ? `≈${cur(b.burnPerDay, b.currency)} a day` : '';
-        const stateNote = ds.authFailed ? 'Key rejected' : ds.available === false ? 'Used up' : ds.error ? 'Offline' : 'Can make calls';
-        rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', esc(cur(b.total, b.currency)), [runway, rate, stateNote].filter(Boolean).join(' · '), dsShort(b) || ds.available === false ? 'warn' : '', `${b.currency} · reported balance`, 'balance:deepseek:' + b.currency, `DeepSeek ${b.currency}`));
-      }
+    const s = dsState(), ds = state.ds;
+    if (s === 'loading') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', '—', 'Loading', '', 'balance:deepseek'));
+    else if (s === 'error') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', '—', 'Could not read', 'warn', 'balance:deepseek'));
+    else if (s === 'waiting') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', '—', 'Waiting for first read', '', 'balance:deepseek'));
+    else if (s === 'rejected' && !ds.balances.length) rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', '—', 'Key rejected', 'warn', 'balance:deepseek'));
+    else for (const b of ds.balances) {
+      const observed = ds.updatedAt ? `read ${shortTime(ds.updatedAt)}` : 'time unknown';
+      const stateText = ds.error || ds.authFailed ? `${ds.authFailed ? 'Key rejected' : 'Offline'} · ${observed}` : 'Reported balance';
+      rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', cur(b.total, b.currency), b.currency, stateText, dsShort(b) || ds.available === false ? 'warn' : '', `balance:deepseek:${b.currency}`));
     }
   }
   return rows.join('');
+}
+
+// Integration entry point for the Home view. Empty accounts take no space; the Balance tab still
+// calls leftBalancesHtml() directly so its existing plan-and-balance layout stays intact.
+function balancesSectionHtml() {
+  const rows = leftBalancesHtml();
+  return rows ? `<section class="ucard left-card balance-section" aria-labelledby="h-current-balances"><div class="sec-h"><h2 id="h-current-balances">Current balances</h2></div>${rows}</section>` : '';
 }
 
 function leftHtml() {
@@ -3038,7 +3039,8 @@ function makeMock() {
   // #setup is nothing connected. OpenRouter: #new (a brand-new account), #empty, #low, #stale (cached data, offline),
   // #offline / #revoked (no report, status carries the error). DeepSeek: #deepseek-low, #ds-waiting (no reading
   // yet), #ds-error (nothing read, a reason), #ds-stale (the last reading, then a failure), #ds-rejected, #cny.
-  // #coloured turns the coloured banner on; #slow makes every request take 2.5 s (to see the loading states).
+  // #coloured turns the coloured banner on; #slow makes every request take 2.5 s (to see loading states),
+  // while #row-loading keeps account status fast and delays only the two balance reads.
   const NEW = has('new');
   const DOWN = has('offline') ? "Couldn't reach OpenRouter. Check your internet connection." : has('revoked') ? 'OpenRouter rejected this key. It may be mistyped or revoked.' : null;
   let orOn = !has('setup') && !has('ds-only');
@@ -3290,7 +3292,7 @@ function makeMock() {
     const burnTotal = NEW ? 0 : rows.filter((r) => yest.includes(r.date)).reduce((a, r) => a + r.usage, 0);
     const burnPerDay = burnTotal > 0 ? round4(burnTotal / 7) : null;
     // #low: put the balance under the alert threshold.
-    const remaining = NEW ? 0 : has('low') ? round2(Math.max(1, settings.lowBalanceUsd) * 0.7) : round2(TOTAL_CREDITS - totalUsage);
+    const remaining = has('long') ? 123456789.01 : NEW || has('zero') ? 0 : has('low') ? round2(Math.max(1, settings.lowBalanceUsd) * 0.7) : round2(TOTAL_CREDITS - totalUsage);
     const daysLeft = burnPerDay ? round2(remaining / burnPerDay) : null;
     const monthStart = periodFrom('month');
     const monthDone = (NEW ? [] : rows).filter((r) => r.date >= monthStart && r.date < today).reduce((a, r) => a + cost(r), 0);
@@ -3321,7 +3323,7 @@ function makeMock() {
 
   const DS_VARIANT = ['ds-waiting', 'ds-error', 'ds-stale', 'ds-rejected'].find(has) || null;
   const dsOn = has('deepseek') || has('both') || has('deepseek-low') || has('ds-only') || !!DS_VARIANT || has('cny') || has('ds-both');
-  let dsMock = dsOn && !has('setup') ? { label: 'sk-…9f2a', total: has('deepseek-low') ? 2.1 : 12.5, variant: DS_VARIANT, currency: has('cny') ? 'CNY' : 'USD' } : null;
+  let dsMock = dsOn && !has('setup') ? { label: 'sk-…9f2a', total: has('ds-long') ? 9876543.21 : has('ds-zero') ? 0 : has('deepseek-low') ? 2.1 : 12.5, variant: DS_VARIANT, currency: has('cny') ? 'CNY' : 'USD' } : null;
   const DS_FAIL = "Couldn't reach DeepSeek. Check your internet connection.";
   // 17 days of records ending today, and every period figure added up from them, as the worker does.
   const dsDaily = Array.from({ length: 17 }, (_, i) => ({ date: addDays(today, -(16 - i)), spent: i === 16 ? 0.9 : round2(i === 7 ? 0 : 0.7 + ((i * 7) % 5) * 0.28) }));
@@ -3393,7 +3395,7 @@ function makeMock() {
     emit(ev, payload) { (listeners[ev] || []).forEach((fn) => fn(payload)); },
     plugin: {
       async request(name, input) {
-        await sleep(has('slow') ? 2500 : 350);
+        await sleep(has('slow') || (has('row-loading') && ['report.get', 'deepseek.get'].includes(name)) ? 2500 : 350);
         const h = handlers[name];
         if (!h) throw new Error('unknown_method: ' + name);
         return h(input || {});
