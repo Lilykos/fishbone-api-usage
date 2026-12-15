@@ -13,10 +13,7 @@ function panel(frame, hash, width, open) {
   if (open === 'claude-limits') f.addEventListener('load', () => {
     setTimeout(() => {
       const summary = f.contentDocument.querySelector('details[data-disclosure="agent:claude:limits"] > summary');
-      if (summary) {
-        summary.click();
-        f.contentWindow.scrollBy(0, 80);
-      }
+      if (summary) summary.click();
     }, 500);
   }, { once: true });
   f.src = '../../panel/index.html#' + hash;

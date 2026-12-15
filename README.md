@@ -45,12 +45,9 @@ DeepSeek reports only its balance. Its spend is worked out from how the balance 
 
 OpenRouter's all-time figure is a lower bound: it uses the larger of retained activity and current key totals, because either can omit older usage.
 
-<table>
-  <tr>
-    <td width="50%"><img src="images/screenshot-openrouter.png" alt="Dark OpenRouter account details opened from its Overview balance row, with reported balance, period spend, models and keys"><br><sub><b>OpenRouter account details</b></sub></td>
-    <td width="50%"><img src="images/screenshot-deepseek.png" alt="Dark DeepSeek account details opened from its Overview balance row, with balance and estimated spend marked approximately"><br><sub><b>DeepSeek account details</b></sub></td>
-  </tr>
-</table>
+<img src="images/screenshot-openrouter.png" alt="Dark OpenRouter account details opened from its Overview balance row, with reported balance, period spend and a daily chart">
+
+<img src="images/screenshot-deepseek.png" alt="Dark DeepSeek account details opened from its Overview balance row, with balance and estimated spend marked approximately">
 
 Select an account or agent row to see its details. Use **Back** to return to Overview. **More** opens Balance and Settings. Balance groups account funds and available agent plan limits. Expand **Plan limits** to see remaining percentages and reset windows.
 

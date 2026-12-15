@@ -12,9 +12,9 @@ poster() {
 }
 shot --window-size=1600,1000 --screenshot=images/cover.png "$R/cover.html"
 shot --window-size=1280,640 --screenshot=images/social-preview.png "$R/social.html"
-poster screenshot-overview.png "Balances, then agent usage" "Today’s selector filters agent usage. Account balances stay as reported." "dark,deepseek,agents,calm" 380
-poster screenshot-claude.png "Claude limits and resets" "Claude reports percent used and reset windows under Plan limits." "light,deepseek,agents,tab=claude,calm" 380 claude-limits
-poster screenshot-openrouter.png "OpenRouter account details" "Open an account row from Overview to see its period spend, models and keys." "dark,deepseek,agents,tab=openrouter,calm" 380
-poster screenshot-deepseek.png "DeepSeek account details" "DeepSeek spend is worked out from balance changes and marked ≈." "dark,deepseek,agents,tab=deepseek,calm" 380
-poster screenshot-opencode.png "OpenCode usage" "Open Plan limits to see available Go windows and their reset times." "light,deepseek,agents,tab=opencode,calm" 380
-poster screenshot-codex.png "Codex usage and limits" "Open Plan limits to see Codex's reported 5-hour and weekly windows." "dark,deepseek,agents,tab=codex,calm" 380
+poster screenshot-overview.png "Balances and usage" "Change the period to compare agent costs. Your balances stay current." "dark,deepseek,agents,calm" 380
+poster screenshot-claude.png "Claude limits" "See how much of each limit you’ve used and when it resets." "light,deepseek,agents,tab=claude,calm" 380 claude-limits
+poster screenshot-openrouter.png "OpenRouter" "Check your balance and explore spending by model and API key." "dark,deepseek,agents,tab=openrouter,calm" 380
+poster screenshot-deepseek.png "DeepSeek" "Track your balance and estimated spending between readings." "dark,deepseek,agents,tab=deepseek,calm" 380
+poster screenshot-opencode.png "OpenCode" "Review recorded costs by model and expand Plan limits for Go resets." "light,deepseek,agents,tab=opencode,calm" 380
+poster screenshot-codex.png "Codex" "Compare estimated costs by model and check your remaining limits." "dark,deepseek,agents,tab=codex,calm" 380
