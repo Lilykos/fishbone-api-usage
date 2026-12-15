@@ -569,6 +569,18 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; --id-opencode: #b9
 .ag-models .p { color: var(--fb-fg-muted); text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
 .ag-models .bar { grid-column: 1 / -1; height: 2px; background: var(--fb-border); border-radius: 1px; overflow: hidden; }
 .ag-models .bar i { display: block; height: 100%; background: color-mix(in srgb, var(--ag, var(--bar)) 60%, transparent); }
+.ag-disclosure { border-top: 1px solid var(--fb-border); }
+.ag-disclosure > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 4px 0; color: var(--fb-fg); font-size: 12.5px; font-weight: 550; cursor: pointer; list-style: none; }
+.ag-disclosure > summary::-webkit-details-marker { display: none; }
+.ag-disclosure > summary::after { content: ''; width: 7px; height: 7px; flex: none; border-right: 1.5px solid var(--fb-fg-muted); border-bottom: 1.5px solid var(--fb-fg-muted); transform: rotate(45deg) translateY(-2px); transition: transform 120ms ease; }
+.ag-disclosure[open] > summary::after { transform: rotate(225deg) translate(-1px, -1px); }
+.ag-disclosure > summary:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; border-radius: 3px; }
+.ag-disclosure-body { padding: 0 0 10px; }
+.ag-disclosure-body > :first-child { margin-top: 2px; }
+.ag-disclosure .ag-models { padding-top: 2px; }
+.ag-disclosure.ag-calc { border: 0; }
+.ag-calc > summary { justify-content: flex-start; color: var(--fb-fg-muted); }
+@media (prefers-reduced-motion: reduce) { .ag-disclosure > summary::after { transition: none; } }
 /* One grid for the whole table, so a long amount never shifts the period or share column. */
 .src-head, .src-row { display: grid; grid-template-columns: 15px minmax(0, 1fr) minmax(44px, max-content) minmax(76px, max-content) 38px 14px; gap: 10px; align-items: center; }
 .src-head { padding: 14px 0 4px; color: var(--fb-fg-muted); font-size: 11px; }
@@ -1905,7 +1917,13 @@ function goLimitsHtml(a) {
   if (g.none && !a.windows.length) return '';
   const err = g.error ? notice({ tone: 'warn', html: esc(said(g.error)), act: 'agents-scan', label: 'Try again', fk: 'agents-scan:go' }) : '';
   const loading = !a.windows.length && !g.error ? `<p class="fine"><span class="spinner" aria-hidden="true"></span> Asking OpenCode for your Go limits.</p>` : '';
-  return `<div class="ag-sec"><div class="kvl-h"><span>Limits</span><span class="kvl-tag">${a.windows.length ? 'reported by OpenCode Go' : ''}</span></div>${a.windows.map(windowHtml).join('')}${err}${loading}</div>`;
+  return agentDisclosure(a.kind, 'limits', 'Plan limits', `<div class="ag-disclosure-body">${a.windows.map(windowHtml).join('')}${err}${loading}</div>`, a.windows.length > 0 ? 'reported by OpenCode Go' : '');
+}
+
+const agentDisclosureOpen = new Set();
+function agentDisclosure(kind, key, label, body, meta = '') {
+  const fk = `agent:${kind}:${key}`;
+  return `<details class="ag-disclosure" data-disclosure="${fk}"${agentDisclosureOpen.has(fk) ? ' open' : ''}><summary data-fk="${fk}:summary">${esc(label)}${meta ? `<span class="kvl-tag">${esc(meta)}</span>` : ''}</summary>${body}</details>`;
 }
 
 function agentCardHtml(a) {
@@ -1930,7 +1948,7 @@ function agentCardHtml(a) {
   const lerr = a.kind === 'claude' && state.agents && state.agents.limitsError;
   const ask = lerr ? notice({ tone: 'warn', html: `${esc(said(lerr))} Showing a window worked out from your messages meanwhile.`, act: 'agents-scan', label: 'Try again', fk: 'agents-scan:lim' }) : '';
   const asking = a.kind === 'claude' && inferredAll && !lerr ? `<p class="fine"><span class="spinner" aria-hidden="true"></span> Asking Anthropic for your limits. If macOS asks to read Claude Code's sign-in, choose Allow.</p>` : '';
-  const wins = a.kind === 'opencode' ? goLimitsHtml(a) : a.windows.length || ask ? `<div class="ag-sec"><div class="kvl-h"><span>Limits</span><span class="kvl-tag">${!a.windows.length ? '' : inferredAll ? 'worked out' : 'reported by ' + (a.kind === 'claude' ? 'Claude' : m.name)}</span></div>${a.windows.map(windowHtml).join('')}${ask}${asking}</div>` : '';
+  const wins = a.kind === 'opencode' ? goLimitsHtml(a) : a.windows.length || ask || asking ? agentDisclosure(a.kind, 'limits', 'Plan limits', `<div class="ag-disclosure-body">${a.windows.map(windowHtml).join('')}${ask}${asking}</div>`, inferredAll ? 'worked out' : a.windows.length ? 'reported by ' + (a.kind === 'claude' ? 'Claude' : m.name) : '') : '';
   const trend = agentTrendHtml(a);
   const mm = agentModels(a);
   // A tokens-only agent's models are compared by tokens: there is no cost to share out.
@@ -1939,7 +1957,9 @@ function agentCardHtml(a) {
   const modelRows = mm.models.map((x) => `<li>${shareRow({ name: esc(x.model), title: x.model, value: tok ? esc(compact(x.tokens)) : x.cost == null ? '—' : esc(spendText({ cost: x.cost }, m.mode)), share: tok || x.cost != null ? pct(shareOf(x)) : '', barW: (shareOf(x) * 100).toFixed(1), cls: { v: 'v', s: 'p' }, ariaHidden: false })}</li>`).join('');
   const modelNote = tok ? '' : mm.unpricedModels.length ? `<p class="fine">No list price for ${esc(mm.unpricedModels.join(', '))}: their tokens are counted, their cost is left out (marked +).</p>` : '';
   const models = mm.models.length ? `<div class="ag-sec"><div class="kvl-h"><span>Models</span><span class="kvl-tag">${esc(PERIOD_NAMES[state.period])}</span></div><ul class="ag-models">${modelRows}</ul>${modelNote}</div>` : '';
-  return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}${grid}${viaLine}${wins}${trend}${models}</section>`;
+  const tokenRows = mm.models.filter((x) => x.tokens > 0).map((x) => `<li>${shareRow({ name: esc(x.model), title: x.model, value: esc(compact(x.tokens)), share: pct((x.tokens || 0) / Math.max(1, sel.tokens)), barW: ((x.tokens || 0) / Math.max(1, sel.tokens) * 100).toFixed(1), cls: { v: 'v', s: 'p' }, ariaHidden: false })}</li>`).join('');
+  const tokenBreakdown = tokenRows ? agentDisclosure(a.kind, 'tokens', 'Token breakdown', `<div class="ag-disclosure-body"><ul class="ag-models">${tokenRows}</ul>${mm.unpricedModels.length ? `<p class="fine">${esc(mm.unpricedModels.join(', '))} have no public list price. Their tokens are included above; their cost is left out of the spend figure.</p>` : ''}</div>`) : '';
+  return `<section class="ucard ${m.cls}" aria-labelledby="h-ag-${a.kind}">${head}${grid}${viaLine}${trend}${models}${wins}${tokenBreakdown}</section>`;
 }
 
 // One tab for each agent: its own switch, its own numbers.
@@ -1960,10 +1980,8 @@ function agentTabHtml(kind) {
     : rec
     ? `Read from ${kind === 'opencode' ? 'the database' : 'the session files'} ${m.name} keeps on this machine (${m.where}). Only token counts, models, times and the cost ${m.name} wrote down for each message are used, never message text, and nothing leaves your machine. On a subscription that cost is what the same use would cost at pay-as-you-go prices, not your bill. Days follow UTC.${kind === 'opencode' ? " Your Go limits are asked of OpenCode, the way its own app does, with the sign-in OpenCode keeps on this machine: it is used for that request and never saved, logged or shown." : ''}`
     : `Read from the session files ${m.name} keeps on this machine (${m.where}). Only token counts, models and times${kind === 'codex' ? ', and the limits Codex reports,' : ''} are used, never message text, and nothing leaves your machine. Cost is the tokens priced at API list prices, what the same usage would cost on the API, not your subscription. Days follow UTC.${kind === 'claude' ? " Your 5-hour and weekly limits are asked of Anthropic, the way Orca's own usage bar does, with the sign-in Claude Code keeps on this machine: it is used for that request and never saved, logged or shown." : ''}`;
-  const about = `<section class="ucard" aria-labelledby="h-ag-about">${sumHead('h-ag-about', 'How this is worked out')}
-    <p class="ds-note">${note}</p>
-    <div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button></div>
-    <div class="ds-foot"><span class="fine">${read}</span></div></section>`;
+  const about = `<section class="ucard" aria-labelledby="h-ag-about"><h2 id="h-ag-about" class="sr-only">How this is worked out</h2>
+    ${agentDisclosure(kind, 'calculation', 'How this is worked out', `<div class="ag-disclosure-body"><p class="ds-note">${note}</p><div class="ag-actions"><button type="button" class="btn" data-act="agents-scan" data-fk="agents-scan">Read now</button></div><div class="ds-foot"><span class="fine">${read}</span></div></div>`)}</section>`;
   const nerr = v.notes && v.notes[kind] ? notice({ tone: 'warn', html: esc(said(v.notes[kind])), act: 'agents-scan', label: 'Try again', fk: 'agents-scan:note' }) : '';
   return `${prog}${err}${nerr}${a ? `${periodBarHtml('Spend period')}${agentCardHtml(a)}` : ''}${about}`;
 }
@@ -2761,6 +2779,13 @@ function closeSettings() {
 /* ---------- events ---------- */
 
 const app = $('#app');
+
+app.addEventListener('toggle', (e) => {
+  const el = e.target;
+  if (!el.matches || !el.matches('details[data-disclosure]')) return;
+  const fk = el.getAttribute('data-disclosure');
+  if (el.open) agentDisclosureOpen.add(fk); else agentDisclosureOpen.delete(fk);
+}, true);
 
 app.addEventListener('click', (e) => {
   const cell = e.target.closest && e.target.closest('.heat .cell');

@@ -649,14 +649,16 @@ try {
     check('turning Claude Code on gives it a tab, and only it', !!$('[role="tab"][data-val="claude"]') && !$('[role="tab"][data-val="codex"]'));
     await tab('claude');
     check('the tab has no switch of its own: Settings is the one place', !$('[data-act="agents-on"]'));
+    $('[data-disclosure="agent:claude:limits"] summary').click(); await wait(80);
     const claude = $('#h-ag-claude').closest('section').innerText;
     check('the agent is named by its tab, not again inside: no title row, only the estimate mark', !$('.ag-title') && getComputedStyle($('#h-ag-claude')).position === 'absolute' && !!$('.ag-meta .badge'));
     check("Claude's limits are Anthropic's own report: percent used, no offer and no extra switch", (claude.match(/% used/g) || []).length >= 2 && /reported by Claude/.test(claude) && !/real limits/i.test(claude));
-    check('its costs are marked as estimates and its models listed', /≈\\$/.test(claude) && /estimate/i.test(claude) && $$('.ag-models').length === 1 && /claude-opus-5-5/.test(claude));
+    check('its costs are marked as estimates and its models listed', /≈\\$/.test(claude) && /estimate/i.test(claude) && $$('.ag-sec .ag-models').length === 1 && /claude-opus-5-5/.test(claude));
     await openSettings();
     await setSource('codexUsage', true);
     await click('[data-act="back"]');
     await tab('codex');
+    $('[data-disclosure="agent:codex:limits"] summary').click(); await wait(80);
     const codex = $('#h-ag-codex').closest('section').innerText;
     check("Codex's limits are reported by Codex, with a percent", (codex.match(/% used/g) || []).length >= 2 && /reported by Codex/.test(codex) && /gpt-6.1-sol/.test(codex) && /≈\\$/.test(codex));
     await click('[data-act="tab"][data-val="overview"]');
@@ -766,7 +768,10 @@ try {
     const pi = $('.src-row[data-val="pi"]').innerText + ' ' + $('.src-row[data-val="pi"]').getAttribute('aria-label');
     check('Pi is a separate recorded harness, not marked as an API-price estimate', /\\$[\\d.,]+/.test(pi) && !/≈/.test(pi) && /recorded/.test(pi));
     await tab('opencode');
+    $('[data-disclosure="agent:opencode:limits"] summary').click(); await wait(80);
     check('the OpenCode tab shows its Go meters, with nothing to paste or disconnect', /% used/.test(txt()) && !$('input[type="password"]') && !/Disconnect|API key/.test(txt()));
+    const go = $('[data-disclosure="agent:opencode:limits"]').innerText;
+    check('OpenCode shows all fixture percentages and reset windows after expansion', ['18% used', '46% used', '31% used', 'Monthly'].every((v) => go.includes(v)) && (go.match(/resets in/g) || []).length === 3);
     await openSettings();
     check('Settings has a switch for every reported-cost harness', AGENTS.filter((a) => a.kind === 'reported').every((a) => !!$('[data-set="' + a.usageSetting + '"]')));
   `))
@@ -879,11 +884,35 @@ try {
     await click('[data-act="period"][data-val="7d"]'); await wait(250);
     check('choosing 7D relabels both the trend and the models, never claiming 30 days', tag(/Models/) === '7 days' && /7 days/.test(tag(/Spend per/)) && !/30 days/.test(tag(/Models/) + tag(/Spend per/)));
     check('the 7D trend has one zero-fillable bar per day', sec().querySelectorAll('.ds-bars i').length === 7);
+    await click('[data-act="period"][data-val="30d"]'); await wait(250);
+    check('choosing 30D relabels the trend and model breakdown', tag(/Models/) === '30 days' && /30 days/.test(tag(/Spend per/)));
+    await click('[data-act="period"][data-val="month"]'); await wait(250);
+    check('choosing This month relabels the trend and model breakdown', tag(/Models/) === 'This month' && /This month/.test(tag(/Spend per/)));
     await click('[data-act="period"][data-val="all"]'); await wait(250);
     check('All time names where retained history begins', /All time/.test(tag(/Spend per/)) && /History begins/.test(sec().innerText));
     await tab('overview');
     check('the detail period is the same choice as Overview', $('.pbar [data-act="period"][data-val="all"]').getAttribute('aria-checked') === 'true');
   `))
+  // Agent detail disclosures: keyboard-native summaries, no empty sections, and open state survives refresh.
+  for (const a of AGENTS) {
+    report(drive(`dark,${a.id},tab=${a.id}`, `
+    await wait(INITIAL_SETTLE);
+    const sec = () => $('#h-ag-${a.id}').closest('section');
+    const calc = () => $('[data-disclosure="agent:${a.id}:calculation"]');
+    check('${a.name} calculation notes are available in a collapsed native disclosure', !!calc() && !calc().open && calc().querySelector('summary').tagName === 'SUMMARY' && calc().querySelector('summary').tabIndex === 0);
+    check('${a.name} has no empty model disclosure', ![...sec().querySelectorAll('details')].some((d) => /^Models$/.test(d.querySelector('summary')?.innerText.trim() || '')));
+    ${a.limits ? `check('${a.name} plan limits are on demand', !!$('[data-disclosure="agent:${a.id}:limits"]') && !$('[data-disclosure="agent:${a.id}:limits"]').open);` : `check('${a.name} has no invented plan limit section', !$('[data-disclosure="agent:${a.id}:limits"]'));`}
+    const limits = $('[data-disclosure="agent:${a.id}:limits"]');
+    if (limits) { limits.querySelector('summary').click(); await wait(100); check('${a.name} limit details retain their reset information', /resets in/.test(limits.innerText)${a.id === 'claude' ? ` && /reported/.test(limits.innerText) && /≈\\$/.test(limits.innerText)` : ''}${a.id === 'opencode' ? ` && /Monthly/.test(limits.innerText)` : ''}); }
+    const token = $('[data-disclosure="agent:${a.id}:tokens"]');
+    check('${a.name} exposes token breakdown only with token rows', !token || (!!token.querySelector('.ag-models li') && !token.open));
+    if (token) { token.querySelector('summary').click(); await wait(100); check('${a.name} token breakdown opens on demand', token.open); }
+    calc().querySelector('summary').click(); await wait(100);
+    check('${a.name} explains its local calculation and privacy', calc().open && /never message text/.test(calc().innerText)${a.id === 'antigravity' ? ` && /no public price/.test(calc().innerText)` : ''});
+    window.orca.emit('agents.changed', {}); await wait(1800);
+    check('${a.name} keeps open disclosures through a refreshed render', !!calc() && calc().open && (!token || $('[data-disclosure="agent:${a.id}:tokens"]').open) && (!limits || $('[data-disclosure="agent:${a.id}:limits"]').open));
+  `))
+  }
   // Leftover balances keep each currency separate, with unique focusable rows and accessible names.
   report(drive('dark,deepseek,ds-both,tab=balance', `
     await wait(INITIAL_SETTLE);
@@ -906,7 +935,7 @@ section('Widths')
     const f = join(tmp, `width-${w}-${hash.replace(/\W+/g, '-')}${prefs ? '-prefs' : ''}.html`)
     const panelFile = prefs ? seeded(prefs) : panelPath
     writeFileSync(f, `<!doctype html><html><body style="margin:0"><iframe id="f" style="width:${w}px;height:1400px;border:0" src="${pathToFileURL(panelFile).href}#${hash}"></iframe>
-      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1 && !el.closest('.tabs'); }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; const names = [...d.querySelectorAll('.srcs .n')]; const clipped = names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent); const vals = [...d.querySelectorAll('.srcs .d')].map((el) => el.getBoundingClientRect().right); const numClipped = [...d.querySelectorAll('.srcs .d')].filter((el) => el.scrollWidth > el.clientWidth + 1).length; const shares = [...d.querySelectorAll('.srcs .m')].filter((el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0).length; document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two, clipped, nameCount: names.length, valCount: vals.length, valSpread: vals.length ? Math.max(...vals) - Math.min(...vals) : null, numClipped, shares, leftPlans: d.querySelectorAll('.lplan').length, leftBals: d.querySelectorAll('.lbal').length }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
+      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1 && !el.closest('.tabs'); }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; const names = [...d.querySelectorAll('.srcs .n')]; const clipped = names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent); const vals = [...d.querySelectorAll('.srcs .d')].map((el) => el.getBoundingClientRect().right); const numClipped = [...d.querySelectorAll('.srcs .d')].filter((el) => el.scrollWidth > el.clientWidth + 1).length; const shares = [...d.querySelectorAll('.srcs .m')].filter((el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0).length; const detailSummaries = [...d.querySelectorAll('#tabpanel details.ag-disclosure > summary')].map((el) => ({ height: el.getBoundingClientRect().height, right: el.getBoundingClientRect().right })); const agentDetail = !!d.querySelector('#tabpanel [id^="h-ag-"]'); document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two, clipped, nameCount: names.length, valCount: vals.length, valSpread: vals.length ? Math.max(...vals) - Math.min(...vals) : null, numClipped, shares, leftPlans: d.querySelectorAll('.lplan').length, leftBals: d.querySelectorAll('.lbal').length, agentDetail, detailSummaries }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
     // Same one Chrome runner as dump()/drive() (budget 8000 preserved, file-access flag for the iframe);
     // the marker is the wrapper iframe, so the empty-DOM guard applies here too (it lacked one before).
     let dom
@@ -968,6 +997,19 @@ section('Widths')
       ].filter(Boolean)
       problems.length ? fail(`${w}px Pi layout: ${problems.join('; ')}`) : pass(`${w}px: Pi's card and Everything row fit`)
     }
+  }
+  for (const [w, theme] of [[320, 'dark'], [400, 'dark'], [320, 'light'], [400, 'light']]) {
+    const hash = `${theme},antigravity,tab=antigravity`
+    if (!wanted(`Agent detail ${w}px ${theme}`)) continue
+    const res = frame(w, hash)
+    const problems = [
+      res.error ? `frame error: ${res.error}` : null,
+      !res.error && !res.agentDetail ? 'agent detail was not rendered' : null,
+      !res.error && res.detailSummaries.length < 2 ? `only ${res.detailSummaries.length} actionable disclosure rows` : null,
+      !res.error && res.detailSummaries.some((x) => x.height < 38 || x.right > w + 1) ? 'a disclosure row is too small or extends past the panel' : null,
+      !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
+    ].filter(Boolean)
+    problems.length ? fail(`${w}px ${theme} Antigravity detail: ${problems.join('; ')}`) : pass(`${w}px ${theme}: Antigravity detail fits with ${res.detailSummaries.length} 40px disclosure rows`)
   }
 }
 // ---- 6. listing images meet Orca's limits ----
