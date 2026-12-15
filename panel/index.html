@@ -638,6 +638,8 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; --id-opencode: #b9
 .lwin .meter.unknown { background: repeating-linear-gradient(90deg, var(--fb-border) 0 6px, transparent 6px 10px); opacity: .6; }
 .lwin-m { font-size: 11px; line-height: 1.45; color: var(--fb-fg-muted); }
 .lbal { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; grid-template-areas: 'av name value' 'av sub sub'; gap: 2px 10px; align-items: center; width: 100%; padding: 10px 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.overview-balances .lbal { padding: 6px 0; row-gap: 0; }
+.overview-balances .lname small { display: none; }
 .lbal + .lbal { border-top: 1px solid var(--fb-border); }
 .lbal:hover .lname b { text-decoration: underline; }
 .lbal .prov-av { grid-area: av; }
@@ -1144,7 +1146,7 @@ const modelVal = (m) => (TOK() ? m.prompt + m.completion : m.cost);
 const approxDays = (n) => `<span aria-hidden="true">~</span><span class="sr-only">about </span>${days(n)}`;
 
 // The headline (guide §5.1): the selected period's coding-harness spend, then only what needs the person
-// (an account or plan running out, offline or refused). Provider balances themselves live in Balance.
+// (an account or plan running out, offline or refused). Provider balances appear separately on Overview and Balance.
 function headline() {
   const { soonest, items } = balances();
   const many = connected().length > 1;
@@ -1432,14 +1434,15 @@ function leftPlansHtml() {
 }
 
 function leftBalanceRow(p, name, cls, value, sub, tone, detail, fk, spoken) {
-  return `<button type="button" class="lbal${tone ? ' ' + tone : ''}" data-act="tab" data-val="${p}" data-fk="${esc(fk || 'balance:' + p)}" aria-label="${esc((spoken || name) + ' details')}"><span class="prov-av ${cls}" aria-hidden="true">${logo(p)}</span><span class="lname"><b>${esc(name)}</b><small>${esc(detail)}</small></span><span class="lval">${value}</span><span class="lsub">${sub}</span></button>`;
+  return `<button type="button" class="lbal${tone ? ' ' + tone : ''}" data-act="tab" data-val="${p}" data-fk="${esc(fk || 'balance:' + p)}" aria-label="${esc(spoken || name)}, ${value}, ${esc(sub || 'open details')}"><span class="prov-av ${cls}" aria-hidden="true">${logo(p)}</span><span class="lname"><b>${esc(name)}</b><small>${esc(detail)}</small></span><span class="lval">${value}</span>${sub ? `<span class="lsub">${sub}</span>` : ''}</button>`;
 }
 
-function leftBalancesHtml() {
+function leftBalancesHtml(overview = false) {
   const shown = connected();
   const rows = [];
+  if (overview && !shown.length) return '';
   // An account that is on but not connected still gets a row: its page is where it is connected.
-  for (const p of Object.keys(PROVIDERS)) if (shownSrc(p) && !linked()[p]) rows.push(leftBalanceRow(p, nameOf(p), PROVIDERS[p].cls || '', '—', 'Connect it to see its balance', '', 'not connected'));
+  for (const p of Object.keys(PROVIDERS)) if (!overview && shownSrc(p) && !linked()[p]) rows.push(leftBalanceRow(p, nameOf(p), PROVIDERS[p].cls || '', '—', 'Connect it to see its balance', '', 'not connected'));
   if (!shown.length && !rows.length) return '<p class="note-row">OpenRouter and DeepSeek are switched off. Turn them on in Settings to see their balances.</p>';
   if (shown.includes('openrouter')) {
     const s = orState();
@@ -1450,7 +1453,7 @@ function leftBalancesHtml() {
       const runway = b.daysLeft != null ? `${approxDays(Math.max(0, Math.round(b.daysLeft)))} left` : b.burnPerDay === 0 ? 'No credit spend in 7 days' : 'Runway after more history';
       const rate = b.burnPerDay != null ? `${money(b.burnPerDay)} a day` : '';
       const stale = state.report.stale ? ' · offline' : '';
-      rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', esc(money(b.remaining)), [runway, rate].filter(Boolean).join(' · ') + stale, orShort(state.report) ? 'warn' : '', 'USD · reported balance'));
+      rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', esc(money(b.remaining)), overview ? (state.report.stale ? 'Offline' : '') : [runway, rate].filter(Boolean).join(' · ') + stale, orShort(state.report) ? 'warn' : '', 'USD · reported balance'));
     }
   }
   if (shown.includes('deepseek')) {
@@ -1464,8 +1467,8 @@ function leftBalancesHtml() {
       for (const b of ds.balances) {
         const runway = b.daysLeft != null ? `${approxDays(Math.max(0, Math.round(b.daysLeft)))} left` : b.burnPerDay === 0 ? 'No spend in 7 days' : 'Runway after more history';
         const rate = b.burnPerDay != null ? `≈${cur(b.burnPerDay, b.currency)} a day` : '';
-        const stateNote = ds.authFailed ? 'Key rejected' : ds.available === false ? 'Used up' : ds.error ? 'Offline' : 'Can make calls';
-        rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', esc(cur(b.total, b.currency)), [runway, rate, stateNote].filter(Boolean).join(' · '), dsShort(b) || ds.available === false ? 'warn' : '', `${b.currency} · reported balance`, 'balance:deepseek:' + b.currency, `DeepSeek ${b.currency}`));
+        const stateNote = ds.authFailed ? 'Key rejected' : ds.available === false ? 'Used up' : ds.error ? 'Offline' : '';
+        rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', esc(cur(b.total, b.currency)), overview ? stateNote : [runway, rate, stateNote || 'Can make calls'].filter(Boolean).join(' · '), dsShort(b) || ds.available === false ? 'warn' : '', `${b.currency} · reported balance`, 'balance:deepseek:' + b.currency, `DeepSeek ${b.currency}`));
       }
     }
   }
@@ -1491,13 +1494,15 @@ function leftHtml() {
 
 function overviewHtml() {
   const on = AGENT_IDS.filter(agentShown);
-  const head = `${staleOverviewHtml()}${warningsHtml()}${periodBarHtml()}${combinedHtml()}${budgetOnlyHtml()}`;
+  const rows = leftBalancesHtml(true);
+  const balances = rows ? `<section class="ucard left-card overview-balances" aria-labelledby="h-overview-balances"><div class="sec-h"><h2 id="h-overview-balances">Balances</h2></div>${rows}</section>` : '';
+  const head = `${staleOverviewHtml()}${warningsHtml()}${balances}${periodBarHtml()}${combinedHtml()}${budgetOnlyHtml()}`;
   if (everything()) return head;
   if (state.agents && state.agents.scanning && on.length) return `${head}${skelCards('Reading coding agents')}`;
   const settingsBtn = '<button type="button" class="btn primary" data-act="settings" data-fk="settings:none">Open Settings</button>';
   if (!state.agents) return `${head}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'Reading coding harnesses', body: 'Claude Code, Codex, OpenCode, OMP, Pi and Antigravity are read from this machine.' })}</section>`;
-  if (on.length) return `${head}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'No harness spend yet', body: `Use ${esc(joinNames(on.map((k) => AGENTS[k].name), ', '))} on this machine and its cost will appear here. Provider balances are in Balance.`, act: 'tab', label: 'Open Balance', fk: 'overview:balance', val: 'balance' })}</section>`;
-  return `${head}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'Every coding harness is switched off', body: 'Turn on the ones you want to see in Settings, and their spend will appear here. Provider balances are in Balance.', act: 'settings', label: 'Open Settings', fk: 'settings:none', primary: true })}</section>`;
+  if (on.length) return `${head}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'No harness spend yet', body: `Use ${esc(joinNames(on.map((k) => AGENTS[k].name), ', '))} on this machine and its cost will appear here.`, act: 'tab', label: 'Open Balance', fk: 'overview:balance', val: 'balance' })}</section>`;
+  return `${head}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'Every coding harness is switched off', body: 'Turn on the ones you want to see in Settings, and their spend will appear here.', act: 'settings', label: 'Open Settings', fk: 'settings:none', primary: true })}</section>`;
 }
 
 /* ---------- rendering: OpenRouter ---------- */

@@ -120,10 +120,10 @@ section('Views')
 // fixtures, rendered verbatim) and one Balance spot-check (59% left = Claude's 5-hour window inverted by
 // the panel; no unit test covers the panel's 100-used conversion).
 const views = [
-  ['Overview is harness-only: both accounts alone show an honest empty state', 'dark,deepseek', ['OpenRouter, DeepSeek', 'Overview', 'Balance', 'Every coding harness is switched off', 'Provider balances are in Balance']],
-  ['Overview is harness-only, light', 'light,deepseek', ['Overview', 'Balance', 'Every coding harness is switched off']],
-  ['Overview is harness-only: OpenRouter alone', 'dark', ['Overview', 'Balance', 'Every coding harness is switched off']],
-  ['Overview is harness-only: DeepSeek alone', 'dark,ds-only', ['Overview', 'Balance', 'Every coding harness is switched off']],
+  ['Overview balances: both accounts alone show an honest empty state', 'dark,deepseek', ['OpenRouter, DeepSeek', 'Overview', 'Balance', 'Every coding harness is switched off', 'Balances', '$33.34', '$12.50']],
+  ['Overview balances, light', 'light,deepseek', ['Overview', 'Balance', 'Every coding harness is switched off']],
+  ['Overview balances: OpenRouter alone', 'dark', ['Overview', 'Balance', 'Every coding harness is switched off']],
+  ['Overview balances: DeepSeek alone', 'dark,ds-only', ['Overview', 'Balance', 'Every coding harness is switched off']],
   ['Overview, monthly budget on one account', 'dark,budget', ['Monthly budget', 'Budget $25.00', 'over budget']],
   ['Overview, monthly budget across accounts', 'dark,deepseek,budget', ['Monthly budget', 'Budget $25.00', 'pace ~', 'accounts only']],
   ['A non-USD DeepSeek balance does not hide the USD account budget total', 'dark,deepseek,cny,budget', ['Monthly budget', 'so far this month', 'Budget $25.00']],
@@ -359,7 +359,7 @@ try {
     const rows = $$('.srcs .src-row');
     const rowH = rows.map((r) => r.getBoundingClientRect().height);
     check('every switched-on agent is one line on the Overview, and there are no agent cards', rows.length === enabled('claude', 'codex').length && rows.map((r) => r.dataset.val).sort().join() === enabled('claude', 'codex').map((a) => a.id).sort().join() && rowH.every((h) => h < 40) && !$('.acard'));
-    check('there is no provider line on the harness spend Overview', !$('.src-row[data-val="openrouter"]') && !$('.src-row[data-val="deepseek"]'));
+    check('there is no provider line in the harness total', !$('.src-row[data-val="openrouter"]') && !$('.src-row[data-val="deepseek"]'));
     check('each line is a button whose name says the agent, amount, period and share', rows.every((r) => /^(Claude Code|Codex): ≈?\\$[\\d.,]+\\+? today, (estimate|recorded), .+ tokens, .+ of the total\\. Details$/.test(r.getAttribute('aria-label'))));
     tabs[0].focus(); await key(tabs[0], 'ArrowRight');
     check('ArrowRight selects and focuses the next tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'balance' && document.activeElement.dataset.val === 'balance');
@@ -541,7 +541,7 @@ try {
     $('#ds-key').value = 'bad'; await click('[data-act="ds-save"]'); await wait(600);
     check('a rejected key shows its error and stays on setup', !!$('#ds-key') && /DeepSeek rejected this key/.test(txt()) && $('#ds-msg').getAttribute('role') === 'alert');
     $('#ds-key').value = 'sk-good-deepseek-key'; await click('[data-act="ds-save"]'); await wait(SAVE_SETTLE);
-    check('a DeepSeek key alone opens the panel on a harness-only Overview, its balance under Balance', $('[role="tab"][aria-selected="true"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && !!$('[role="tab"][data-val="balance"]') && !$('[role="tab"][data-val="deepseek"]') && /Every coding harness is switched off/.test(txt()));
+    check('a DeepSeek key alone opens Overview with a Balance tab', $('[role="tab"][aria-selected="true"]') && $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && !!$('[role="tab"][data-val="balance"]') && !$('[role="tab"][data-val="deepseek"]') && /Every coding harness is switched off/.test(txt()));
     check('the key is shown masked, never as typed', !/sk-good-deepseek-key/.test(txt()));
   `))
   report(drive('dark,setup', `
@@ -553,7 +553,7 @@ try {
   // DeepSeek alone is fully usable: no OpenRouter skeleton, no OpenRouter-only menu items.
   report(drive('dark,ds-only', `
     await wait(600);
-    check('Overview is harness-only, even with only DeepSeek connected, and is not a skeleton', /Every coding harness is switched off/.test(txt()) && !!$('[role="tab"][data-val="balance"]') && !$('.skel') && !$('.later'));
+    check('Overview loads with only DeepSeek connected', /Every coding harness is switched off/.test(txt()) && !!$('[role="tab"][data-val="balance"]') && !$('.skel') && !$('.later'));
     check('there is no account spend headline without harness data', !$('.hd-headline') || !/^(Spent|Harness spend)/.test($('.hd-headline').textContent));
     check('the footer has a time from the DeepSeek reading', /DeepSeek (just now|\\d+ min ago|\\d+ h ago|yesterday|\\d+ d ago)/.test($('.p-foot').innerText));
     await click('[data-act="menu"]');
@@ -564,7 +564,7 @@ try {
     $('#mgmt').value = 'sk-or-v1-good'; await click('[data-act="save-keys"]'); await wait(SAVE_SETTLE);
     check('connecting it there shows its data in place', !$('#mgmt') && /Balance and spend/.test(txt()) && /API keys/.test(txt()));
     await tab('overview');
-    check('and Overview stays harness-only, with no account tabs', !$('[role="tab"][data-val="openrouter"]') && !$('[role="tab"][data-val="deepseek"]') && !$('.src-row[data-val="openrouter"]'));
+    check('and the harness total excludes providers, with no account tabs', !$('[role="tab"][data-val="openrouter"]') && !$('[role="tab"][data-val="deepseek"]') && !$('.src-row[data-val="openrouter"]'));
     await tab('balance');
     check('both balances are in Balance, each on its own', /\$/.test($('.lbal[data-val="openrouter"]').innerText) && !!$('.lbal[data-val="deepseek"]'));
   `))
@@ -697,6 +697,7 @@ try {
     await setSource('showOpenrouter', false);
     await click('[data-act="back"]');
     check('switching off the account page you are on drops you on Overview', $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && !$('.crumb'));
+    check('Both balances disappear when both providers are hidden', !$('.overview-balances'));
     check('OpenRouter is out of the harness total too, leaving Claude Code and Codex', $$('.srcs li').length === AGENTS.filter((x) => x.kind === 'priced').length && !/OpenRouter/.test($('#tabpanel').innerText));
     await openSettings();
     for (const a of AGENTS.filter((x) => x.kind === 'priced')) await setSource(a.usageSetting, false);
@@ -883,6 +884,16 @@ try {
     check('All time names where retained history begins', /All time/.test(tag(/Spend per/)) && /History begins/.test(sec().innerText));
     await tab('overview');
     check('the detail period is the same choice as Overview', $('.pbar [data-act="period"][data-val="all"]').getAttribute('aria-checked') === 'true');
+  `))
+  report(drive('dark,deepseek,agents,ds-both', `
+    await wait(INITIAL_SETTLE);
+    const balances = () => $$('.overview-balances .lval').map((el) => el.innerText).join('|');
+    const before = balances();
+    check('Overview keeps provider balances and currencies separate', before.split('|').length === 3 && before.startsWith('$33.34|') && before.includes('¥') && !$('#h-all').closest('section').querySelector('.lbal'));
+    await click('[data-act="period"][data-val="all"]');
+    check('selecting All leaves balances unchanged', before === balances());
+    await click('.overview-balances [data-val="openrouter"]');
+    check('Overview balance opens account details under Balance', /Token mix/.test(txt()) && $('[role="tab"][aria-selected="true"]').dataset.val === 'balance');
   `))
   // Leftover balances keep each currency separate, with unique focusable rows and accessible names.
   report(drive('dark,deepseek,ds-both,tab=balance', `
