@@ -98,6 +98,52 @@ section('Script')
   r.status === 0 ? pass('inline script parses') : fail(`script syntax: ${r.stderr.split('\n')[0]}`)
 }
 
+section('Plan limit warning rules')
+{
+  const source = html.match(/function planLimitWarnings\(\) \{[\s\S]*?\n\}/)?.[0]
+  const freshnessSource = html.match(/function isFreshPlanWindow\(w\) \{[\s\S]*?\n\}/)?.[0]
+  const fresh = new Function('state', `${freshnessSource}; return (w) => isFreshPlanWindow(w);`)
+  const compile = source && new Function('state', 'AGENT_IDS', 'AGENTS', 'agentShown', 'isFreshPlanWindow', 'clockText', 'esc', `${source}; return planLimitWarnings;`)
+  const now = Date.now()
+  const window = (over = {}) => ({ label: '5-hour', minutes: 300, usedPercent: 89, active: true, inferred: false, asOf: now, resetsAt: now + 60_000, ...over })
+  const run = (agents, visible = ['claude', 'codex', 'opencode'], refreshMinutes = 5) => {
+    const state = { settings: { refreshMinutes }, agents: { agents: Object.entries(agents).map(([kind, windows]) => ({ kind, windows })) } }
+    return compile(
+      state,
+      ['claude', 'codex', 'opencode'],
+      Object.fromEntries(AGENTS.slice(0, 3).map((a) => [a.id, a])),
+      (kind) => visible.includes(kind), fresh(state),
+      () => '12:34 PM', String,
+    )()
+  }
+  const verify = (name, ok) => (ok ? pass(name) : fail(name))
+  const healthy = run({ claude: [window({ usedPercent: 89 })] })
+  const boundary = run({ claude: [window({ usedPercent: 90 })] })
+  const exhausted = run({ claude: [window({ usedPercent: 100 })] })
+  const providersHealthy = run(Object.fromEntries(['claude', 'codex', 'opencode'].map((kind) => [kind, [window({ usedPercent: 50 })]])))
+  const providersLow = run(Object.fromEntries(['claude', 'codex', 'opencode'].map((kind) => [kind, [window({ usedPercent: 90 })]])))
+  const providersExhausted = run(Object.fromEntries(['claude', 'codex', 'opencode'].map((kind) => [kind, [window({ usedPercent: 100 })]])))
+  const excluded = run({
+    claude: [window({ active: false }), window({ inferred: true }), window({ asOf: now - 16 * 60 * 1000 }), window({ asOf: null }), window({ resetsAt: null }), window({ resetsAt: now - 1000 })],
+    codex: [window({ usedPercent: 100 })],
+  }, ['claude'])
+  const providersUnavailable = run(Object.fromEntries(['claude', 'codex', 'opencode'].map((kind) => [kind, [
+    window({ active: false }), window({ inferred: true }), window({ asOf: now - 16 * 60 * 1000 }),
+    window({ asOf: null }), window({ resetsAt: null }), window({ resetsAt: now - 1000 }),
+  ]])))
+  const deduped = run({ opencode: [window({ usedPercent: 100 }), window({ usedPercent: 100 })] })
+  const freshLong = fresh({ settings: { refreshMinutes: 120 } })(window({ asOf: now - 120 * 60 * 1000 }))
+  const staleLong = fresh({ settings: { refreshMinutes: 120 } })(window({ asOf: now - 126 * 60 * 1000 }))
+  const freshShort = fresh({ settings: { refreshMinutes: 5 } })(window({ asOf: now - 14 * 60 * 1000 }))
+  const staleShort = fresh({ settings: { refreshMinutes: 5 } })(window({ asOf: now - 16 * 60 * 1000 }))
+  verify('11% remaining stays quiet while exactly 10% warns with agent, window and reset time', healthy.length === 0 && boundary.length === 1 && /Claude Code/.test(boundary[0].html) && /5-hour/.test(boundary[0].html) && /12:34 PM/.test(boundary[0].html))
+  verify('Claude, Codex and OpenCode stay quiet when healthy, warn at 10%, and mark exhaustion as danger', providersHealthy.length === 0 && providersLow.length === 3 && providersLow.every((w) => w.tone === 'warning') && providersExhausted.length === 3 && providersExhausted.every((w) => w.tone === 'danger'))
+  verify('an exhausted window is a danger alert and hidden, inactive, inferred, stale or unavailable windows are skipped', exhausted.length === 1 && exhausted[0].tone === 'danger' && excluded.length === 0)
+  verify('inactive, inferred, stale, missing, resetless and expired readings are skipped for every limits agent', providersUnavailable.length === 0)
+  verify('OpenCode low windows are included and duplicate alerts for one window are suppressed', deduped.length === 1 && /OpenCode/.test(deduped[0].html))
+  verify('freshness follows configured polling up to 120 minutes, with a five-minute grace', freshLong && !staleLong && freshShort && !staleShort)
+}
+
 const chrome = findChrome()
 if (!chrome) {
   console.log('\nChrome/Chromium not found: skipped the rendering checks (set CHROME).')
@@ -170,7 +216,8 @@ const views = [
   ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Plan', 'Plus', 'Today', 'Spend', 'Tokens', 'resets in', '% used', 'Weekly', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now']],
   ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '(26%)']],
   ['Overview shows every harness in full, accounts kept apart', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', ...AGENTS.map((a) => a.name), 'Agent', 'Tokens', 'Share', 'Everything', 'coding harnesses', `Adds up ${joinNames(AGENTS.map((a) => a.name))}`, 'Antigravity is counted in tokens only', 'not a subscription bill', 'not counted twice']],
-  ['Balance: reported plan limits and separate balances', 'dark,deepseek,agents,tab=balance', ['Plans', 'reported limits and resets', 'Balances', 'each account on its own', '% left', '$33.34', '$12.50', 'Details']],
+  ['Balance: collapsed plan limits and separate balances', 'dark,deepseek,agents,tab=balance', ['Plans', 'reported limits and resets', 'Plan limits', 'Balances', 'each account on its own', '$33.34', '$12.50']],
+  ['Balance plan limits stay readable in light theme', 'light,deepseek,agents,tab=balance', ['Plan limits', 'Balances', 'each account on its own']],
   ['Balance never gives an inferred limit a percentage', 'dark,claude-limits-error,tab=balance', ['Not reported', 'no exact percentage', '5-hour', 'Worked out from your messages']],
   ['Antigravity: tokens only, with no made-up cost, on its own page', 'dark,antigravity,tab=antigravity', ['Antigravity', 'tokens only', 'Tokens', 'No public price', 'Tokens per day', 'gemini-4-hydrogen-low', 'How this is worked out', 'never message text', 'It reports no limits'], { period: '7d' }],
   ['Pi: recorded cost, tokens and models on its own page', 'dark,pi,tab=pi', ['Pi', 'recorded', 'Today', 'Spend', 'Tokens', 'anthropic/claude-sonnet-5-5', 'went through provider keys', 'How this is worked out']],
@@ -814,10 +861,19 @@ try {
     await tab('balance');
     const planSec = $('#h-left-plans').closest('section'), balSec = $('#h-left-bals').closest('section');
     check('Balance is its own tab, with Plans and Balances kept apart', !!planSec && !!balSec && planSec !== balSec && /reported limits and resets/.test(planSec.innerText) && /each account on its own/.test(balSec.innerText));
+    const disclosure = $('[data-fk="plan-limits"]');
+    check('Plan limits start collapsed with a count and no visible reset countdowns', !!disclosure && disclosure.getAttribute('aria-expanded') === 'false' && disclosure.querySelector('.count').textContent === '3' && $('#plan-limits-body').hidden);
+    disclosure.focus(); await click('[data-fk="plan-limits"]');
+    check('expanding shows reported remaining percentages and exact reset details', $('[data-fk="plan-limits"]').getAttribute('aria-expanded') === 'true' && /59% left/.test($('#plan-limits-body').innerText) && /resets in/.test($('#plan-limits-body').innerText));
+    await refreshAndWait();
+    check('open Plan limits and its keyboard focus survive refresh', $('[data-fk="plan-limits"]').getAttribute('aria-expanded') === 'true' && document.activeElement === $('[data-fk="plan-limits"]'));
+    await click('[data-fk="plan-limits"]');
+    check('collapsing hides routine countdowns', $('[data-fk="plan-limits"]').getAttribute('aria-expanded') === 'false' && $('#plan-limits-body').hidden);
     // Percent-left rendering fact for every limits agent, plus the one retained spot-check: 59% left is
     // Claude's 5-hour window inverted (100 - used) by the panel, which no unit test covers — the used
     // percents themselves are proven in claude-limits/agents/opencode-go tests cited at the Views list.
-    check('reported windows show percent left, never used, and when they reset', (planSec.innerText.match(/% left/g) || []).length >= AGENTS.filter((a) => a.limits).length && /59% left/.test(planSec.innerText) && /resets in/.test(planSec.innerText) && !/% used/.test(planSec.innerText));
+    await click('[data-fk="plan-limits"]');
+    check('reported windows show percent left, never used, and when they reset', ($('#plan-limits-body').innerText.match(/% left/g) || []).length >= AGENTS.filter((a) => a.limits).length && /59% left/.test($('#plan-limits-body').innerText) && /resets in/.test($('#plan-limits-body').innerText) && !/% used/.test($('#plan-limits-body').innerText));
     check('balances are listed one by one, without a combined total', /\\$33\\.34/.test(balSec.innerText) && /\\$12\\.50/.test(balSec.innerText) && !/total/i.test(balSec.innerText) && !$('.total-figure'));
     check('every plan and balance opens its source details page', !!$('.lbal[data-val="openrouter"]') && !!$('.lhead[data-val="claude"]') && !!$('[data-val="deepseek"].lbal'));
     await click('.lbal[data-val="openrouter"]'); await wait(300);
@@ -906,7 +962,7 @@ section('Widths')
     const f = join(tmp, `width-${w}-${hash.replace(/\W+/g, '-')}${prefs ? '-prefs' : ''}.html`)
     const panelFile = prefs ? seeded(prefs) : panelPath
     writeFileSync(f, `<!doctype html><html><body style="margin:0"><iframe id="f" style="width:${w}px;height:1400px;border:0" src="${pathToFileURL(panelFile).href}#${hash}"></iframe>
-      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1 && !el.closest('.tabs'); }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; const names = [...d.querySelectorAll('.srcs .n')]; const clipped = names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent); const vals = [...d.querySelectorAll('.srcs .d')].map((el) => el.getBoundingClientRect().right); const numClipped = [...d.querySelectorAll('.srcs .d')].filter((el) => el.scrollWidth > el.clientWidth + 1).length; const shares = [...d.querySelectorAll('.srcs .m')].filter((el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0).length; document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two, clipped, nameCount: names.length, valCount: vals.length, valSpread: vals.length ? Math.max(...vals) - Math.min(...vals) : null, numClipped, shares, leftPlans: d.querySelectorAll('.lplan').length, leftBals: d.querySelectorAll('.lbal').length }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
+      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1 && !el.closest('.tabs'); }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; const names = [...d.querySelectorAll('.srcs .n')]; const clipped = names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent); const vals = [...d.querySelectorAll('.srcs .d')].map((el) => el.getBoundingClientRect().right); const numClipped = [...d.querySelectorAll('.srcs .d')].filter((el) => el.scrollWidth > el.clientWidth + 1).length; const shares = [...d.querySelectorAll('.srcs .m')].filter((el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0).length; document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two, clipped, nameCount: names.length, valCount: vals.length, valSpread: vals.length ? Math.max(...vals) - Math.min(...vals) : null, numClipped, shares, planToggle: !!d.querySelector('[data-fk="plan-limits"]'), leftPlans: d.querySelectorAll('.lplan').length, visiblePlans: [...d.querySelectorAll('.lplan')].filter((el) => el.getClientRects().length > 0).length, leftBals: d.querySelectorAll('.lbal').length }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
     // Same one Chrome runner as dump()/drive() (budget 8000 preserved, file-access flag for the iframe);
     // the marker is the wrapper iframe, so the empty-DOM guard applies here too (it lacked one before).
     let dom
@@ -949,14 +1005,14 @@ section('Widths')
   for (const w of [220, 260, 320]) {
     if (wanted(`Widths ${w}px dark,deepseek,agents,tab=balance`)) {
       const res = frame(w, 'dark,deepseek,agents,tab=balance')
-      const limitsPlans = AGENTS.filter((a) => a.limits).length
       const problems = [
         res.error ? `frame error: ${res.error}` : null,
-        !res.error && res.leftPlans !== limitsPlans ? `plans ${res.leftPlans} != ${limitsPlans} limits agents` : null,
+        !res.error && !res.planToggle ? 'Plan limits disclosure missing' : null,
+        !res.error && res.visiblePlans !== 0 ? `visible plans ${res.visiblePlans} != 0` : null,
         !res.error && res.leftBals !== ACCOUNT_IDS.length ? `balances ${res.leftBals} != ${ACCOUNT_IDS.length} accounts` : null,
         !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
       ].filter(Boolean)
-      problems.length ? fail(`${w}px Balance layout: ${problems.join('; ')}`) : pass(`${w}px: Plans and Balances fit with one plan per limits agent and one balance per account`)
+      problems.length ? fail(`${w}px Balance layout: ${problems.join('; ')}`) : pass(`${w}px: collapsed Plan limits and Balances fit with no visible countdown rows`)
     }
     if (wanted(`Widths ${w}px dark,pi`)) {
       const pi = frame(w, 'dark,pi')

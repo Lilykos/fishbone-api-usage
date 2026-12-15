@@ -637,6 +637,14 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; --id-opencode: #b9
 .lwin-h .v.warn { color: var(--fb-warning-ink); }
 .lwin .meter.unknown { background: repeating-linear-gradient(90deg, var(--fb-border) 0 6px, transparent 6px 10px); opacity: .6; }
 .lwin-m { font-size: 11px; line-height: 1.45; color: var(--fb-fg-muted); }
+.plan-limits-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 40px; padding: 4px 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.plan-limits-toggle .label { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; }
+.plan-limits-toggle .count { color: var(--fb-fg-muted); font-size: 11px; font-weight: 400; }
+.plan-limits-toggle .summary { margin-left: auto; color: var(--fb-fg-muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.plan-limits-toggle svg { flex: none; transition: transform .15s ease; }
+.plan-limits-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.plan-limits-body { padding-bottom: 4px; }
+.plan-limit-warning { padding: 6px 8px; margin: 0 0 6px; border-left: 2px solid var(--fb-warning); background: color-mix(in srgb, var(--fb-warning) 10%, var(--fb-bg)); color: var(--fb-warning-ink); font-size: 11px; line-height: 1.45; }
 .lbal { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; grid-template-areas: 'av name value' 'av sub sub'; gap: 2px 10px; align-items: center; width: 100%; padding: 10px 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
 .lbal + .lbal { border-top: 1px solid var(--fb-border); }
 .lbal:hover .lname b { text-decoration: underline; }
@@ -781,6 +789,7 @@ const state = {
   measure: 'cost',
   agents: null,            // Claude Code and Codex usage read from this machine's session files, { enabled: { claude, codex }, agents: [view of each one that is on] }
   agentsErr: null,
+  planLimitsOpen: false,
   status: null,
   report: null,
   error: null,             // report.get failed (OpenRouter's report, from the plugin)
@@ -906,6 +915,7 @@ function loadPrefs() {
     if (MEASURES.some(([v]) => v === p.measure)) state.measure = p.measure;
     if (PAGES.some(([id]) => id === pageId(p.tab))) state.tab = pageId(p.tab);
     if (p.open && typeof p.open === 'object') state.open = { mix: p.open.mix === true, heat: p.open.heat === true, inactive: p.open.inactive === true };
+    state.planLimitsOpen = p.planLimitsOpen === true;
   } catch (e) { /* storage unavailable: defaults */ }
   try {
     const d = JSON.parse(localStorage.getItem(DISMISS_KEY) || '[]');
@@ -913,7 +923,7 @@ function loadPrefs() {
   } catch (e) { /* storage unavailable: show every warning */ }
 }
 function savePrefs() {
-  try { localStorage.setItem(PREF_KEY, JSON.stringify({ measure: state.measure, period: state.period, tab: state.tab, open: state.open })); } catch (e) { /* ignore */ }
+  try { localStorage.setItem(PREF_KEY, JSON.stringify({ measure: state.measure, period: state.period, tab: state.tab, open: state.open, planLimitsOpen: state.planLimitsOpen })); } catch (e) { /* ignore */ }
 }
 function saveDismissed() {
   try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...dismissed].slice(-200))); } catch (e) { /* ignore */ }
@@ -1410,10 +1420,11 @@ function leftPlanBlock(kind) {
   if (!a || !a.windows.length) return '';
   const windows = a.windows.map((w) => {
     const active = !!w.active;
-    const reported = active && !w.inferred && w.usedPercent != null;
+    const expired = active && w.resetsAt != null && w.resetsAt <= Date.now();
+    const reported = active && !expired && !w.inferred && w.usedPercent != null && isFreshPlanWindow(w);
     const left = reported ? Math.max(0, Math.min(100, 100 - w.usedPercent)) : null;
-    const status = !active ? 'No window running' : reported ? Math.round(left) + '% left' : 'Not reported';
-    const reset = active && w.resetsAt ? `resets in ${untilText(w.resetsAt)} (${clockText(w.resetsAt, w.minutes >= 1440)})` : !active ? 'Starts with your next message' : '';
+    const status = !active ? 'No window running' : expired ? 'Window ended' : reported ? Math.round(left) + '% left' : 'Not reported';
+    const reset = expired ? `ended at ${clockText(w.resetsAt, w.minutes >= 1440)}` : active && w.resetsAt ? `resets in ${untilText(w.resetsAt)} (${clockText(w.resetsAt, w.minutes >= 1440)})` : !active ? 'Starts with your next message' : '';
     const provenance = w.inferred ? 'Worked out from your messages: no exact percentage' : `Reported by ${kind === 'claude' ? 'Claude' : kind === 'opencode' ? 'OpenCode Go' : m.name}`;
     const meter = reported ? meterHtml({ label: `${w.label} left`, now: Math.round(left), text: `${Math.round(left)}% left`, width: left.toFixed(1), warn: left <= 10 }) : meterUnknown();
     return `<div class="lwin"><div class="lwin-h"><span>${esc(w.label)}</span><span class="v${reported && left <= 10 ? ' warn' : ''}">${esc(status)}</span></div>${meter}<div class="lwin-m">${reset ? esc(reset) + ' · ' : ''}${esc(provenance)}${w.cost != null && w.inferred ? ' · ≈' + esc(money(w.cost)) + ' so far' : ''}${w.asOf ? ' · ' + esc(relTime(w.asOf)) : ''}</div></div>`;
@@ -1421,14 +1432,57 @@ function leftPlanBlock(kind) {
   return `<div class="lplan"><button type="button" class="lhead" data-act="tab" data-val="${kind}" data-fk="balance:${kind}" aria-label="${esc(m.name)} details"><span class="prov-av ${m.cls}" aria-hidden="true">${logo(kind)}</span><span class="lname"><b>${esc(m.name)}</b><small>${esc(a.plan || (kind === 'opencode' ? 'Go limits' : 'Plan not reported'))}</small></span><span class="lgo">Details ${ICON.chev}</span></button>${windows}</div>`;
 }
 
-function leftPlansHtml() {
+function planLimitsHtml() {
   const blocks = AGENT_IDS.filter(agentShown).map(leftPlanBlock).filter(Boolean).join('');
-  if (blocks) return blocks;
-  if (!state.agents) return `<p class="note-row">${state.agentsErr ? esc(said(state.agentsErr)) : 'Reading plan limits…'}</p>`;
-  if (state.agents.scanning) return `<p class="note-row"><span class="spinner" aria-hidden="true"></span> Reading plan limits…</p>`;
-  const on = AGENT_IDS.filter(agentShown);
-  if (on.length) return `<p class="note-row">No plan limits reported yet by ${esc(joinNames(on.map((k) => AGENTS[k].name), ', '))}. Their cost is on Overview and each harness page.</p>`;
-  return '<p class="note-row">No coding harness is switched on, so there are no plan limits to show. Turn one on in Settings.</p>';
+  if (blocks) {
+    const count = AGENT_IDS.filter(agentShown).filter((k) => {
+      const a = state.agents && state.agents.agents.find((x) => x.kind === k);
+      return !!(a && a.windows && a.windows.length);
+    }).length;
+    const summary = AGENT_IDS.filter(agentShown).map((k) => {
+      const a = state.agents && state.agents.agents.find((x) => x.kind === k);
+      if (!a) return '';
+      const reported = a.windows.filter((w) => w.active && !w.inferred && w.usedPercent != null && isFreshPlanWindow(w) && (w.resetsAt == null || w.resetsAt > Date.now()));
+      return reported.map((w) => `${AGENTS[k].name} ${Math.round(Math.max(0, Math.min(100, 100 - w.usedPercent)))}%`).join(', ');
+    }).filter(Boolean).join(' · ');
+    return `<button type="button" class="plan-limits-toggle" data-act="plan-limits" data-fk="plan-limits" aria-expanded="${state.planLimitsOpen}" aria-controls="plan-limits-body"><span class="label">${ICON.chev}<span>Plan limits</span><span class="count">${count}</span></span><span class="summary">${summary || 'View remaining'}</span></button><div id="plan-limits-body" class="plan-limits-body"${state.planLimitsOpen ? '' : ' hidden'}>${blocks}</div>`;
+  }
+  return '';
+}
+
+function leftPlansHtml() { return planLimitsHtml(); }
+
+function isFreshPlanWindow(w) {
+  const asOf = typeof w.asOf === 'string' ? Date.parse(w.asOf) : Number(w.asOf);
+  const configuredMinutes = Number(state.settings && state.settings.refreshMinutes);
+  const refreshMs = (isFinite(configuredMinutes) && configuredMinutes > 0 ? configuredMinutes : 5) * 60 * 1000;
+  // Keep a reading through its configured polling interval, with a short allowance for refresh latency.
+  const freshnessMs = Math.max(15 * 60 * 1000, refreshMs + 5 * 60 * 1000);
+  const now = Date.now();
+  return isFinite(asOf) && asOf <= now && now - asOf <= freshnessMs;
+}
+
+// Alerts are returned separately so the home summary can share the same threshold and source rules.
+// A window must carry an explicit, recent reading; inferred, stale and unavailable values are skipped.
+function planLimitWarnings() {
+  const seen = new Set();
+  const out = [];
+  for (const kind of AGENT_IDS.filter(agentShown)) {
+    const a = state.agents && state.agents.agents.find((x) => x.kind === kind);
+    if (!a || !a.windows) continue;
+    for (const w of a.windows) {
+      if (!w.active || w.inferred || w.usedPercent == null || !isFinite(Number(w.usedPercent)) || !w.resetsAt || w.resetsAt <= Date.now()) continue;
+      if (!isFreshPlanWindow(w)) continue;
+      const left = Math.max(0, Math.min(100, 100 - Number(w.usedPercent)));
+      if (left > 10) continue;
+      const id = `plan-limit:${kind}:${w.label}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const reset = `resets ${clockText(w.resetsAt, w.minutes >= 1440)}`;
+      out.push({ id, tone: left === 0 ? 'danger' : 'warning', html: `${esc(AGENTS[kind].name)} · ${esc(w.label)}: ${Math.round(left)}% left, ${esc(reset)}.` });
+    }
+  }
+  return out;
 }
 
 function leftBalanceRow(p, name, cls, value, sub, tone, detail, fk, spoken) {
@@ -1485,7 +1539,7 @@ function leftHtml() {
     return `${staleOverviewHtml()}${warningsHtml()}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'Nothing to show yet', body: msg, act: 'settings', label: 'Open Settings', fk: 'settings:balance', primary: true })}</section>`;
   }
   return `${staleOverviewHtml()}${warningsHtml()}
-    <section class="ucard left-card" aria-labelledby="h-left-plans"><div class="sec-h"><h2 id="h-left-plans">Plans</h2><span class="side">reported limits and resets</span></div>${plans}</section>
+    ${plans ? `<section class="ucard left-card" aria-labelledby="h-left-plans"><div class="sec-h"><h2 id="h-left-plans">Plans</h2><span class="side">reported limits and resets</span></div>${plans}</section>` : ''}
     <section class="ucard left-card" aria-labelledby="h-left-bals"><div class="sec-h"><h2 id="h-left-bals">Balances</h2><span class="side">each account on its own</span></div>${balances}</section>`;
 }
 
@@ -2790,6 +2844,7 @@ app.addEventListener('click', (e) => {
     case 'model': state.model = state.model === v ? null : v; render(); break;
     case 'unpin': state.pin = null; state.hover = null; render(); break;
     case 'toggle': state.open = { ...state.open, [v]: !state.open[v] }; savePrefs(); render(); break;
+    case 'plan-limits': state.planLimitsOpen = !state.planLimitsOpen; savePrefs(); render(); break;
     case 'ds-add': toggleProviderForm('deepseek'); break;
     case 'ds-save': saveProviderKey('deepseek'); break;
     case 'ds-test': testProvider('deepseek'); break;
