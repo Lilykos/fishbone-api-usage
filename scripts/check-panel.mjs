@@ -180,7 +180,7 @@ const views = [
   ['OMP: recorded cost, the part through OpenRouter and DeepSeek, and models', 'dark,omp,tab=omp', ['recorded', 'Today', 'deepseek/deepseek-v4.1-flash', 'went through provider keys', 'counts it here in full']],
   ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],
   ['An agent with no usage yet', 'dark,codex,agents-none,tab=codex', ['No Codex usage found']],
-  ['DeepSeek in yuan stays in its own currency in Balance', 'dark,deepseek,cny,tab=balance', ['$33.34', '¥12.50', 'Balances', 'each account on its own', 'CNY · reported balance']],
+  ['DeepSeek in yuan stays in its own currency in Balance', 'dark,deepseek,cny,tab=balance', ['$33.34', '¥12.50', 'Balances', 'each account on its own', 'CNY', 'Reported balance']],
   ['keys labelled by agent', 'dark,tab=openrouter,agents', ['Claude Code', 'Codex', 'n8n', 'Not labelled'], { period: '30d' }],
   ['keys with no labels hint at it', 'dark,tab=openrouter', ['set “Used by”']],
 ]
@@ -823,6 +823,9 @@ try {
     await click('.lbal[data-val="openrouter"]'); await wait(300);
     check('a balance row opens OpenRouter, under Balance', /Token mix/.test(txt()) && $('[role="tab"][aria-selected="true"]').dataset.val === 'balance');
     await tab('balance');
+    await click('.lbal[data-val="deepseek"][data-fk="balance:deepseek:USD"]');
+    check('a DeepSeek currency row opens DeepSeek details, under Balance', /Can make calls/.test(txt()) && /Balance and spend/.test(txt()) && $('[role="tab"][aria-selected="true"]').dataset.val === 'balance');
+    await tab('balance');
     await window.orca.plugin.request('settings.set', { claudeUsage: false });
     window.orca.emit('settings.changed', { at: Date.now() });
     await waitFor(() => !!$('#h-left-plans') && !/Claude Code/.test($('#h-left-plans').closest('section').innerText)); await wait(RELOAD_SETTLE);
@@ -884,12 +887,54 @@ try {
     await tab('overview');
     check('the detail period is the same choice as Overview', $('.pbar [data-act="period"][data-val="all"]').getAttribute('aria-checked') === 'true');
   `))
-  // Leftover balances keep each currency separate, with unique focusable rows and accessible names.
+  // Current balances use one compact, focusable row per connected visible account/currency.
+  report(drive('dark,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    const row = $('.lbal[data-val="openrouter"]');
+    check('OpenRouter alone has one compact clickable row with amount and currency: ' + JSON.stringify({ count: $$('.lbal').length, text: row && row.innerText, height: row && row.offsetHeight }), $$('.lbal').length === 1 && !!row && /\\$[\\d,]+\\.\\d{2}/.test(row.innerText) && /USD/.test(row.innerText) && row.offsetHeight <= 48);
+    row.focus();
+    check('OpenRouter row is keyboard-focusable with a visible focus outline', document.activeElement === row && row.tagName === 'BUTTON' && row.type === 'button' && row.dataset.fk === 'balance:openrouter' && getComputedStyle(row).outlineStyle !== 'none');
+    const before = row.innerText;
+    await tab('overview');
+    await click('[data-act="period"][data-val="all"]');
+    await tab('balance');
+    check('changing Today to All leaves the available balance unchanged', $('.lbal[data-val="openrouter"]').innerText === before);
+  `))
+  report(drive('light,ds-only,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('DeepSeek alone has one row and no OpenRouter placeholder', $$('.lbal').length === 1 && !!$('.lbal[data-val="deepseek"]') && !$('.lbal[data-val="openrouter"]'));
+    check('light theme keeps the balance row readable', getComputedStyle($('.lbal .lstate')).color !== '');
+  `))
   report(drive('dark,deepseek,ds-both,tab=balance', `
     await wait(INITIAL_SETTLE);
     const rows = $$('.lbal[data-val="deepseek"]');
     check('multi-currency DeepSeek balances are two separate rows with currency in their names', rows.length === 2 && /USD/.test(rows[0].getAttribute('aria-label')) && /CNY/.test(rows[1].getAttribute('aria-label')));
     check('each row has its own focus key', new Set(rows.map((r) => r.dataset.fk)).size === 2 && rows.every((r) => r.tagName === 'BUTTON' && r.tabIndex === 0));
+    check('each amount stays paired with its own currency and provider: ' + JSON.stringify(rows.map((r) => r.innerText)), rows[0].innerText.includes('$12.50') && rows[0].innerText.includes('USD') && rows[1].innerText.includes('¥80.00') && rows[1].innerText.includes('CNY'));
+  `))
+  report(drive('dark,zero,ds-zero,deepseek,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('a real zero is rendered as zero for both providers, not as unknown: ' + JSON.stringify($$('.lbal').map((r) => r.innerText)), $('.lbal[data-val="openrouter"]').innerText.includes('$0.00') && $('.lbal[data-val="deepseek"]').innerText.includes('$0.00') && !($('.lbal[data-val="openrouter"]').innerText + $('.lbal[data-val="deepseek"]').innerText).includes('—'));
+  `))
+  report(drive('dark,long,ds-long,deepseek,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('long balances retain full precision and remain inside the compact rows: ' + JSON.stringify($$('.lbal').map((r) => ({ text: r.innerText, w: r.scrollWidth, cw: r.clientWidth }))), $('.lbal[data-val="openrouter"]').innerText.includes('$123,456,789.01') && $('.lbal[data-val="deepseek"]').innerText.includes('$9,876,543.21') && [...$$('.lbal')].every((r) => r.scrollWidth <= r.clientWidth + 1));
+  `))
+  report(drive('dark,stale,ds-stale,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('cached provider balances remain visible with an offline mark and observation time: ' + JSON.stringify($$('.lbal').map((r) => r.innerText)), $$('.lbal').every((r) => r.innerText.includes('Offline · read ') && r.innerText.includes(',')));
+  `))
+  report(drive('dark,revoked,ds-rejected,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('rejected keys are distinct from unknown balance values: ' + JSON.stringify($$('.lbal').map((r) => r.innerText)), $('.lbal[data-val="openrouter"]').innerText.includes('Key rejected') && $('.lbal[data-val="deepseek"]').innerText.includes('Key rejected') && $('.lbal[data-val="openrouter"]').innerText.includes('—') && $('.lbal[data-val="deepseek"]').innerText.includes('$12.50'));
+  `))
+  report(drive('dark,offline,ds-error,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('failed first reads show unknown values without inventing a zero', $$('.lbal').length === 2 && $$('.lbal').every((r) => /Could not read/.test(r.innerText) && /—/.test(r.innerText) && !/\$0\.00/.test(r.innerText)));
+  `))
+  report(drive('dark,row-loading,deepseek,tab=balance', `
+    await wait(150);
+    check('loading provider reads have an explicit loading state and unknown amount: ' + JSON.stringify($$('.lbal').map((r) => r.innerText)), $$('.lbal').length === 2 && $$('.lbal').every((r) => /Loading|Reading/.test(r.innerText) && /—/.test(r.innerText)));
   `))
   report(drive('dark,setup,omp,tab=balance', `
     await wait(INITIAL_SETTLE);
@@ -906,7 +951,7 @@ section('Widths')
     const f = join(tmp, `width-${w}-${hash.replace(/\W+/g, '-')}${prefs ? '-prefs' : ''}.html`)
     const panelFile = prefs ? seeded(prefs) : panelPath
     writeFileSync(f, `<!doctype html><html><body style="margin:0"><iframe id="f" style="width:${w}px;height:1400px;border:0" src="${pathToFileURL(panelFile).href}#${hash}"></iframe>
-      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1 && !el.closest('.tabs'); }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; const names = [...d.querySelectorAll('.srcs .n')]; const clipped = names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent); const vals = [...d.querySelectorAll('.srcs .d')].map((el) => el.getBoundingClientRect().right); const numClipped = [...d.querySelectorAll('.srcs .d')].filter((el) => el.scrollWidth > el.clientWidth + 1).length; const shares = [...d.querySelectorAll('.srcs .m')].filter((el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0).length; document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two, clipped, nameCount: names.length, valCount: vals.length, valSpread: vals.length ? Math.max(...vals) - Math.min(...vals) : null, numClipped, shares, leftPlans: d.querySelectorAll('.lplan').length, leftBals: d.querySelectorAll('.lbal').length }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
+      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1 && !el.closest('.tabs'); }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; const names = [...d.querySelectorAll('.srcs .n')]; const clipped = names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent); const vals = [...d.querySelectorAll('.srcs .d')].map((el) => el.getBoundingClientRect().right); const numClipped = [...d.querySelectorAll('.srcs .d')].filter((el) => el.scrollWidth > el.clientWidth + 1).length; const shares = [...d.querySelectorAll('.srcs .m')].filter((el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0).length; const balRows = [...d.querySelectorAll('.lbal')].map((r) => ({ height: r.offsetHeight, clipped: r.scrollWidth > r.clientWidth + 1 })); document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two, clipped, nameCount: names.length, valCount: vals.length, valSpread: vals.length ? Math.max(...vals) - Math.min(...vals) : null, numClipped, shares, leftPlans: d.querySelectorAll('.lplan').length, leftBals: d.querySelectorAll('.lbal').length, balRows }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
     // Same one Chrome runner as dump()/drive() (budget 8000 preserved, file-access flag for the iframe);
     // the marker is the wrapper iframe, so the empty-DOM guard applies here too (it lacked one before).
     let dom
@@ -968,6 +1013,22 @@ section('Widths')
       ].filter(Boolean)
       problems.length ? fail(`${w}px Pi layout: ${problems.join('; ')}`) : pass(`${w}px: Pi's card and Everything row fit`)
     }
+  }
+  for (const [theme, hash] of [['dark', 'dark,deepseek,long,ds-long,ds-both,tab=balance'], ['light', 'light,deepseek,long,ds-long,ds-both,tab=balance']]) {
+    if (!wanted(`Widths 320px ${theme} balance rows`)) continue
+    const res = frame(320, hash)
+    const problems = [
+      res.error ? `frame error: ${res.error}` : null,
+      !res.error && res.leftBals !== 3 ? `rows ${res.leftBals} != 3 provider/currency rows` : null,
+      !res.error && res.balRows.some((r) => r.height > 48 || r.clipped) ? `row geometry: ${JSON.stringify(res.balRows)}` : null,
+      !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
+    ].filter(Boolean)
+    problems.length ? fail(`320px ${theme} balances: ${problems.join('; ')}`) : pass(`320px ${theme} balances render three compact rows without clipping: ${JSON.stringify(res.balRows)}`)
+  }
+  if (wanted('Widths 320px long provider balance rows')) {
+    const res = frame(320, 'dark,long,ds-long,deepseek,tab=balance')
+    const problems = [res.error ? `frame error: ${res.error}` : null, !res.error && res.leftBals !== 2 ? `rows ${res.leftBals} != 2` : null, !res.error && res.balRows.some((r) => r.clipped || r.height > 48) ? `row rendering: ${JSON.stringify(res.balRows)}` : null, !res.error && res.over.length ? `wider than 320px: ${res.over.join(', ')}` : null].filter(Boolean)
+    problems.length ? fail(`320px long provider balance rows: ${problems.join('; ')}`) : pass(`320px: ${res.leftBals} long provider rows fit; row heights ${res.balRows.map((r) => r.height).join(', ')}px; no clipping or overflow`)
   }
 }
 // ---- 6. listing images meet Orca's limits ----
