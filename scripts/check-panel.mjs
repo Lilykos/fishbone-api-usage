@@ -168,9 +168,9 @@ const views = [
   ['Claude limits that could not be read say why, keep a worked-out window and offer a retry', 'dark,claude-limits-error,tab=claude', ["didn't accept Claude Code's sign-in", 'worked out from your messages', 'Try again', 'worked out']],
   ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Plan', 'Plus', 'Today', 'Spend', 'Tokens', 'resets in', '% used', 'Weekly', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now']],
   ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '(26%)']],
-  ['Overview shows every harness in full, accounts kept apart', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', ...AGENTS.map((a) => a.name), 'Agent', 'Tokens', 'Share', 'Everything', 'coding harnesses', `Adds up ${joinNames(AGENTS.map((a) => a.name))}`, 'Antigravity is counted in tokens only', 'not a subscription bill', 'not counted twice']],
-  ['Legacy Balance route opens Overview', 'dark,deepseek,agents,tab=balance', ['Everything', 'Balances', '$33.34', '$12.50']],
-  ['Legacy left route opens Overview', 'dark,deepseek,agents,tab=left', ['Everything', 'Balances']],
+  ['Overview shows every harness in full, accounts kept apart', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', ...AGENTS.map((a) => a.name), 'Agent', 'Tokens', 'Share', 'Agent usage', `Adds up ${joinNames(AGENTS.map((a) => a.name))}`, 'Antigravity is counted in tokens only', 'not a subscription bill', 'not counted twice']],
+  ['Legacy Balance route opens Overview', 'dark,deepseek,agents,tab=balance', ['Agent usage', 'Balances', '$33.34', '$12.50']],
+  ['Legacy left route opens Overview', 'dark,deepseek,agents,tab=left', ['Agent usage', 'Balances']],
   ['Antigravity: tokens only, with no made-up cost, on its own page', 'dark,antigravity,tab=antigravity', ['Antigravity', 'tokens only', 'Tokens', 'No public price', 'Tokens per day', 'gemini-4-hydrogen-low', 'How this is worked out', 'never message text', 'It reports no limits'], { period: '7d' }],
   ['Pi: recorded cost, tokens and models on its own page', 'dark,pi,tab=pi', ['Pi', 'recorded', 'Today', 'Spend', 'Tokens', 'anthropic/claude-sonnet-5-5', 'went through provider keys', 'How this is worked out']],
   ['OpenCode with Go: recorded cost, Go meters with percent and reset, and its models', 'dark,opencode,tab=opencode', ['recorded', 'Today', 'This month', '% used', 'Monthly', 'reported by OpenCode Go', 'glm-5.2', 'never saved, logged or shown', 'went through provider keys'], { period: 'month' }],
@@ -369,7 +369,7 @@ try {
     await key(document.activeElement, 'ArrowLeft');
     await key(document.activeElement, 'Home');
     check('Home jumps to the first tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'overview' && document.activeElement.dataset.val === 'overview');
-    for (const [id, marker] of [['openrouter', 'Token mix'], ['deepseek', 'What DeepSeek reports'], ['overview', 'Everything']]) {
+    for (const [id, marker] of [['openrouter', 'Token mix'], ['deepseek', 'What DeepSeek reports'], ['overview', 'Agent usage']]) {
       await tab(id);
       check('the ' + id + ' page shows its content', txt().includes(marker));
     }
@@ -662,8 +662,8 @@ try {
     await click('[data-act="tab"][data-val="overview"]');
     const everything = $('#h-all') && $('#h-all').closest('section');
     check('the Overview has one line for each agent that is on', enabled('claude', 'codex').every((a) => !!$('.src-row[data-val="' + a.id + '"]')) && $$('.src-row').length === enabled('claude', 'codex').length);
-    check('the total is the harness spend, one line each, with provider accounts kept out', !!everything && /Everything/.test(everything.innerText) && $$('.srcs li').length === enabled('claude', 'codex').length && /Claude Code/.test(everything.innerText) && /Codex/.test(everything.innerText) && /not counted twice/.test(everything.innerText));
-    check('the header spends the same total as the Everything card', $('.hd-headline b').innerText === everything.querySelector('.total-figure .v').innerText.replace(/\\s+/g, ''));
+    check('the total is the harness spend, one line each, with provider accounts kept out', !!everything && $('#h-all').textContent.trim() === 'Agent usage' && $$('.srcs li').length === enabled('claude', 'codex').length && /Claude Code/.test(everything.innerText) && /Codex/.test(everything.innerText) && /not counted twice/.test(everything.innerText));
+    check('the header spends the same total as the Agent usage card', $('.hd-headline b').innerText === everything.querySelector('.total-figure .v').innerText.replace(/\\s+/g, ''));
     $('.src-row[data-val="claude"]').click(); await wait(300);
     check('an agent line on the Overview opens that agent tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'claude');
     await openSettings();
@@ -719,7 +719,7 @@ try {
     // (and 'the five ranges include today and stop exactly at their boundaries' for the period windows);
     // the 7D/month sums and the 2,810 figure that used to be re-derived here are dropped on that proof.
     check('today: the harness total is the sum of its lines (spot-check, twin in agent-insights.test.ts)', Math.abs(lines().reduce((a, b) => a + b, 0) - total()) < 0.05 + lines().length * 0.01);
-    check('the Everything card has one period figure, not a separate fixed month', $$('.total-figure').length === 1 && $$('.total-figure .label').length === 1 && !/December/.test($('#h-all').closest('section').innerText));
+    check('the Agent usage card has one period figure, not a separate fixed month', $$('.total-figure').length === 1 && $$('.total-figure .label').length === 1 && !/December/.test($('#h-all').closest('section').innerText));
     const today = total();
     await click('[data-act="period"][data-val="7d"]');
     check('7D: the control, the labels and every line follow', radios()[1].getAttribute('aria-checked') === 'true' && /7 days/.test($('.total-figure').innerText) && /7 days/.test($('.src-head').innerText) && $$('.src-row').every((r) => /last 7 days/.test(r.getAttribute('aria-label'))));
@@ -756,7 +756,7 @@ try {
     // Overview lines are exactly the table's agents (id:name pairs as sets — line order is by spend).
     check('AGENTS table matches the rendered tabs and Overview lines (ids, order, names)', tabIds === EXPECTED_ALL_TABS && $$('.src-row').length === AGENTS.length && $$('.src-row').map((r) => r.dataset.val + ':' + r.querySelector('.n').textContent.trim()).sort().join('|') === AGENTS.map((a) => a.id + ':' + a.name).sort().join('|'));
     const everything = $('#h-all').closest('section');
-    check('the Everything total names no provider account', !!everything && !/OpenRouter/.test(everything.innerText) && !/DeepSeek/.test(everything.innerText));
+    check('the Agent usage total names no provider account', !!everything && !/OpenRouter/.test(everything.innerText) && !/DeepSeek/.test(everything.innerText));
     check('the note says provider account spend is not added, so nothing is counted twice', /not counted twice/.test(everything.innerText));
     await click('[data-act="total-note"]');
     check('the calculation explanation expands with the full caveat', /deliberately not added/.test($('#total-note-detail').innerText) && $('[data-act="total-note"]').getAttribute('aria-expanded') === 'true');
@@ -941,7 +941,7 @@ section('Widths')
       !res.error && res.shares !== AGENTS.length ? `shares ${res.shares} != ${AGENTS.length} agents` : null,
       !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
     ].filter(Boolean)
-    problems.length ? fail(`${w}px Everything row: ${problems.join('; ')}`) : pass(`${w}px: Everything values share one edge with thousands and cents, names and Share stay readable`)
+    problems.length ? fail(`${w}px Agent usage row: ${problems.join('; ')}`) : pass(`${w}px: Agent usage values share one edge with thousands and cents, names and Share stay readable`)
   }
   for (const w of [220, 260, 320]) {
     if (wanted(`Widths ${w}px dark,deepseek,agents`)) {
@@ -961,7 +961,7 @@ section('Widths')
         !pi.error && pi.clipped.length ? `clipped names: ${pi.clipped.join(', ')}` : null,
         !pi.error && pi.over.length ? `wider than the panel: ${pi.over.join(', ')}` : null,
       ].filter(Boolean)
-      problems.length ? fail(`${w}px Pi layout: ${problems.join('; ')}`) : pass(`${w}px: Pi's card and Everything row fit`)
+      problems.length ? fail(`${w}px Pi layout: ${problems.join('; ')}`) : pass(`${w}px: Pi's card and Agent usage row fit`)
     }
   }
 }

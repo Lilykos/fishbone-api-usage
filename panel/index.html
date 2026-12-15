@@ -1364,7 +1364,7 @@ function combinedHtml() {
   const note = `<div class="total-note">${caveat}${budget > 0 ? ' The budget covers accounts only.' : ''} <button type="button" class="link" data-act="total-note" data-fk="total-note" aria-expanded="${state.totalNoteOpen}" aria-controls="total-note-detail">${state.totalNoteOpen ? 'Less' : 'How this is calculated'}</button><div id="total-note-detail"${state.totalNoteOpen ? '' : ' hidden'}><p class="fine">Adds up ${esc(list)} for ${esc(PERIOD_WORDS[state.period])}. ${estN.length ? `${esc(joinNames(estN))} ${estN.length > 1 ? 'are' : 'is'} tokens at API list prices (≈): what the same use would cost on the API, not a subscription bill. ` : ''}${recN.length ? `${esc(joinNames(recN))} ${recN.length > 1 ? 'are' : 'is'} the cost ${recN.length > 1 ? 'they' : 'it'} recorded; any part sent through a connected provider account is already in that account's spend, which is deliberately not added here. ` : ''}${tokN.length ? `${esc(joinNames(tokN))} ${tokN.length > 1 ? 'are' : 'is'} counted in tokens only: ${tokN.length > 1 ? 'their' : 'its'} models have no public price, so ${tokN.length > 1 ? 'they add' : 'it adds'} nothing to the dollars. ` : ''}${budget > 0 ? 'The budget counts your accounts only.' : ''}</p></div></div>`;
   const tip = `Days follow UTC; for you a new day starts at ${utcDayStartLocal()}.`;
   return `<section class="ucard total-card" aria-labelledby="h-all">
-    <div class="sec-h"><h2 id="h-all">Everything <span class="scope">· coding harnesses, in dollars</span></h2></div>
+    <div class="sec-h"><h2 id="h-all">Agent usage</h2></div>
     <div class="total-figure" title="${esc(tip)}"><div class="label">${esc(PERIOD_NAMES[state.period])}</div><div class="v">${esc(spendFmt(all))}</div><div class="s">${esc(PERIOD_SUB[state.period])}</div></div>
     ${lines}${meter}${note}
   </section>`;
@@ -1855,7 +1855,7 @@ function agentCardHtml(a) {
       ${tok ? cell('Tokens', compact(sel.tokens), `Counted · ${since}`, '', TOKENS_TIP(m.name) + ' Days follow UTC.') + cell('Spend', '—', 'No public price') : cell('Spend', fm(sel), `${how} · ${since}`, '', (rec ? RECORDED_TIP(m.name) : ESTIMATE_TIP) + ' Days follow UTC.') + cell('Tokens', compact(sel.tokens), 'Counted')}
     </div>`;
   // Provider amounts are combined, so the matching account cannot be identified individually.
-  const viaLine = sel.via > 0 ? `<p class="fine ag-via">Of ${esc(fm(sel))} ${esc(PERIOD_WORDS[state.period])}, ${esc(money(sel.via))} went through provider keys. The Everything total counts it here in full; provider account spend is shown separately and not added, so it is not counted twice.</p>` : '';
+  const viaLine = sel.via > 0 ? `<p class="fine ag-via">Of ${esc(fm(sel))} ${esc(PERIOD_WORDS[state.period])}, ${esc(money(sel.via))} went through provider keys. The Agent usage total includes this amount. Provider spending is shown separately to avoid double counting.</p>` : '';
   const inferredAll = a.windows.length > 0 && a.windows.every((w) => w.inferred);
   // Claude's limits come from Anthropic; when they could not be read, the window is worked out and the panel says why.
   const lerr = a.kind === 'claude' && state.agents && state.agents.limitsError;
