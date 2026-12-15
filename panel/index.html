@@ -581,41 +581,31 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; --id-opencode: #b9
 .ag-disclosure.ag-calc { border: 0; }
 .ag-calc > summary { justify-content: flex-start; color: var(--fb-fg-muted); }
 @media (prefers-reduced-motion: reduce) { .ag-disclosure > summary::after { transition: none; } }
-/* One grid for the whole table, so a long amount never shifts the period or share column. */
-.src-head, .src-row { display: grid; grid-template-columns: 15px minmax(0, 1fr) minmax(44px, max-content) minmax(76px, max-content) 38px 14px; gap: 10px; align-items: center; }
-.src-head { padding: 14px 0 4px; color: var(--fb-fg-muted); font-size: 11px; }
-.src-head span:nth-child(4), .src-head span:nth-child(5) { text-align: right; }
+/* One calm, actionable row per agent; amounts stay aligned without token or share columns. */
 .srcs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.src-row { width: 100%; padding: 8px 0; font-size: 12.5px; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer; border-radius: 4px; }
+.src-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) max-content 14px; gap: 8px; align-items: center; width: 100%; min-height: 40px; padding: 5px 0; font-size: 12.5px; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer; border-radius: 4px; }
 .srcs li + li { border-top: 1px solid var(--fb-border); }
 .src-row:hover .n { text-decoration: underline; }
 .src-row .chev { color: var(--fb-fg-muted); }
-.src-head .t, .srcs .t { text-align: right; color: var(--fb-fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-@media (max-width: 400px) { .src-head, .src-row { grid-template-columns: 15px minmax(0, 1fr) minmax(70px, max-content) 34px 14px; gap: 8px; } .src-head .t, .srcs .t { display: none; } }
+.src-row .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.src-row .d { min-width: 0; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.src-row .d.none { font-weight: 400; color: var(--fb-fg-muted); }
+@media (max-width: 360px) { .src-row { gap: 6px; font-size: 12px; } .src-row .d { font-size: 11.5px; } }
 .crumb { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 10px -3px; color: var(--fb-fg-muted); text-decoration: none; min-height: 24px; }
-.srcs .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.srcs .n small { display: block; color: var(--fb-fg-muted); font-size: 10.5px; line-height: 14px; }
-.srcs .d, .srcs .m { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.srcs .d { font-weight: 600; }
-.srcs .d.none { font-weight: 400; color: var(--fb-fg-muted); }
-.srcs .m { color: var(--fb-fg-muted); font-size: 12px; }
 .total-note { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--fb-border); color: var(--fb-fg-muted); font-size: 12px; line-height: 1.5; }
-.total-note .link { font-size: inherit; margin-left: 3px; }
 .total-note .fine { margin-top: 8px; }
+.total-note .calc summary { display: inline-block; color: var(--fb-fg-muted); text-decoration: underline; text-decoration-color: var(--fb-border); text-underline-offset: 2px; cursor: pointer; }
+.total-note .calc summary:focus-visible { outline: 2px solid Highlight; outline-offset: 3px; border-radius: 2px; }
 .total-card { border-radius: 10px; padding: 16px; }
 .total-card .sec-h { margin-bottom: 12px; }
 .total-figure { padding: 0 0 12px; border-bottom: 1px solid var(--fb-border); }
-.total-figure .label { font-size: 12px; color: var(--fb-fg-muted); }
 .total-figure .v { font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .total-figure .s { font-size: 11px; color: var(--fb-fg-muted); }
 @media (max-width: 300px) {
   .total-card { padding: 12px; }
-  .src-head, .src-row { grid-template-columns: 15px minmax(0, 1fr) minmax(0, max-content) 34px 12px; gap: 2px 6px; font-size: 11px; }
-  .src-head .t, .srcs .t { display: none; }
-  .srcs .n { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
-  .srcs .n small { font-size: 10px; }
-  .srcs .d { font-size: 11px; }
-  .srcs .m { font-size: 10.5px; }
+  .src-row { grid-template-columns: 15px minmax(0, 1fr) max-content 12px; gap: 5px; font-size: 11px; }
+  .src-row .n { white-space: normal; overflow-wrap: anywhere; }
+  .src-row .d { font-size: 10.5px; }
 }
 
 /* Compact fact boxes inside each full-width card. */
@@ -649,13 +639,23 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; --id-opencode: #b9
 .lwin-h .v.warn { color: var(--fb-warning-ink); }
 .lwin .meter.unknown { background: repeating-linear-gradient(90deg, var(--fb-border) 0 6px, transparent 6px 10px); opacity: .6; }
 .lwin-m { font-size: 11px; line-height: 1.45; color: var(--fb-fg-muted); }
-.lbal { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; grid-template-areas: 'av name value' 'av sub sub'; gap: 2px 10px; align-items: center; width: 100%; padding: 10px 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.plan-limits-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 40px; padding: 4px 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.plan-limits-toggle .label { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; }
+.plan-limits-toggle .count { color: var(--fb-fg-muted); font-size: 11px; font-weight: 400; }
+.plan-limits-toggle .summary { margin-left: auto; color: var(--fb-fg-muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.plan-limits-toggle svg { flex: none; transition: transform .15s ease; }
+.plan-limits-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.plan-limits-body { padding-bottom: 4px; }
+.plan-limit-warning { padding: 6px 8px; margin: 0 0 6px; border-left: 2px solid var(--fb-warning); background: color-mix(in srgb, var(--fb-warning) 10%, var(--fb-bg)); color: var(--fb-warning-ink); font-size: 11px; line-height: 1.45; }
+.lbal { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: 'av name value' 'av state currency'; gap: 1px 9px; align-items: center; width: 100%; min-height: 40px; padding: 5px 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
 .lbal + .lbal { border-top: 1px solid var(--fb-border); }
 .lbal:hover .lname b { text-decoration: underline; }
 .lbal .prov-av { grid-area: av; }
 .lbal .lname { grid-area: name; }
-.lbal .lval { grid-area: value; font-size: 15px; line-height: 21px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.lbal .lsub { grid-area: sub; font-size: 11px; line-height: 15px; color: var(--fb-fg-muted); }
+.lbal .prov-av { width: 24px; height: 24px; }
+.lbal .lval { grid-area: value; grid-row: 1 / span 2; align-self: center; font-size: 14px; line-height: 19px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.lbal .lstate { grid-area: state; font-size: 10px; line-height: 13px; color: var(--fb-fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lbal .lcurrency { grid-area: currency; grid-row: 2; font-size: 10px; line-height: 13px; color: var(--fb-fg-muted); text-align: right; }
 .lbal.warn .lval { color: var(--fb-warning-ink); }
 @media (max-width: 280px) { .lwin { padding-left: 0; } .lhead { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 7px; } }
 .ag-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -793,6 +793,7 @@ const state = {
   measure: 'cost',
   agents: null,            // Claude Code and Codex usage read from this machine's session files, { enabled: { claude, codex }, agents: [view of each one that is on] }
   agentsErr: null,
+  planLimitsOpen: false,
   status: null,
   report: null,
   error: null,             // report.get failed (OpenRouter's report, from the plugin)
@@ -918,6 +919,7 @@ function loadPrefs() {
     if (MEASURES.some(([v]) => v === p.measure)) state.measure = p.measure;
     if (PAGES.some(([id]) => id === pageId(p.tab))) state.tab = pageId(p.tab);
     if (p.open && typeof p.open === 'object') state.open = { mix: p.open.mix === true, heat: p.open.heat === true, inactive: p.open.inactive === true };
+    state.planLimitsOpen = p.planLimitsOpen === true;
   } catch (e) { /* storage unavailable: defaults */ }
   try {
     const d = JSON.parse(localStorage.getItem(DISMISS_KEY) || '[]');
@@ -925,7 +927,7 @@ function loadPrefs() {
   } catch (e) { /* storage unavailable: show every warning */ }
 }
 function savePrefs() {
-  try { localStorage.setItem(PREF_KEY, JSON.stringify({ measure: state.measure, period: state.period, tab: state.tab, open: state.open })); } catch (e) { /* ignore */ }
+  try { localStorage.setItem(PREF_KEY, JSON.stringify({ measure: state.measure, period: state.period, tab: state.tab, open: state.open, planLimitsOpen: state.planLimitsOpen })); } catch (e) { /* ignore */ }
 }
 function saveDismissed() {
   try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...dismissed].slice(-200))); } catch (e) { /* ignore */ }
@@ -1379,22 +1381,23 @@ function combinedHtml() {
   const meter = budgetMeterHtml(usdTotals(), budget);
   // A tokens-only agent shows its tokens where the others show dollars: there is no price to turn them into.
   const amount = (r) => spendText({ cost: r.val, tokens: r.tokens, unpriced: r.sp.unpriced }, r.mode);
-  const share = (r) => (all.val > 0 && r.val != null ? pct(r.val / all.val) : '—');
-  const lines = `<div class="src-head" aria-hidden="true"><span></span><span>Agent</span><span class="t">Tokens</span><span>${esc(PERIOD_NAMES[state.period])}</span><span>Share</span><span></span></div><ul class="srcs" aria-label="Spend by coding agent">${all.rows.map((r) => `<li><button type="button" class="src-row" data-act="tab" data-val="${r.p}" data-fk="row:${r.p}" title="${esc(srcName(r.p) + ': ' + provenance(r.mode))}" aria-label="${esc(`${srcName(r.p)}: ${amount(r)} ${PERIOD_WORDS[state.period]}, ${provenance(r.mode)}, ${compact(r.tokens)} tokens, ${share(r)} of the total. Details`)}">${shareRow({ lead: `<span class="ag-ic ${AGENTS[r.p].cls}" aria-hidden="true">${logo(r.p, 15)}</span>`, name: esc(srcName(r.p)), extra: `<span class="t">${esc(compact(r.tokens))}</span>`, value: esc(amount(r)), share: esc(share(r)), cls: { v: 'd' + (r.mode === 'tokens-only' ? ' none' : ''), s: 'm' }, tail: ICON.chev })}</button></li>`).join('')}</ul>`;
+  const lines = `<ul class="srcs" aria-label="Agent usage by coding agent">${all.rows.map((r) => `<li><button type="button" class="src-row" data-act="tab" data-val="${r.p}" data-fk="row:${r.p}" title="${esc(srcName(r.p) + ': ' + provenance(r.mode))}" aria-label="${esc(`${srcName(r.p)}: ${amount(r)} ${PERIOD_WORDS[state.period]}, ${provenance(r.mode)}, ${compact(r.tokens)} tokens. Details`)}"><span class="ag-ic ${AGENTS[r.p].cls}" aria-hidden="true">${logo(r.p, 16)}</span><span class="n">${esc(srcName(r.p))}</span><span class="d${r.mode === 'tokens-only' || r.val == null ? ' none' : ''}">${esc(amount(r))}</span>${ICON.chev}</button></li>`).join('')}</ul>`;
   const names = all.rows.map((r) => srcName(r.p));
   const list = joinNames(names);
   const estN = all.rows.filter((r) => r.est).map((r) => srcName(r.p));
   const tokN = all.rows.filter((r) => r.mode === 'tokens-only').map((r) => srcName(r.p));
   const recN = all.rows.filter((r) => r.mode === 'reported').map((r) => srcName(r.p));
-  const caveat = 'Harnesses only. Provider account spend is on its own page and in Balance, never added here, so use through a provider account is not counted twice.';
-  const note = `<div class="total-note">${caveat}${budget > 0 ? ' The budget covers accounts only.' : ''} <button type="button" class="link" data-act="total-note" data-fk="total-note" aria-expanded="${state.totalNoteOpen}" aria-controls="total-note-detail">${state.totalNoteOpen ? 'Less' : 'How this is calculated'}</button><div id="total-note-detail"${state.totalNoteOpen ? '' : ' hidden'}><p class="fine">Adds up ${esc(list)} for ${esc(PERIOD_WORDS[state.period])}. ${estN.length ? `${esc(joinNames(estN))} ${estN.length > 1 ? 'are' : 'is'} tokens at API list prices (≈): what the same use would cost on the API, not a subscription bill. ` : ''}${recN.length ? `${esc(joinNames(recN))} ${recN.length > 1 ? 'are' : 'is'} the cost ${recN.length > 1 ? 'they' : 'it'} recorded; any part sent through a connected provider account is already in that account's spend, which is deliberately not added here. ` : ''}${tokN.length ? `${esc(joinNames(tokN))} ${tokN.length > 1 ? 'are' : 'is'} counted in tokens only: ${tokN.length > 1 ? 'their' : 'its'} models have no public price, so ${tokN.length > 1 ? 'they add' : 'it adds'} nothing to the dollars. ` : ''}${budget > 0 ? 'The budget counts your accounts only.' : ''}</p></div></div>`;
-  const tip = `Days follow UTC; for you a new day starts at ${utcDayStartLocal()}.`;
+  const mixed = estN.length && recN.length;
+  const totalAmount = tokN.length === all.rows.length ? spendText({ tokens: all.rows.reduce((n, r) => n + r.tokens, 0) }, 'tokens-only') : spendFmt(all);
+  const kind = mixed ? 'Estimated and recorded costs' : estN.length ? 'Estimated API prices' : recN.length ? 'Recorded costs' : 'Token counts only';
+  const note = `<div class="total-note"><details class="calc"><summary data-fk="total-note">How this is calculated</summary><div id="total-note-detail"><p class="fine">Adds up ${esc(list)} for ${esc(PERIOD_WORDS[state.period])}. ${estN.length ? `${esc(joinNames(estN))} ${estN.length > 1 ? 'are' : 'is'} tokens at API list prices (≈): what the same use would cost on the API, not a subscription bill. ` : ''}${recN.length ? `${esc(joinNames(recN))} ${recN.length > 1 ? 'are' : 'is'} the cost ${recN.length > 1 ? 'they' : 'it'} recorded; any part sent through a connected provider account is already in that account's spend, which is deliberately not added here, so it is not counted twice. ` : ''}${tokN.length ? `${esc(joinNames(tokN))} ${tokN.length > 1 ? 'are' : 'is'} counted in tokens only: ${tokN.length > 1 ? 'their' : 'its'} models have no public price, so ${tokN.length > 1 ? 'they add' : 'it adds'} nothing to the dollars. ` : ''}Provider account spend is excluded from this total. Days follow UTC; for you a new day starts at ${esc(utcDayStartLocal())}.${budget > 0 ? ' The budget counts your accounts only.' : ''}</p></div></details></div>`;
   return `<section class="ucard total-card" aria-labelledby="h-all">
-    <div class="sec-h"><h2 id="h-all">Everything <span class="scope">· coding harnesses, in dollars</span></h2></div>
-    <div class="total-figure" title="${esc(tip)}"><div class="label">${esc(PERIOD_NAMES[state.period])}</div><div class="v">${esc(spendFmt(all))}</div><div class="s">${esc(PERIOD_SUB[state.period])}</div></div>
+    <div class="sec-h"><h2 id="h-all">Agent usage</h2></div>
+    <div class="total-figure"><div class="v">${esc(totalAmount)}</div><div class="s">${esc(kind)} · ${esc(PERIOD_SUB[state.period])}</div></div>
     ${lines}${meter}${note}
   </section>`;
 }
+
 // The monthly budget is account-only. It stays visible even when no harness has reported spend.
 function budgetOnlyHtml() {
   const t = usdTotals();
@@ -1422,10 +1425,11 @@ function leftPlanBlock(kind) {
   if (!a || !a.windows.length) return '';
   const windows = a.windows.map((w) => {
     const active = !!w.active;
-    const reported = active && !w.inferred && w.usedPercent != null;
+    const expired = active && w.resetsAt != null && w.resetsAt <= Date.now();
+    const reported = active && !expired && !w.inferred && w.usedPercent != null && isFreshPlanWindow(w);
     const left = reported ? Math.max(0, Math.min(100, 100 - w.usedPercent)) : null;
-    const status = !active ? 'No window running' : reported ? Math.round(left) + '% left' : 'Not reported';
-    const reset = active && w.resetsAt ? `resets in ${untilText(w.resetsAt)} (${clockText(w.resetsAt, w.minutes >= 1440)})` : !active ? 'Starts with your next message' : '';
+    const status = !active ? 'No window running' : expired ? 'Window ended' : reported ? Math.round(left) + '% left' : 'Not reported';
+    const reset = expired ? `ended at ${clockText(w.resetsAt, w.minutes >= 1440)}` : active && w.resetsAt ? `resets in ${untilText(w.resetsAt)} (${clockText(w.resetsAt, w.minutes >= 1440)})` : !active ? 'Starts with your next message' : '';
     const provenance = w.inferred ? 'Worked out from your messages: no exact percentage' : `Reported by ${kind === 'claude' ? 'Claude' : kind === 'opencode' ? 'OpenCode Go' : m.name}`;
     const meter = reported ? meterHtml({ label: `${w.label} left`, now: Math.round(left), text: `${Math.round(left)}% left`, width: left.toFixed(1), warn: left <= 10 }) : meterUnknown();
     return `<div class="lwin"><div class="lwin-h"><span>${esc(w.label)}</span><span class="v${reported && left <= 10 ? ' warn' : ''}">${esc(status)}</span></div>${meter}<div class="lwin-m">${reset ? esc(reset) + ' · ' : ''}${esc(provenance)}${w.cost != null && w.inferred ? ' · ≈' + esc(money(w.cost)) + ' so far' : ''}${w.asOf ? ' · ' + esc(relTime(w.asOf)) : ''}</div></div>`;
@@ -1433,55 +1437,97 @@ function leftPlanBlock(kind) {
   return `<div class="lplan"><button type="button" class="lhead" data-act="tab" data-val="${kind}" data-fk="balance:${kind}" aria-label="${esc(m.name)} details"><span class="prov-av ${m.cls}" aria-hidden="true">${logo(kind)}</span><span class="lname"><b>${esc(m.name)}</b><small>${esc(a.plan || (kind === 'opencode' ? 'Go limits' : 'Plan not reported'))}</small></span><span class="lgo">Details ${ICON.chev}</span></button>${windows}</div>`;
 }
 
-function leftPlansHtml() {
+function planLimitsHtml() {
   const blocks = AGENT_IDS.filter(agentShown).map(leftPlanBlock).filter(Boolean).join('');
-  if (blocks) return blocks;
-  if (!state.agents) return `<p class="note-row">${state.agentsErr ? esc(said(state.agentsErr)) : 'Reading plan limits…'}</p>`;
-  if (state.agents.scanning) return `<p class="note-row"><span class="spinner" aria-hidden="true"></span> Reading plan limits…</p>`;
-  const on = AGENT_IDS.filter(agentShown);
-  if (on.length) return `<p class="note-row">No plan limits reported yet by ${esc(joinNames(on.map((k) => AGENTS[k].name), ', '))}. Their cost is on Overview and each harness page.</p>`;
-  return '<p class="note-row">No coding harness is switched on, so there are no plan limits to show. Turn one on in Settings.</p>';
+  if (blocks) {
+    const count = AGENT_IDS.filter(agentShown).filter((k) => {
+      const a = state.agents && state.agents.agents.find((x) => x.kind === k);
+      return !!(a && a.windows && a.windows.length);
+    }).length;
+    const summary = AGENT_IDS.filter(agentShown).map((k) => {
+      const a = state.agents && state.agents.agents.find((x) => x.kind === k);
+      if (!a) return '';
+      const reported = a.windows.filter((w) => w.active && !w.inferred && w.usedPercent != null && isFreshPlanWindow(w) && (w.resetsAt == null || w.resetsAt > Date.now()));
+      return reported.map((w) => `${AGENTS[k].name} ${Math.round(Math.max(0, Math.min(100, 100 - w.usedPercent)))}%`).join(', ');
+    }).filter(Boolean).join(' · ');
+    return `<button type="button" class="plan-limits-toggle" data-act="plan-limits" data-fk="plan-limits" aria-expanded="${state.planLimitsOpen}" aria-controls="plan-limits-body"><span class="label">${ICON.chev}<span>Plan limits</span><span class="count">${count}</span></span><span class="summary">${summary || 'View remaining'}</span></button><div id="plan-limits-body" class="plan-limits-body"${state.planLimitsOpen ? '' : ' hidden'}>${blocks}</div>`;
+  }
+  return '';
 }
 
-function leftBalanceRow(p, name, cls, value, sub, tone, detail, fk, spoken) {
-  return `<button type="button" class="lbal${tone ? ' ' + tone : ''}" data-act="tab" data-val="${p}" data-fk="${esc(fk || 'balance:' + p)}" aria-label="${esc((spoken || name) + ' details')}"><span class="prov-av ${cls}" aria-hidden="true">${logo(p)}</span><span class="lname"><b>${esc(name)}</b><small>${esc(detail)}</small></span><span class="lval">${value}</span><span class="lsub">${sub}</span></button>`;
+function leftPlansHtml() { return planLimitsHtml(); }
+
+function isFreshPlanWindow(w) {
+  const asOf = typeof w.asOf === 'string' ? Date.parse(w.asOf) : Number(w.asOf);
+  const configuredMinutes = Number(state.settings && state.settings.refreshMinutes);
+  const refreshMs = (isFinite(configuredMinutes) && configuredMinutes > 0 ? configuredMinutes : 5) * 60 * 1000;
+  // Keep a reading through its configured polling interval, with a short allowance for refresh latency.
+  const freshnessMs = Math.max(15 * 60 * 1000, refreshMs + 5 * 60 * 1000);
+  const now = Date.now();
+  return isFinite(asOf) && asOf <= now && now - asOf <= freshnessMs;
+}
+
+// Alerts are returned separately so the home summary can share the same threshold and source rules.
+// A window must carry an explicit, recent reading; inferred, stale and unavailable values are skipped.
+function planLimitWarnings() {
+  const seen = new Set();
+  const out = [];
+  for (const kind of AGENT_IDS.filter(agentShown)) {
+    const a = state.agents && state.agents.agents.find((x) => x.kind === kind);
+    if (!a || !a.windows) continue;
+    for (const w of a.windows) {
+      if (!w.active || w.inferred || w.usedPercent == null || !isFinite(Number(w.usedPercent)) || !w.resetsAt || w.resetsAt <= Date.now()) continue;
+      if (!isFreshPlanWindow(w)) continue;
+      const left = Math.max(0, Math.min(100, 100 - Number(w.usedPercent)));
+      if (left > 10) continue;
+      const id = `plan-limit:${kind}:${w.label}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const reset = `resets ${clockText(w.resetsAt, w.minutes >= 1440)}`;
+      out.push({ id, tone: left === 0 ? 'danger' : 'warning', html: `${esc(AGENTS[kind].name)} · ${esc(w.label)}: ${Math.round(left)}% left, ${esc(reset)}.` });
+    }
+  }
+  return out;
+}
+
+function leftBalanceRow(p, name, cls, value, currency, stateText, tone, fk) {
+  const label = `${name}: ${value} ${currency}${stateText ? ', ' + stateText : ''}; open details`;
+  return `<button type="button" class="lbal${tone ? ' ' + tone : ''}" data-act="tab" data-val="${p}" data-fk="${esc(fk || 'balance:' + p)}" aria-label="${esc(label)}"><span class="prov-av ${cls}" aria-hidden="true">${logo(p)}</span><span class="lname"><b>${esc(name)}</b></span><span class="lval">${esc(value)}</span><span class="lstate">${esc(stateText || 'Reported balance')}</span><span class="lcurrency">${esc(currency)}</span></button>`;
 }
 
 function leftBalancesHtml() {
-  const shown = connected();
   const rows = [];
-  // An account that is on but not connected still gets a row: its page is where it is connected.
-  for (const p of Object.keys(PROVIDERS)) if (shownSrc(p) && !linked()[p]) rows.push(leftBalanceRow(p, nameOf(p), PROVIDERS[p].cls || '', '—', 'Connect it to see its balance', '', 'not connected'));
-  if (!shown.length && !rows.length) return '<p class="note-row">OpenRouter and DeepSeek are switched off. Turn them on in Settings to see their balances.</p>';
+  const shown = connected();
   if (shown.includes('openrouter')) {
     const s = orState();
-    if (s === 'loading') rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', '—', 'Reading the balance…', '', 'USD · reported balance'));
-    else if (s === 'error') rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', '—', rejected(orError()) ? 'Key rejected · open details to replace it' : "Couldn't read the balance · open details", 'warn', 'USD · not read'));
+    if (s === 'loading') rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', '—', 'USD', state.loading ? 'Reading…' : 'Loading', '', 'balance:openrouter'));
+    else if (s === 'error') rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', '—', 'USD', rejected(orError()) ? 'Key rejected' : 'Could not read', 'warn', 'balance:openrouter'));
     else {
-      const b = state.report.balance;
-      const runway = b.daysLeft != null ? `${approxDays(Math.max(0, Math.round(b.daysLeft)))} left` : b.burnPerDay === 0 ? 'No credit spend in 7 days' : 'Runway after more history';
-      const rate = b.burnPerDay != null ? `${money(b.burnPerDay)} a day` : '';
-      const stale = state.report.stale ? ' · offline' : '';
-      rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', esc(money(b.remaining)), [runway, rate].filter(Boolean).join(' · ') + stale, orShort(state.report) ? 'warn' : '', 'USD · reported balance'));
+      const rep = state.report, observedAt = rep.observedAt || (state.status && state.status.accountObservedAt && state.status.accountObservedAt.openrouter);
+      const stateText = rep.stale ? `Offline · read ${observedAt ? shortTime(observedAt) : 'time unknown'}` : rejected(orError()) ? `Key rejected · read ${observedAt ? shortTime(observedAt) : 'time unknown'}` : 'Reported balance';
+      rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', money(rep.balance.remaining), 'USD', stateText, orShort(rep) ? 'warn' : '', 'balance:openrouter'));
     }
   }
   if (shown.includes('deepseek')) {
-    const s = dsState();
-    if (s === 'loading') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', 'Reading the balance…', '', 'reported balance', 'balance:deepseek'));
-    else if (s === 'error') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', "Couldn't read the balance · open details", 'warn', 'not read', 'balance:deepseek'));
-    else if (s === 'waiting') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', 'Waiting for the first reading', '', 'reported balance', 'balance:deepseek'));
-    else if (s === 'rejected' && !state.ds.balances.length) rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', 'Key rejected · open details to replace it', 'warn', 'not read', 'balance:deepseek'));
-    else {
-      const ds = state.ds;
-      for (const b of ds.balances) {
-        const runway = b.daysLeft != null ? `${approxDays(Math.max(0, Math.round(b.daysLeft)))} left` : b.burnPerDay === 0 ? 'No spend in 7 days' : 'Runway after more history';
-        const rate = b.burnPerDay != null ? `≈${cur(b.burnPerDay, b.currency)} a day` : '';
-        const stateNote = ds.authFailed ? 'Key rejected' : ds.available === false ? 'Used up' : ds.error ? 'Offline' : 'Can make calls';
-        rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', esc(cur(b.total, b.currency)), [runway, rate, stateNote].filter(Boolean).join(' · '), dsShort(b) || ds.available === false ? 'warn' : '', `${b.currency} · reported balance`, 'balance:deepseek:' + b.currency, `DeepSeek ${b.currency}`));
-      }
+    const s = dsState(), ds = state.ds;
+    if (s === 'loading') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', '—', 'Loading', '', 'balance:deepseek'));
+    else if (s === 'error') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', '—', 'Could not read', 'warn', 'balance:deepseek'));
+    else if (s === 'waiting') rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', '—', 'Waiting for first read', '', 'balance:deepseek'));
+    else if (s === 'rejected' && !ds.balances.length) rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', '—', 'Key rejected', 'warn', 'balance:deepseek'));
+    else for (const b of ds.balances) {
+      const observed = ds.updatedAt ? `read ${shortTime(ds.updatedAt)}` : 'time unknown';
+      const stateText = ds.error || ds.authFailed ? `${ds.authFailed ? 'Key rejected' : 'Offline'} · ${observed}` : 'Reported balance';
+      rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', cur(b.total, b.currency), b.currency, stateText, dsShort(b) || ds.available === false ? 'warn' : '', `balance:deepseek:${b.currency}`));
     }
   }
   return rows.join('');
+}
+
+// Integration entry point for the Home view. Empty accounts take no space; the Balance tab still
+// calls leftBalancesHtml() directly so its existing plan-and-balance layout stays intact.
+function balancesSectionHtml() {
+  const rows = leftBalancesHtml();
+  return rows ? `<section class="ucard left-card balance-section" aria-labelledby="h-current-balances"><div class="sec-h"><h2 id="h-current-balances">Current balances</h2></div>${rows}</section>` : '';
 }
 
 function leftHtml() {
@@ -1497,7 +1543,7 @@ function leftHtml() {
     return `${staleOverviewHtml()}${warningsHtml()}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'Nothing to show yet', body: msg, act: 'settings', label: 'Open Settings', fk: 'settings:balance', primary: true })}</section>`;
   }
   return `${staleOverviewHtml()}${warningsHtml()}
-    <section class="ucard left-card" aria-labelledby="h-left-plans"><div class="sec-h"><h2 id="h-left-plans">Plans</h2><span class="side">reported limits and resets</span></div>${plans}</section>
+    ${plans ? `<section class="ucard left-card" aria-labelledby="h-left-plans"><div class="sec-h"><h2 id="h-left-plans">Plans</h2><span class="side">reported limits and resets</span></div>${plans}</section>` : ''}
     <section class="ucard left-card" aria-labelledby="h-left-bals"><div class="sec-h"><h2 id="h-left-bals">Balances</h2><span class="side">each account on its own</span></div>${balances}</section>`;
 }
 
@@ -2398,7 +2444,7 @@ function settingsHtml() {
     ${settingsRow('Count BYOK usage', 'OpenRouter requests made with your own provider keys', settingsSwitch('includeByok', 'Count BYOK usage in spend'))}`);
   return `${top}${sources}${account}${look}${alerts}${data}
     <section aria-label="About the numbers">
-      <p class="fine">OpenRouter's today comes from key totals, so it is approximate. DeepSeek's spend is worked out from its balance, so it is marked ≈. Ranges longer than 30 days fill in from the day you installed. Days follow UTC; for you a new day starts at ${esc(utcDayStartLocal())}.</p>
+      <p class="fine">OpenRouter's today comes from key totals, so it is approximate. DeepSeek's spend is worked out from its balance, so it is marked ≈. Ranges longer than 30 days fill in from the day you installed. Provider account spend is excluded from this total. Days follow UTC; for you a new day starts at ${esc(utcDayStartLocal())}.</p>
       <p class="fine">Agent usage is read from local files without message text. Claude and OpenCode limits use their local sign-ins for a single request; macOS may ask before Claude's sign-in is read. Sign-ins are never saved, logged or shown.</p>
       <p class="fine">These settings are also in Orca Settings › Plugins.</p>
     </section>`;
@@ -2815,6 +2861,7 @@ app.addEventListener('click', (e) => {
     case 'model': state.model = state.model === v ? null : v; render(); break;
     case 'unpin': state.pin = null; state.hover = null; render(); break;
     case 'toggle': state.open = { ...state.open, [v]: !state.open[v] }; savePrefs(); render(); break;
+    case 'plan-limits': state.planLimitsOpen = !state.planLimitsOpen; savePrefs(); render(); break;
     case 'ds-add': toggleProviderForm('deepseek'); break;
     case 'ds-save': saveProviderKey('deepseek'); break;
     case 'ds-test': testProvider('deepseek'); break;
@@ -3072,7 +3119,8 @@ function makeMock() {
   // #setup is nothing connected. OpenRouter: #new (a brand-new account), #empty, #low, #stale (cached data, offline),
   // #offline / #revoked (no report, status carries the error). DeepSeek: #deepseek-low, #ds-waiting (no reading
   // yet), #ds-error (nothing read, a reason), #ds-stale (the last reading, then a failure), #ds-rejected, #cny.
-  // #coloured turns the coloured banner on; #slow makes every request take 2.5 s (to see the loading states).
+  // #coloured turns the coloured banner on; #slow makes every request take 2.5 s (to see loading states),
+  // while #row-loading keeps account status fast and delays only the two balance reads.
   const NEW = has('new');
   const DOWN = has('offline') ? "Couldn't reach OpenRouter. Check your internet connection." : has('revoked') ? 'OpenRouter rejected this key. It may be mistyped or revoked.' : null;
   let orOn = !has('setup') && !has('ds-only');
@@ -3234,6 +3282,8 @@ function makeMock() {
     for (const id of AGENT_IDS) agentMocks[id] = mockAgent(specs[id]);
     if (has('agents-low')) agentMocks.codex.windows[0].usedPercent = 93;
     if (has('agents-none')) { agentMocks.codex.hasData = false; agentMocks.codex.windows = []; agentMocks.codex.today = sp(0, 0); }
+    // Overview-only synthetic fixture: zero stays a real $0.00, distinct from token-only use.
+    if (has('agents-zero')) agentMocks.codex.insights.periods.today = { ...agentMocks.codex.insights.periods.today, cost: 0, tokens: 0, unpriced: 0 };
     const enabled = Object.fromEntries(AGENT_IDS.map((id) => [id, !!settings[AGENTS[id].setting]]));
     const any = AGENT_IDS.some((id) => enabled[id]);
     return { enabled, present: presentMock, scanning: any && has('agents-scanning') ? { done: 340, total: 1292 } : null, scannedAt: any ? Date.now() - 90e3 : null, error: null, agents: AGENT_IDS.filter((id) => enabled[id]).map((id) => agentMocks[id]), limitsError: has('claude-limits-error') ? "Anthropic didn't accept Claude Code's sign-in. Use Claude Code once so it renews, then try again." : null, go: { error: goConnected && has('opencode-limits-error') ? "OpenCode didn't accept your sign-in. Use OpenCode once so it renews, then try again." : null, none: settings[AGENTS.opencode.setting] && !goConnected }, notes: {} };
@@ -3322,7 +3372,7 @@ function makeMock() {
     const burnTotal = NEW ? 0 : rows.filter((r) => yest.includes(r.date)).reduce((a, r) => a + r.usage, 0);
     const burnPerDay = burnTotal > 0 ? round4(burnTotal / 7) : null;
     // #low: put the balance under the alert threshold.
-    const remaining = NEW ? 0 : has('low') ? round2(Math.max(1, settings.lowBalanceUsd) * 0.7) : round2(TOTAL_CREDITS - totalUsage);
+    const remaining = has('long') ? 123456789.01 : NEW || has('zero') ? 0 : has('low') ? round2(Math.max(1, settings.lowBalanceUsd) * 0.7) : round2(TOTAL_CREDITS - totalUsage);
     const daysLeft = burnPerDay ? round2(remaining / burnPerDay) : null;
     const monthStart = periodFrom('month');
     const monthDone = (NEW ? [] : rows).filter((r) => r.date >= monthStart && r.date < today).reduce((a, r) => a + cost(r), 0);
@@ -3353,7 +3403,7 @@ function makeMock() {
 
   const DS_VARIANT = ['ds-waiting', 'ds-error', 'ds-stale', 'ds-rejected'].find(has) || null;
   const dsOn = has('deepseek') || has('both') || has('deepseek-low') || has('ds-only') || !!DS_VARIANT || has('cny') || has('ds-both');
-  let dsMock = dsOn && !has('setup') ? { label: 'sk-…9f2a', total: has('deepseek-low') ? 2.1 : 12.5, variant: DS_VARIANT, currency: has('cny') ? 'CNY' : 'USD' } : null;
+  let dsMock = dsOn && !has('setup') ? { label: 'sk-…9f2a', total: has('ds-long') ? 9876543.21 : has('ds-zero') ? 0 : has('deepseek-low') ? 2.1 : 12.5, variant: DS_VARIANT, currency: has('cny') ? 'CNY' : 'USD' } : null;
   const DS_FAIL = "Couldn't reach DeepSeek. Check your internet connection.";
   // 17 days of records ending today, and every period figure added up from them, as the worker does.
   const dsDaily = Array.from({ length: 17 }, (_, i) => ({ date: addDays(today, -(16 - i)), spent: i === 16 ? 0.9 : round2(i === 7 ? 0 : 0.7 + ((i * 7) % 5) * 0.28) }));
@@ -3425,7 +3475,7 @@ function makeMock() {
     emit(ev, payload) { (listeners[ev] || []).forEach((fn) => fn(payload)); },
     plugin: {
       async request(name, input) {
-        await sleep(has('slow') ? 2500 : 350);
+        await sleep(has('slow') || (has('row-loading') && ['report.get', 'deepseek.get'].includes(name)) ? 2500 : 350);
         const h = handlers[name];
         if (!h) throw new Error('unknown_method: ' + name);
         return h(input || {});
