@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - **A clearer Overview.** Account balances appear before the period-filtered agent usage. Open account or agent details from their rows, and find reset windows under Plan limits. Changing the period filters usage and leaves reported balances unchanged. Account funds stay separate from agent totals.
 
