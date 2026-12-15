@@ -101,14 +101,17 @@ for (const [name, c] of palettes) {
     }
   })
 
-  test(`${name}: state marks (the chart bars, the tabs' attention dot) reach 3:1 on the panel and on a card`, () => {
-    // The dot is drawn in the warning ink when the CSS says so, else in the warning fill.
-    const dot = /\.tab-dot \{[^}]*background: var\(--fb-warning-ink\)/.test(html) ? mix(WARNING, c.foreground, INK) : WARNING
-    for (const [what, m] of [['the chart bars (info)', status.info], ["the tabs' attention dot", dot]]) {
-      for (const [sName, s] of [['the panel', c.background], ['a card', c.card]]) {
-        const r = ratio(m, s)
-        assert.ok(r >= 3, `${name}: ${what} ${m} on ${sName} (${s}) is ${r.toFixed(2)}:1; need 3:1`)
-      }
+  test(`${name}: chart bars and alert icons reach 3:1 against their backgrounds`, () => {
+    assert.match(html, /\.attn > svg \{[^}]*color: var\(--fb-warning-ink\)/)
+    assert.match(html, /\.attn\.danger > svg \{[^}]*color: var\(--fb-danger-ink\)/)
+    for (const [what, mark, surface] of [
+      ['chart bars on the panel', status.info, c.background],
+      ['chart bars on a card', status.info, c.card],
+      ['warning icon', mix(WARNING, c.foreground, INK), mix(WARNING, c.background, TINT)],
+      ['danger icon', mix(c.destructive, c.foreground, INK), mix(c.destructive, c.background, TINT)],
+    ]) {
+      const r = ratio(mark, surface)
+      assert.ok(r >= 3, `${name}: ${what} ${mark} on ${surface} is ${r.toFixed(2)}:1; need 3:1`)
     }
   })
 }

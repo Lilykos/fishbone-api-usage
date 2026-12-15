@@ -152,8 +152,8 @@ main > * { min-width: 0; }
 .seg button:hover { color: var(--fb-fg); }
 .seg button[aria-selected="true"], .seg button[aria-checked="true"] { background: var(--fb-surface-1); color: var(--fb-fg); font-weight: 600; box-shadow: var(--fb-raised); }
 html:not(.light) .seg button[aria-selected="true"], html:not(.light) .seg button[aria-checked="true"] { background: color-mix(in srgb, var(--fb-fg) 12%, var(--fb-surface-2)); }
-.seg.sm button { padding: 2px 7px; font-size: 11px; min-height: 22px; }
-.icon-btn { width: 28px; height: 28px; display: inline-grid; place-items: center; border: 0; background: transparent; border-radius: 6px; color: var(--fb-fg-muted); cursor: pointer; flex: none; padding: 0; }
+.seg.sm button { padding: 2px 7px; font-size: 11px; min-height: 32px; }
+.icon-btn { width: 36px; height: 36px; display: inline-grid; place-items: center; border: 0; background: transparent; border-radius: 6px; color: var(--fb-fg-muted); cursor: pointer; flex: none; padding: 0; }
 .icon-btn:hover { background: var(--fb-surface-2); color: var(--fb-fg); }
 .icon-btn:disabled { opacity: .6; cursor: default; }
 .icon-btn.spin svg { animation: spin .9s linear infinite; }
@@ -221,7 +221,7 @@ html.light .banner.c-graphite { --bn-bg: radial-gradient(90% 120% at 100% 0%, rg
 .attn .txt { flex: 1; min-width: 0; color: var(--fb-warning-ink); }
 .attn.danger .txt, .notice.err > span { color: var(--fb-danger-ink); }
 .notice.warn > span { color: var(--fb-warning-ink); }
-.attn .x { width: 22px; height: 22px; margin: -2px 0; }
+.attn .x { width: 32px; height: 32px; margin: -7px -4px; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 1px solid var(--fb-border); background: var(--fb-surface-2); border-radius: 6px; padding: 8px 10px; font-size: 12px; }
 .notice.warn { border-color: color-mix(in srgb, var(--fb-warning) 32%, transparent); background: color-mix(in srgb, var(--fb-warning) 14%, var(--fb-bg)); }
 .notice.err { border-color: color-mix(in srgb, var(--fb-danger) 32%, transparent); background: color-mix(in srgb, var(--fb-danger) 14%, var(--fb-bg)); }
@@ -514,7 +514,7 @@ html:not(.light) .kav { color: hsl(var(--h) 70% 72%); background: hsl(var(--h) 5
 .set-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .set-top h2 { font-size: 14px; line-height: 20px; }
 .set-top .set-saved { margin: 0 0 0 auto; }
-.btn.back { padding: 0 8px 0 4px; gap: 2px; min-height: 28px; }
+.btn.back { padding: 0 8px 0 4px; gap: 2px; min-height: 36px; }
 .acct-sec { padding: 4px 0 6px; }
 
 @media (max-width: 400px) {
@@ -590,7 +590,7 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; --id-opencode: #b9
 .crumb { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 10px -3px; color: var(--fb-fg-muted); text-decoration: none; min-height: 24px; }
 .total-note { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--fb-border); color: var(--fb-fg-muted); font-size: 12px; line-height: 1.5; }
 .total-note .fine { margin-top: 8px; }
-.total-note .calc summary { display: inline-block; color: var(--fb-fg-muted); text-decoration: underline; text-decoration-color: var(--fb-border); text-underline-offset: 2px; cursor: pointer; }
+.total-note .calc summary { display: inline-flex; align-items: center; min-height: 36px; color: var(--fb-fg-muted); text-decoration: underline; text-decoration-color: var(--fb-border); text-underline-offset: 2px; cursor: pointer; }
 .total-note .calc summary:focus-visible { outline: 2px solid Highlight; outline-offset: 3px; border-radius: 2px; }
 .total-card { border-radius: 10px; padding: 16px; }
 .total-card .sec-h { margin-bottom: 12px; }
@@ -649,9 +649,10 @@ html:not(.light) { --id-claude: #e58d6b; --id-codex: #a396ff; --id-opencode: #b9
 .lbal .prov-av { grid-area: av; }
 .lbal .lname { grid-area: name; }
 .lbal .prov-av { width: 24px; height: 24px; }
-.lbal .lval { grid-area: value; grid-row: 1 / span 2; align-self: center; font-size: 14px; line-height: 19px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.lbal .lval { grid-area: value; font-size: 14px; line-height: 19px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .lbal .lstate { grid-area: state; font-size: 10px; line-height: 13px; color: var(--fb-fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lbal .lcurrency { grid-area: currency; grid-row: 2; font-size: 10px; line-height: 13px; color: var(--fb-fg-muted); text-align: right; }
+.lbal:not(:has(.lstate)) .lname { grid-row: 1 / span 2; }
 .lbal.warn .lval { color: var(--fb-warning-ink); }
 @media (max-width: 280px) { .lwin { padding-left: 0; } .lhead { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 7px; } }
 .ag-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -1225,15 +1226,22 @@ function headerHtml() {
 }
 
 function pageAttentionHtml() {
+  // Home and the Balance compatibility page already place account health in their balance rows.
+  if (state.tab === 'overview' || state.tab === 'balance') return '';
   const h = headline();
   const ws = warnings();
   const facts = ws.length ? h.facts.filter((f) => /offline|couldn't|rejected|waiting|used up/i.test(f.html)) : h.facts;
-  const callouts = state.tab === 'overview' || state.tab === 'balance' ? '' : warningsHtml();
+  const callouts = warningsHtml();
   return callouts + (facts.length ? `<p class="page-attn" role="status">${factsHtml(facts, true)}</p>` : '');
 }
 
 function warningsHtml() {
-  const ws = warnings();
+  const seen = new Set();
+  const ws = warnings().concat(planLimitWarnings()).filter((w) => {
+    if (seen.has(w.id) || dismissed.has(w.id)) return false;
+    seen.add(w.id);
+    return true;
+  });
   if (!ws.length) return '';
   return `<div class="warns" role="list" aria-label="Needs attention">${ws.map((w) => `<div class="attn${w.tone === 'danger' ? ' danger' : ''}" role="listitem">${ICON.warn}<span class="txt">${w.html}</span><button type="button" class="icon-btn x" data-act="dismiss-warn" data-val="${esc(w.id)}" data-fk="dismiss:${esc(w.id)}" aria-label="Dismiss" title="Dismiss">${ICON.x}</button></div>`).join('')}</div>`;
 }
@@ -1372,7 +1380,6 @@ function combinedHtml() {
   const all = everything();
   if (!all) return '';
   const budget = budgetOf();
-  const meter = budgetMeterHtml(usdTotals(), budget);
   // A tokens-only agent shows its tokens where the others show dollars: there is no price to turn them into.
   const amount = (r) => spendText({ cost: r.val, tokens: r.tokens, unpriced: r.sp.unpriced }, r.mode);
   const lines = `<ul class="srcs" aria-label="Agent usage by coding agent">${all.rows.map((r) => `<li><button type="button" class="src-row" data-act="tab" data-val="${r.p}" data-fk="row:${r.p}" title="${esc(srcName(r.p) + ': ' + provenance(r.mode))}" aria-label="${esc(`${srcName(r.p)}: ${amount(r)} ${PERIOD_WORDS[state.period]}, ${provenance(r.mode)}, ${compact(r.tokens)} tokens. Details`)}"><span class="ag-ic ${AGENTS[r.p].cls}" aria-hidden="true">${logo(r.p, 16)}</span><span class="n">${esc(srcName(r.p))}</span><span class="d${r.mode === 'tokens-only' || r.val == null ? ' none' : ''}">${esc(amount(r))}</span>${ICON.chev}</button></li>`).join('')}</ul>`;
@@ -1388,7 +1395,7 @@ function combinedHtml() {
   return `<section class="ucard total-card" aria-labelledby="h-all">
     <div class="sec-h"><h2 id="h-all">Agent usage</h2></div>
     <div class="total-figure"><div class="v">${esc(totalAmount)}</div><div class="s">${esc(kind)} · ${esc(PERIOD_SUB[state.period])}</div></div>
-    ${lines}${meter}${note}
+    ${lines}${note}
   </section>`;
 }
 
@@ -1396,18 +1403,9 @@ function combinedHtml() {
 function budgetOnlyHtml() {
   const t = usdTotals();
   const budget = budgetOf();
+  if (!(budget > 0)) return '';
   const meter = budgetMeterHtml(t, budget);
-  if (!meter || everything()) return '';
-  return `<section class="ucard" aria-labelledby="h-budget"><div class="sec-h"><h2 id="h-budget">Monthly budget <span class="scope">· accounts only</span></h2><span class="side">${t.est ? '≈' : ''}${esc(money(t.month))} so far this month</span></div>${meter}</section>`;
-}
-
-// Accounts that couldn't be read just now but still have their last data (guide §6, stale): one callout for both.
-function staleOverviewHtml() {
-  const out = [];
-  if (orState() === 'ok' && state.report.stale) out.push(`OpenRouter since ${esc(shortTime(state.report.stale.since))}`);
-  if (dsState() === 'ok' && state.ds.error) out.push(`DeepSeek${state.ds.updatedAt ? ' since ' + esc(shortTime(state.ds.updatedAt)) : ''}`);
-  if (!out.length) return '';
-  return notice({ tone: 'warn', html: `Offline: ${out.join(', ')}. Showing cached data.`, act: 'refresh', label: 'Try again', fk: 'refresh:stale-all' });
+  return `<section class="ucard" aria-labelledby="h-budget"><div class="sec-h"><h2 id="h-budget">Monthly budget <span class="scope">· accounts only</span></h2><span class="side">${t && t.month != null ? `${t.est ? '≈' : ''}${esc(money(t.month))} so far this month` : 'Spend unavailable'}</span></div>${meter || `<p class="fine">Budget ${esc(money(budget))} · account spend is not available yet.</p>`}</section>`;
 }
 
 // Balance: provider balances and reported plan limits. Balances are never added to each other or to
@@ -1486,7 +1484,7 @@ function planLimitWarnings() {
 
 function leftBalanceRow(p, name, cls, value, currency, stateText, tone, fk) {
   const label = `${name}: ${value} ${currency}${stateText ? ', ' + stateText : ''}; open details`;
-  return `<button type="button" class="lbal${tone ? ' ' + tone : ''}" data-act="tab" data-val="${p}" data-fk="${esc(fk || 'balance:' + p)}" aria-label="${esc(label)}"><span class="prov-av ${cls}" aria-hidden="true">${logo(p)}</span><span class="lname"><b>${esc(name)}</b></span><span class="lval">${esc(value)}</span><span class="lstate">${esc(stateText || 'Reported balance')}</span><span class="lcurrency">${esc(currency)}</span></button>`;
+  return `<button type="button" class="lbal${tone ? ' ' + tone : ''}" data-act="tab" data-val="${p}" data-fk="${esc(fk || 'balance:' + p)}" aria-label="${esc(label)}"><span class="prov-av ${cls}" aria-hidden="true">${logo(p)}</span><span class="lname"><b>${esc(name)}</b></span><span class="lval">${esc(value)}</span>${stateText ? `<span class="lstate">${esc(stateText)}</span>` : ''}<span class="lcurrency">${esc(currency)}</span></button>`;
 }
 
 function leftBalancesHtml() {
@@ -1498,7 +1496,7 @@ function leftBalancesHtml() {
     else if (s === 'error') rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', '—', 'USD', rejected(orError()) ? 'Key rejected' : 'Could not read', 'warn', 'balance:openrouter'));
     else {
       const rep = state.report, observedAt = rep.observedAt || (state.status && state.status.accountObservedAt && state.status.accountObservedAt.openrouter);
-      const stateText = rep.stale ? `Offline · read ${observedAt ? shortTime(observedAt) : 'time unknown'}` : rejected(orError()) ? `Key rejected · read ${observedAt ? shortTime(observedAt) : 'time unknown'}` : 'Reported balance';
+      const stateText = rep.stale ? `Offline · read ${observedAt ? shortTime(observedAt) : 'time unknown'}` : rejected(orError()) ? `Key rejected · read ${observedAt ? shortTime(observedAt) : 'time unknown'}` : '';
       rows.push(leftBalanceRow('openrouter', 'OpenRouter', '', money(rep.balance.remaining), 'USD', stateText, orShort(rep) ? 'warn' : '', 'balance:openrouter'));
     }
   }
@@ -1510,7 +1508,7 @@ function leftBalancesHtml() {
     else if (s === 'rejected' && !ds.balances.length) rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', '—', '—', 'Key rejected', 'warn', 'balance:deepseek'));
     else for (const b of ds.balances) {
       const observed = ds.updatedAt ? `read ${shortTime(ds.updatedAt)}` : 'time unknown';
-      const stateText = ds.error || ds.authFailed ? `${ds.authFailed ? 'Key rejected' : 'Offline'} · ${observed}` : 'Reported balance';
+      const stateText = ds.error || ds.authFailed ? `${ds.authFailed ? 'Key rejected' : 'Offline'} · ${observed}` : '';
       rows.push(leftBalanceRow('deepseek', 'DeepSeek', 'ds', cur(b.total, b.currency), b.currency, stateText, dsShort(b) || ds.available === false ? 'warn' : '', `balance:deepseek:${b.currency}`));
     }
   }
@@ -1534,22 +1532,26 @@ function leftHtml() {
     const msg = on.length
       ? `No plan limits or balances yet. ${esc(joinNames(on.map((k) => AGENTS[k].name), ', '))} ${on.length > 1 ? 'are' : 'is'} on, but ${on.length > 1 ? 'they have' : 'it has'} not reported a plan limit, and no provider account is connected.`
       : 'Turn on a coding harness or connect OpenRouter or DeepSeek in Settings to see plan limits and balances here.';
-    return `${staleOverviewHtml()}${warningsHtml()}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'Nothing to show yet', body: msg, act: 'settings', label: 'Open Settings', fk: 'settings:balance', primary: true })}</section>`;
+    return `${warningsHtml()}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'Nothing to show yet', body: msg, act: 'settings', label: 'Open Settings', fk: 'settings:balance', primary: true })}</section>`;
   }
-  return `${staleOverviewHtml()}${warningsHtml()}
+  return `${warningsHtml()}
     ${plans ? `<section class="ucard left-card" aria-labelledby="h-left-plans"><div class="sec-h"><h2 id="h-left-plans">Plans</h2><span class="side">reported limits and resets</span></div>${plans}</section>` : ''}
-    <section class="ucard left-card" aria-labelledby="h-left-bals"><div class="sec-h"><h2 id="h-left-bals">Balances</h2><span class="side">each account on its own</span></div>${balances}</section>`;
+    ${balances ? `<section class="ucard left-card" aria-labelledby="h-left-bals"><div class="sec-h"><h2 id="h-left-bals">Balances</h2><span class="side">each account on its own</span></div>${balances}</section>` : ''}`;
 }
 
 function overviewHtml() {
   const on = AGENT_IDS.filter(agentShown);
-  const head = `${staleOverviewHtml()}${warningsHtml()}${periodBarHtml()}${combinedHtml()}${budgetOnlyHtml()}`;
-  if (everything()) return head;
+  const balances = balancesSectionHtml();
+  const usage = everything();
+  const plans = planLimitsHtml();
+  const head = `${balances}${warningsHtml()}${usage ? `${periodBarHtml('Agent period')}${combinedHtml()}` : ''}${plans ? `<section class="ucard left-card" aria-label="Plan limits">${plans}</section>` : ''}${budgetOnlyHtml()}`;
+  if (usage) return head;
   if (state.agents && state.agents.scanning && on.length) return `${head}${skelCards('Reading coding agents')}`;
-  const settingsBtn = '<button type="button" class="btn primary" data-act="settings" data-fk="settings:none">Open Settings</button>';
+  // An account-only home is already useful. Keep prompts below its balances and omit a blank usage card.
+  if (balances) return head;
   if (!state.agents) return `${head}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'Reading coding harnesses', body: 'Claude Code, Codex, OpenCode, OMP, Pi and Antigravity are read from this machine.' })}</section>`;
-  if (on.length) return `${head}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'No harness spend yet', body: `Use ${esc(joinNames(on.map((k) => AGENTS[k].name), ', '))} on this machine and its cost will appear here. Provider balances are in Balance.`, act: 'tab', label: 'Open Balance', fk: 'overview:balance', val: 'balance' })}</section>`;
-  return `${head}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'Every coding harness is switched off', body: 'Turn on the ones you want to see in Settings, and their spend will appear here. Provider balances are in Balance.', act: 'settings', label: 'Open Settings', fk: 'settings:none', primary: true })}</section>`;
+  if (on.length) return `${head}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'No harness spend yet', body: `Use ${esc(joinNames(on.map((k) => AGENTS[k].name), ', '))} on this machine and its cost will appear here.`, act: 'settings', label: 'Open Settings', fk: 'settings:none' })}</section>`;
+  return `${head}<section class="ucard">${emptyCard({ icon: ICON.gauge, iconSize: 24, title: 'Every coding harness is switched off', body: 'Turn on the ones you want to see in Settings.', act: 'settings', label: 'Open Settings', fk: 'settings:none', primary: true })}</section>`;
 }
 
 /* ---------- rendering: OpenRouter ---------- */

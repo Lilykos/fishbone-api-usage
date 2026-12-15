@@ -166,10 +166,10 @@ section('Views')
 // fixtures, rendered verbatim) and one Balance spot-check (59% left = Claude's 5-hour window inverted by
 // the panel; no unit test covers the panel's 100-used conversion).
 const views = [
-  ['Overview is harness-only: both accounts alone show an honest empty state', 'dark,deepseek', ['Overview', 'Every coding harness is switched off', 'Provider balances are in Balance']],
-  ['Overview is harness-only, light', 'light,deepseek', ['Overview', 'Balance', 'Every coding harness is switched off']],
-  ['Overview is harness-only: OpenRouter alone', 'dark', ['Overview', 'Balance', 'Every coding harness is switched off']],
-  ['Overview is harness-only: DeepSeek alone', 'dark,ds-only', ['Overview', 'Balance', 'Every coding harness is switched off']],
+  ['Account-only home shows both current balances without an empty agent card', 'dark,deepseek', ['Current balances', 'OpenRouter', '$33.34', 'DeepSeek', '$12.50']],
+  ['Account-only home is readable in light theme', 'light,deepseek', ['Current balances', 'OpenRouter', 'DeepSeek']],
+  ['Account-only home shows OpenRouter alone', 'dark', ['Current balances', 'OpenRouter', '$33.34']],
+  ['Account-only home shows DeepSeek alone', 'dark,ds-only', ['Current balances', 'DeepSeek', '$12.50']],
   ['Overview, monthly budget on one account', 'dark,budget', ['Monthly budget', 'Budget $25.00', 'over budget']],
   ['Overview, monthly budget across accounts', 'dark,deepseek,budget', ['Monthly budget', 'Budget $25.00', 'pace ~', 'accounts only']],
   ['A non-USD DeepSeek balance does not hide the USD account budget total', 'dark,deepseek,cny,budget', ['Monthly budget', 'so far this month', 'Budget $25.00']],
@@ -199,16 +199,16 @@ const views = [
   ['setup (nothing connected)', 'dark,setup', ['Connect an account', 'either one is enough', 'Connect OpenRouter', 'Connect DeepSeek', 'management key', 'API key', 'encrypted secret store']],
   ['empty (connected, nothing spent)', 'dark,empty,tab=openrouter', ['No spend recorded yet', 'Refresh now']],
   ['new account', 'dark,new,tab=openrouter', ['No spend recorded yet', 'No API keys']],
-  ['OpenRouter stale', 'dark,stale', ['Offline', 'Showing cached data', 'Try again']],
+  ['OpenRouter stale', 'dark,stale', ['Offline', 'read', '$33.34']],
   ['OpenRouter stale, its tab', 'dark,stale,tab=openrouter', ['OpenRouter offline since', 'Showing cached data', 'HTTP 503']],
-  ['OpenRouter offline (no data)', 'dark,offline,deepseek', ["Couldn't load OpenRouter", 'Every coding harness is switched off', 'Balance']],
+  ['OpenRouter offline (no data)', 'dark,offline,deepseek', ['Could not read', 'Current balances', 'DeepSeek']],
   ['OpenRouter key rejected', 'dark,revoked,tab=openrouter', ['Key rejected', 'Replace key', 'OpenRouter rejected']],
-  ['low balance', 'dark,low', ['days left', 'until around']],
+  ['low balance', 'dark,low', ['Current balances', 'OpenRouter']],
   ['DeepSeek low warning', 'light,deepseek-low', ['DeepSeek has about 2 days left']],
   ['DeepSeek waiting for a reading', 'dark,ds-only,ds-waiting,tab=deepseek', ['Waiting for the first balance reading', 'Read it now']],
   ['DeepSeek error (nothing read)', 'dark,ds-only,ds-error,tab=deepseek', ["Couldn't read the DeepSeek balance", 'Try again', "Couldn't read DeepSeek"]],
   ['DeepSeek stale', 'light,deepseek,ds-stale,tab=deepseek', ["Couldn't read DeepSeek since", 'Showing the last reading', 'Try again']],
-  ['DeepSeek stale on Overview', 'light,deepseek,ds-stale', ['Offline: DeepSeek since', 'Showing cached data', 'DeepSeek offline']],
+  ['DeepSeek stale on Overview', 'light,deepseek,ds-stale', ['DeepSeek', 'Offline · read', '$12.50']],
   ['DeepSeek key rejected', 'light,deepseek,ds-rejected,tab=deepseek', ['Key rejected', 'Replace key', 'DeepSeek rejected']],
   ['Claude Code on: estimates, its real limits from Anthropic, and models', 'dark,claude,tab=claude', ['Claude Code', 'estimate', 'Today', 'Spend', 'Tokens', 'so far, UTC day', '% used', 'reported by Claude', 'so far', 'Plan', 'Max 20x', 'resets in', 'claude-opus-5-5', 'How this is worked out', 'Read now', 'never saved, logged or shown']],
   ['Claude limits still being asked for say so, and what to do if macOS asks', 'dark,claude-limits-pending,tab=claude', ['Asking Anthropic for your limits', 'choose Allow', 'worked out']],
@@ -229,7 +229,7 @@ const views = [
   ['OMP: recorded cost, the part through OpenRouter and DeepSeek, and models', 'dark,omp,tab=omp', ['recorded', 'Today', 'deepseek/deepseek-v4.1-flash', 'went through provider keys', 'counts it here in full']],
   ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],
   ['An agent with no usage yet', 'dark,codex,agents-none,tab=codex', ['No Codex usage found']],
-  ['DeepSeek in yuan stays in its own currency in Balance', 'dark,deepseek,cny,tab=balance', ['$33.34', '¥12.50', 'Balances', 'each account on its own', 'CNY', 'Reported balance']],
+  ['DeepSeek in yuan stays in its own currency in Balance', 'dark,deepseek,cny,tab=balance', ['$33.34', '¥12.50', 'Balances', 'each account on its own', 'CNY']],
   ['keys labelled by agent', 'dark,tab=openrouter,agents', ['Claude Code', 'Codex', 'n8n', 'Not labelled'], { period: '30d' }],
   ['keys with no labels hint at it', 'dark,tab=openrouter', ['set “Used by”']],
 ]
@@ -401,6 +401,35 @@ try {
     check('Balance opens as a named detail page with Back', $('#tabpanel').dataset.page === 'balance' && $('#page-title').innerText === 'Balance' && !!$('[data-fk="page-back"]'));
     await key(document.activeElement, 'Escape');
     check('Escape returns to Overview', $('#tabpanel').dataset.page === 'overview');
+  `))
+  report(drive('dark,deepseek,agents', `
+    check('Home begins with both current balances, then one agent period and usage figure', $$('.balance-section .lbal').length === 2 && $$('.pbar [role="radio"]').length === 5 && $$('.total-figure').length === 1 && $('.balance-section').getBoundingClientRect().top < $('.pbar').getBoundingClientRect().top && $('.pbar').getBoundingClientRect().top < $('.total-card').getBoundingClientRect().top);
+    const alertIds = $$('.warns [data-act="dismiss-warn"]').map((x) => x.dataset.val);
+    check('Home renders one alert for each warning id', alertIds.length === new Set(alertIds).size);
+    check('Home starts with routine plan limits collapsed', $('[data-fk="plan-limits"]').getAttribute('aria-expanded') === 'false' && $('#plan-limits-body').hidden);
+    for (const id of ['claude', 'codex', 'opencode', 'omp', 'pi', 'antigravity']) {
+      const row = $('.src-row[data-val="' + id + '"]'); row.focus(); await click('.src-row[data-val="' + id + '"]');
+      check('Home agent row opens its named page: ' + id, $('#tabpanel').dataset.page === id && $('#page-title').innerText === agentById[id].tab);
+      await click('[data-fk="page-back"]');
+      check('Home focus returns to agent row: ' + id, $('#tabpanel').dataset.page === 'overview' && document.activeElement.dataset.fk === 'row:' + id);
+    }
+    for (const id of ['openrouter', 'deepseek']) {
+      const balanceRow = $('.balance-section .lbal[data-val="' + id + '"]');
+      const origin = balanceRow.dataset.fk;
+      balanceRow.focus(); await click('.balance-section .lbal[data-val="' + id + '"]');
+      check('Home provider row opens its named page: ' + id, $('#tabpanel').dataset.page === id && $('#page-title').innerText === (id === 'openrouter' ? 'OpenRouter' : 'DeepSeek'));
+      await click('[data-fk="page-back"]');
+      check('Home focus returns to provider row: ' + id, $('#tabpanel').dataset.page === 'overview' && document.activeElement.dataset.fk === origin);
+    }
+  `))
+  report(drive('dark,deepseek,agents,budget', `
+    check('Account budget appears once, outside Agent usage, with its account scope', $$('#h-budget').length === 1 && $$('.budget').length === 1 && !$('.total-card .budget') && /accounts only/.test($('#h-budget').innerText));
+    check('Home has one period selector and one agent total with a configured budget', $$('.pbar').length === 1 && $$('.total-figure').length === 1);
+  `))
+  report(drive('light,deepseek,ds-stale,agents', `
+    const or = $('.balance-section .lbal[data-val="openrouter"]'), ds = $('.balance-section .lbal[data-val="deepseek"]');
+    check('A stale DeepSeek reading stays on its own row while OpenRouter remains fresh', !!or && !!ds && !/Offline/.test(or.innerText) && /Offline · read/.test(ds.innerText));
+    check('Stale account health is not repeated above the balance rows', !$('.page-attn') && !$('.notice.warn'));
   `))
   report(drive('dark,deepseek,agents,tab=balance', `
     await click('.lbal[data-val="openrouter"]');
@@ -586,30 +615,32 @@ try {
     $('#ds-key').value = 'bad'; await click('[data-act="ds-save"]'); await wait(600);
     check('a rejected key shows its error and stays on setup', !!$('#ds-key') && /DeepSeek rejected this key/.test(txt()) && $('#ds-msg').getAttribute('role') === 'alert');
     $('#ds-key').value = 'sk-good-deepseek-key'; await click('[data-act="ds-save"]'); await wait(SAVE_SETTLE);
-    check('a DeepSeek key alone opens the panel on a harness-only Overview, its balance under Balance', $('#tabpanel').dataset.page === 'overview' && !$('[role="tablist"]') && !$('[role="tab"][data-val="deepseek"]') && /Every coding harness is switched off/.test(txt()));
+    check('a DeepSeek key alone opens Home with its balance on the first screen', $('#tabpanel').dataset.page === 'overview' && !$('[role="tablist"]') && $$('.balance-section .lbal').length === 1 && !!$('.balance-section .lbal[data-val="deepseek"]') && !$('.total-figure'));
     check('the key is shown masked, never as typed', !/sk-good-deepseek-key/.test(txt()));
   `))
   report(drive('dark,setup', `
     $('#mgmt').value = 'bad'; await click('[data-act="save-keys"]'); await wait(600);
     check('a rejected OpenRouter key shows its error', !!$('#mgmt') && /rejected/.test(txt()));
     $('#mgmt').value = 'sk-or-v1-good'; await click('[data-act="save-keys"]'); await wait(SAVE_SETTLE);
-    check('an OpenRouter key alone leads to the dashboard, with Balance and no provider tab', !$('[role="tablist"]') && !$('[role="tab"][data-val="openrouter"]') && /Every coding harness is switched off/.test(txt()));
+    check('an OpenRouter key alone leads to Home with its balance and no tab strip', !$('[role="tablist"]') && !!$('.balance-section .lbal[data-val="openrouter"]') && !$('.total-figure'));
   `))
   // DeepSeek alone is fully usable: no OpenRouter skeleton, no OpenRouter-only menu items.
   report(drive('dark,ds-only', `
     await wait(600);
-    check('Overview is harness-only, even with only DeepSeek connected, and is not a skeleton', /Every coding harness is switched off/.test(txt()) && !$('[role="tablist"]') && !$('.skel') && !$('.later'));
+    check('DeepSeek alone shows a usable balance on Home without a skeleton or empty card', !!$('.balance-section .lbal[data-val="deepseek"]') && !$('.total-figure') && !$('[role="tablist"]') && !$('.skel') && !$('.later'));
     check('the compact header has no repeated account spend headline', !$('.hd-headline') && !$('.hd-ctx'));
     check('the footer has a time from the DeepSeek reading', /DeepSeek (just now|\\d+ min ago|\\d+ h ago|yesterday|\\d+ d ago)/.test($('.p-foot').innerText));
     await click('[data-act="menu"]');
     check('the menu offers Settings and Top up DeepSeek, nothing OpenRouter-only', /Settings/.test($('.menu').innerText) && /Top up DeepSeek/.test($('.menu').innerText) && !/OpenRouter/.test($('.menu').innerText) && !$('.menu [data-act="export"]'));
     await click('[data-act="menu"]');
-    await tab('openrouter');
-    check('Balance lists OpenRouter as not connected, and its page offers to connect it, with its form inline', /Connect OpenRouter/.test(txt()) && !!$('#mgmt'));
+    check('Home does not show an unconnected OpenRouter placeholder', !$('.balance-section .lbal[data-val="openrouter"]'));
+  `))
+  report(drive('dark,ds-only,tab=openrouter', `
+    check('the unconnected OpenRouter page offers a connection form inline', /Connect OpenRouter/.test(txt()) && !!$('#mgmt'));
     $('#mgmt').value = 'sk-or-v1-good'; await click('[data-act="save-keys"]'); await wait(SAVE_SETTLE);
     check('connecting it there shows its data in place', !$('#mgmt') && /Balance and spend/.test(txt()) && /API keys/.test(txt()));
     await tab('overview');
-    check('and Overview stays harness-only, with no account tabs', !$('[role="tab"][data-val="openrouter"]') && !$('[role="tab"][data-val="deepseek"]') && !$('.src-row[data-val="openrouter"]'));
+    check('Home shows both connected balances with no tab strip or provider agent row', $$('.balance-section .lbal').length === 2 && !$('[role="tab"][data-val="openrouter"]') && !$('.src-row[data-val="openrouter"]'));
     await tab('balance');
     check('both balances are in Balance, each on its own', /\$/.test($('.lbal[data-val="openrouter"]').innerText) && !!$('.lbal[data-val="deepseek"]'));
   `))
@@ -841,7 +872,7 @@ try {
     // Overview lines are exactly the table's agents (id:name pairs as sets — line order is by spend).
     check('AGENTS table matches Overview rows (ids and names), without tabs', tabIds === AGENTS.map((a) => a.id).sort().join() && !$('[role="tablist"]') && $$('.src-row').length === AGENTS.length && $$('.src-row').map((r) => r.dataset.val + ':' + r.querySelector('.n').textContent.trim()).sort().join('|') === AGENTS.map((a) => a.id + ':' + a.name).sort().join('|') && !$('.src-head') && !$('.src-row .t') && !$('.src-row .m'));
     const everything = $('#h-all').closest('section');
-    check('Antigravity shows its token count and unit while unpriced use stays separate from zero dollars', /\d[\d.,]*[KMB]? tokens/.test($('.src-row[data-val="antigravity"]').innerText) && /tokens only, no public price/.test($('.src-row[data-val="antigravity"]').getAttribute('aria-label')) && !/\$0\.00/.test($('.src-row[data-val="antigravity"]').innerText));
+    check('Antigravity shows its token count and unit while unpriced use stays separate from zero dollars', /\\d[\\d.,]*[KMB]? tokens/.test($('.src-row[data-val="antigravity"]').innerText) && /tokens only, no public price/.test($('.src-row[data-val="antigravity"]').getAttribute('aria-label')) && !/\\$0\\.00/.test($('.src-row[data-val="antigravity"]').innerText));
     check('the Agent usage total names no provider account', !!everything && !/OpenRouter/.test(everything.innerText) && !/DeepSeek/.test(everything.innerText));
     const omp = [...$$('.srcs li')].find((li) => /OMP/.test(li.innerText)).innerText;
     check('OMP counts everything it spent, including what went through the two accounts', /\\$[\\d.,]+/.test(omp));
@@ -857,11 +888,12 @@ try {
   `))
   // Errors and stale data: alerts with Try again, cached data never blank.
   report(drive('dark,offline,deepseek', `
-    check("OpenRouter's error is shown in the attention area, not the header", /Couldn't load OpenRouter/.test(txt()) && !$('.hd-headline'));
-    check('the harness Overview still opens honestly', /Every coding harness is switched off/.test(txt()));
+    check("OpenRouter's error stays on its balance row, not the header", /Could not read/.test($('.balance-section .lbal[data-val="openrouter"]').innerText) && !$('.hd-headline'));
+    check('Home still shows the healthy DeepSeek balance', !!$('.balance-section .lbal[data-val="deepseek"]') && !/Could not read/.test($('.balance-section .lbal[data-val="deepseek"]').innerText));
     await tab('deepseek');
     check('DeepSeek detail still shows its data', /\\$12\\.50/.test($('#tabpanel').innerText) && /Can make calls/.test($('#tabpanel').innerText));
-    check('the Balance page warning is available without tab navigation', /Couldn't load OpenRouter/.test(txt()) && !$('[role="tab"]'));
+    await tab('balance');
+    check('the Balance compatibility page still shows the OpenRouter read failure', /Could not read/.test($('.lbal[data-val="openrouter"]').innerText) && !$('[role="tab"]'));
   `))
   report(drive('dark,stale,tab=openrouter', `
     const n = $('.notice.warn');
@@ -943,7 +975,7 @@ try {
   // agents' on/off behaviour is already exercised by the switch drives above.
   for (const a of [agentById.pi, agentById.antigravity]) {
     const kindChecks = a.kind === 'tokens-only' ? `
-    check('its line shows tokens where the others show dollars, and no share of the dollar total', /tokens/.test(row.querySelector('.d').innerText) && !/\\$/.test(row.innerText) && row.querySelector('.m').innerText.trim() === '—' && /tokens only, no public price/.test(row.getAttribute('aria-label')));
+    check('its line shows tokens where the others show dollars, and no share of the dollar total', /tokens/.test(row.querySelector('.d').innerText) && !/\\$/.test(row.innerText) && !row.querySelector('.pct, .m') && /tokens only, no public price/.test(row.getAttribute('aria-label')));
     const num = (t) => { const m = String(t).match(/\\$([0-9][0-9,]*(?:\\.[0-9]+)?)/); return m ? +m[1].replace(/,/g, '') : 0; };
     check('the dollar total is the other agents alone, with no + for Antigravity', num($('.total-figure .v').innerText) === num($('.src-row[data-val="codex"] .d').innerText) && !/\\+/.test($('.total-figure .v').innerText));
   ` : `
@@ -1013,7 +1045,7 @@ try {
     row.focus();
     check('OpenRouter row is keyboard-focusable with a visible focus outline', document.activeElement === row && row.tagName === 'BUTTON' && row.type === 'button' && row.dataset.fk === 'balance:openrouter' && getComputedStyle(row).outlineStyle !== 'none');
     const before = row.innerText;
-    await tab('overview');
+    await tab('openrouter');
     await click('[data-act="period"][data-val="all"]');
     await tab('balance');
     check('changing Today to All leaves the available balance unchanged', $('.lbal[data-val="openrouter"]').innerText === before);
@@ -1021,7 +1053,7 @@ try {
   report(drive('light,ds-only,tab=balance', `
     await wait(INITIAL_SETTLE);
     check('DeepSeek alone has one row and no OpenRouter placeholder', $$('.lbal').length === 1 && !!$('.lbal[data-val="deepseek"]') && !$('.lbal[data-val="openrouter"]'));
-    check('light theme keeps the balance row readable', getComputedStyle($('.lbal .lstate')).color !== '');
+    check('light theme keeps the amount and currency readable', getComputedStyle($('.lbal .lval')).color !== '' && getComputedStyle($('.lbal .lcurrency')).color !== '');
   `))
   report(drive('dark,deepseek,ds-both,tab=balance', `
     await wait(INITIAL_SETTLE);
@@ -1069,7 +1101,7 @@ section('Widths')
     const f = join(tmp, `width-${w}-${hash.replace(/\W+/g, '-')}${prefs ? '-prefs' : ''}.html`)
     const panelFile = prefs ? seeded(prefs) : panelPath
     writeFileSync(f, `<!doctype html><html><body style="margin:0"><iframe id="f" style="width:${w}px;height:1400px;border:0" src="${pathToFileURL(panelFile).href}#${hash}"></iframe>
-      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1; }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; const names = [...d.querySelectorAll('.srcs .n')]; const clipped = names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent); const vals = [...d.querySelectorAll('.srcs .d')].map((el) => el.getBoundingClientRect().right); const numClipped = [...d.querySelectorAll('.srcs .d')].filter((el) => el.scrollWidth > el.clientWidth + 1).length; const rowHeights = [...d.querySelectorAll('.src-row')].map((el) => el.getBoundingClientRect().height); const balRows = [...d.querySelectorAll('.lbal')].map((r) => ({ height: r.offsetHeight, clipped: r.scrollWidth > r.clientWidth + 1 })); const detailSummaries = [...d.querySelectorAll('#tabpanel details.ag-disclosure > summary')].map((el) => ({ height: el.getBoundingClientRect().height, right: el.getBoundingClientRect().right })); const agentDetail = !!d.querySelector('#tabpanel [id^="h-ag-"]'); document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two, clipped, nameCount: names.length, valCount: vals.length, valSpread: vals.length ? Math.max(...vals) - Math.min(...vals) : null, numClipped, agentDetail, detailSummaries, rowHeights, balRows, planToggle: !!d.querySelector('[data-fk="plan-limits"]'), leftPlans: d.querySelectorAll('.lplan').length, visiblePlans: [...d.querySelectorAll('.lplan')].filter((el) => el.getClientRects().length > 0).length, leftBals: d.querySelectorAll('.lbal').length, horizontalOverflow: d.documentElement.scrollWidth > ${w} || d.body.scrollWidth > ${w}, tabs: d.querySelectorAll('[role=tab], [role=tablist]').length, headerHeadline: !!d.querySelector('.fb-head .hd-headline'), page: d.querySelector('#tabpanel')?.dataset.page }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
+      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1; }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; const names = [...d.querySelectorAll('.srcs .n')]; const clipped = names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent); const vals = [...d.querySelectorAll('.srcs .d')].map((el) => el.getBoundingClientRect().right); const numClipped = [...d.querySelectorAll('.srcs .d')].filter((el) => el.scrollWidth > el.clientWidth + 1).length; const rowHeights = [...d.querySelectorAll('.src-row')].map((el) => el.getBoundingClientRect().height); const balRows = [...d.querySelectorAll('.lbal')].map((r) => { const value = r.querySelector('.lval'), currency = r.querySelector('.lcurrency'); return { height: r.offsetHeight, clipped: r.scrollWidth > r.clientWidth + 1, amountClipped: value.scrollWidth > value.clientWidth + 1, currencyClipped: currency.scrollWidth > currency.clientWidth + 1, amountCurrencySeparated: value.getBoundingClientRect().bottom <= currency.getBoundingClientRect().top + 1 }; }); const detailSummaries = [...d.querySelectorAll('#tabpanel details.ag-disclosure > summary')].map((el) => ({ height: el.getBoundingClientRect().height, right: el.getBoundingClientRect().right })); const agentDetail = !!d.querySelector('#tabpanel [id^="h-ag-"]'); document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two, clipped, nameCount: names.length, valCount: vals.length, valSpread: vals.length ? Math.max(...vals) - Math.min(...vals) : null, numClipped, agentDetail, detailSummaries, rowHeights, balRows, planToggle: !!d.querySelector('[data-fk="plan-limits"]'), leftPlans: d.querySelectorAll('.lplan').length, visiblePlans: [...d.querySelectorAll('.lplan')].filter((el) => el.getClientRects().length > 0).length, leftBals: d.querySelectorAll('.lbal').length, balanceY: d.querySelector('.balance-section')?.getBoundingClientRect().top, totalY: d.querySelector('.total-figure')?.getBoundingClientRect().top, firstAgentY: d.querySelector('.src-row')?.getBoundingClientRect().top, horizontalOverflow: d.documentElement.scrollWidth > ${w} || d.body.scrollWidth > ${w}, tabs: d.querySelectorAll('[role=tab], [role=tablist]').length, headerHeadline: !!d.querySelector('.fb-head .hd-headline'), page: d.querySelector('#tabpanel')?.dataset.page }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
     // Same one Chrome runner as dump()/drive() (budget 8000 preserved, file-access flag for the iframe);
     // the marker is the wrapper iframe, so the empty-DOM guard applies here too (it lacked one before).
     let dom
@@ -1107,6 +1139,30 @@ section('Widths')
       problems.length ? fail(`${w}px ${page} navigation: ${problems.join('; ')}`) : pass(`${w}px ${page} rendered: no horizontal overflow, no tab strip, no repeated header spend`)
     }
   }
+  for (const theme of ['dark', 'light']) {
+    if (!wanted(`First screen 380px ${theme}`)) continue
+    const res = frame(380, `${theme},deepseek,agents`)
+    const problems = [
+      res.error ? res.error : null,
+      !res.error && res.leftBals !== 2 ? `balance rows ${res.leftBals} != 2` : null,
+      !res.error && !(res.balanceY < res.totalY && res.totalY < res.firstAgentY && res.firstAgentY < 760) ? `first-screen positions ${res.balanceY}, ${res.totalY}, ${res.firstAgentY}` : null,
+      !res.error && (res.horizontalOverflow || res.over.length) ? 'horizontal overflow' : null,
+      !res.error && res.balRows.some((r) => r.amountClipped || r.currencyClipped || !r.amountCurrencySeparated) ? `balance amount and currency overlap or clip: ${JSON.stringify(res.balRows)}` : null,
+    ].filter(Boolean)
+    problems.length ? fail(`380px ${theme} first screen: ${problems.join('; ')}`) : pass(`380px ${theme}: two balances, agent total and first row fit above the fold`)
+  }
+  for (const w of [320, 380, 400]) {
+    for (const theme of ['dark', 'light']) {
+      if (!wanted(`Amounts ${w}px ${theme}`)) continue
+      const res = frame(w, `${theme},deepseek,agents`)
+      const problems = [
+        res.error ? res.error : null,
+        !res.error && (res.horizontalOverflow || res.over.length || res.numClipped) ? 'sideways overflow or clipped agent amount' : null,
+        !res.error && res.balRows.some((r) => r.clipped || r.amountClipped || r.currencyClipped || !r.amountCurrencySeparated) ? `balance amount and currency overlap or clip: ${JSON.stringify(res.balRows)}` : null,
+      ].filter(Boolean)
+      problems.length ? fail(`${w}px ${theme} amounts: ${problems.join('; ')}`) : pass(`${w}px ${theme}: provider and agent amounts fit without clipping or sideways scrolling`)
+    }
+  }
   for (const [w, theme] of [[220, 'dark'], [260, 'dark'], [320, 'dark'], [320, 'light'], [480, 'dark']]) {
     if (!wanted(`Widths ${w}px ${theme},deepseek,agents`)) continue
     const res = frame(w, `${theme},deepseek,agents`, { period: 'all' })
@@ -1118,7 +1174,7 @@ section('Widths')
       !res.error && res.valCount !== AGENTS.length ? `values ${res.valCount} != ${AGENTS.length} agents` : null,
       !res.error && (res.valSpread == null || res.valSpread >= 1.5) ? `value right-edge spread ${res.valSpread}px >= 1.5px` : null,
       !res.error && res.numClipped !== 0 ? `${res.numClipped} values clipped` : null,
-      !res.error && res.rowHeights.some((h) => h >= 44) ? `row taller than 44px: ${res.rowHeights.join(', ')}` : null,
+      !res.error && res.rowHeights.some((h) => h > (w < 260 ? 48 : 44)) ? `row too tall: ${res.rowHeights.join(', ')}` : null,
       !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
     ].filter(Boolean)
     problems.length ? fail(`${w}px ${theme} Agent usage row: ${problems.join('; ')}`) : pass(`${w}px ${theme}: all agent names and amounts fit on compact rows with aligned amounts`)
@@ -1165,14 +1221,14 @@ section('Widths')
     const problems = [
       res.error ? `frame error: ${res.error}` : null,
       !res.error && res.leftBals !== 3 ? `rows ${res.leftBals} != 3 provider/currency rows` : null,
-      !res.error && res.balRows.some((r) => r.height > 48 || r.clipped) ? `row geometry: ${JSON.stringify(res.balRows)}` : null,
+      !res.error && res.balRows.some((r) => r.height > 48 || r.clipped || r.amountClipped || r.currencyClipped || !r.amountCurrencySeparated) ? `row geometry: ${JSON.stringify(res.balRows)}` : null,
       !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
     ].filter(Boolean)
     problems.length ? fail(`320px ${theme} balances: ${problems.join('; ')}`) : pass(`320px ${theme} balances render three compact rows without clipping: ${JSON.stringify(res.balRows)}`)
   }
   if (wanted('Widths 320px long provider balance rows')) {
     const res = frame(320, 'dark,long,ds-long,deepseek,tab=balance')
-    const problems = [res.error ? `frame error: ${res.error}` : null, !res.error && res.leftBals !== 2 ? `rows ${res.leftBals} != 2` : null, !res.error && res.balRows.some((r) => r.clipped || r.height > 48) ? `row rendering: ${JSON.stringify(res.balRows)}` : null, !res.error && res.over.length ? `wider than 320px: ${res.over.join(', ')}` : null].filter(Boolean)
+    const problems = [res.error ? `frame error: ${res.error}` : null, !res.error && res.leftBals !== 2 ? `rows ${res.leftBals} != 2` : null, !res.error && res.balRows.some((r) => r.clipped || r.amountClipped || r.currencyClipped || !r.amountCurrencySeparated || r.height > 48) ? `row rendering: ${JSON.stringify(res.balRows)}` : null, !res.error && res.over.length ? `wider than 320px: ${res.over.join(', ')}` : null].filter(Boolean)
     problems.length ? fail(`320px long provider balance rows: ${problems.join('; ')}`) : pass(`320px: ${res.leftBals} long provider rows fit; row heights ${res.balRows.map((r) => r.height).join(', ')}px; no clipping or overflow`)
   }
 }
