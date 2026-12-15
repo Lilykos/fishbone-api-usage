@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A clearer Overview.** Account balances appear before the period-filtered agent usage. Open account or agent details from their rows, and find reset windows under Plan limits. Changing the period filters usage and leaves reported balances unchanged. Account funds stay separate from agent totals.
+
 ## 1.2.0
 
 - **Antigravity.** A tab, a line on the Overview and a switch in Settings for Antigravity's CLI, read-only from the conversation databases it keeps in `~/.gemini/antigravity-cli/conversations`. Only each response's model, time and token counts are read, never message text, and each response counts once, even in a copied conversation. Its models have no public price, so it shows tokens (per day and per model, for the chosen period) and adds nothing to the dollar total. It reports no limits.

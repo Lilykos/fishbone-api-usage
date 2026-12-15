@@ -3,7 +3,7 @@
   "id": "fishbone-api-usage",
   "name": "fishbone API Usage",
   "version": "1.2.0",
-  "description": "Coding-harness spend and provider balances in Orca's sidebar: Claude Code, Codex, OpenCode, OMP, Pi and Antigravity usage, plus OpenRouter and DeepSeek balances and available plan limits. Estimates and recorded costs are identified. Keys stay in Orca's encrypted secret store.",
+  "description": "OpenRouter and DeepSeek balances, plus Claude Code, Codex, OpenCode, OMP, Pi and Antigravity usage and plan limits in Orca's sidebar. The usage period does not change balances. Estimates and recorded costs are identified. Keys stay in Orca's encrypted secret store.",
   "author": {
     "name": "Lilykos",
     "url": "https://github.com/Lilykos"
@@ -14,43 +14,43 @@
   "icon": "branding/fishbone/icon.png",
   "cover": {
     "path": "images/cover.png",
-    "alt": "The fishbone API Usage logo and wordmark over a purple wave, with the panel showing OpenRouter and DeepSeek side by side and $45.84 left across 2 accounts"
+    "alt": "The fishbone API Usage logo over a purple wave beside the dark Overview, with OpenRouter and DeepSeek balances above coding-agent usage"
   },
   "screenshots": [
     {
       "path": "images/screenshot-overview.png",
       "theme": "dark",
-      "caption": "Every source, one total",
-      "alt": "Overview, dark: today's and this month's spend in the header, the Everything total by source, then one line for each source."
-    },
-    {
-      "path": "images/screenshot-openrouter.png",
-      "theme": "light",
-      "caption": "OpenRouter, day by day",
-      "alt": "The OpenRouter tab, light: balance and spend, a 30-day spend chart with one day selected, and that day's models."
-    },
-    {
-      "path": "images/screenshot-deepseek.png",
-      "theme": "dark",
-      "caption": "DeepSeek, from its balance",
-      "alt": "The DeepSeek tab, dark: balance, can make calls, spend worked out from the balance and marked ≈, and spend per day for 14 days."
+      "caption": "Balances, then agent usage",
+      "alt": "Narrow dark Overview with OpenRouter and DeepSeek balances above today’s usage and six agent rows."
     },
     {
       "path": "images/screenshot-claude.png",
-      "alt": "The Claude Code tab, light: real 5-hour and weekly limits with percent used and reset times, estimated cost today, 7 days and this month, spend per day",
-      "caption": "Claude Code, with your real limits",
-      "theme": "light"
+      "theme": "light",
+      "caption": "Agent limits and resets",
+      "alt": "Claude Code details in light theme with Plan limits expanded to show percentages used and reset windows."
+    },
+    {
+      "path": "images/screenshot-openrouter.png",
+      "theme": "dark",
+      "caption": "OpenRouter account details",
+      "alt": "OpenRouter account details reached from its Overview balance row, with the selected-period spend and account information."
+    },
+    {
+      "path": "images/screenshot-deepseek.png",
+      "alt": "DeepSeek account details reached from its Overview balance row, with balance and estimated spend clearly marked.",
+      "caption": "DeepSeek account details",
+      "theme": "dark"
     },
     {
       "path": "images/screenshot-codex.png",
-      "alt": "The Codex tab, dark: estimated cost today, 7 days and this month, the 5-hour and weekly limits with percent used and reset times, and spend per day",
-      "caption": "Codex, estimated",
+      "alt": "Codex usage details in dark theme with estimated cost and the Plan limits section collapsed.",
+      "caption": "Codex usage and limits",
       "theme": "dark"
     },
     {
       "path": "images/screenshot-opencode.png",
-      "alt": "The OpenCode tab, light: Go 5-hour, weekly and monthly limits with percent used and resets, the cost OpenCode recorded today and this month, and spend per day",
-      "caption": "OpenCode Go limits",
+      "alt": "OpenCode usage details in light theme, with its recorded cost, model breakdown and collapsed Plan limits section.",
+      "caption": "OpenCode usage",
       "theme": "light"
     }
   ],

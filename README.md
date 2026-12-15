@@ -7,7 +7,7 @@
   </picture>
 </h1>
 
-**What's left on your [OpenRouter](https://openrouter.ai) and [DeepSeek](https://platform.deepseek.com) accounts, what your coding agents cost and where their limits stand, and one total of everything, in your [Orca](https://orca.dev) sidebar.**
+**See provider balances, coding-agent usage and plan limits in your [Orca](https://orca.dev) sidebar.**
 
 [![Release](https://img.shields.io/github/v/release/Lilykos/fishbone-api-usage?color=5b4fd6)](https://github.com/Lilykos/fishbone-api-usage/releases)
 [![Panel checks](https://github.com/Lilykos/fishbone-api-usage/actions/workflows/test.yml/badge.svg)](https://github.com/Lilykos/fishbone-api-usage/actions/workflows/test.yml)
@@ -16,9 +16,9 @@
 
 </div>
 
-fishbone API Usage shows spend by coding agent, one line each, and under Balance what remains on your provider accounts and plans. The harness total counts each agent in full; OpenRouter and DeepSeek account spend is available in their details and is not added to that total.
+The Overview puts current OpenRouter and DeepSeek balances first, followed by the selected-period usage for each coding agent. Choose Today, 7D, 30D, This month or All to filter agent usage. Balances stay current. Account funds and agent totals are separate because agent usage may already be included in provider account spend.
 
-<img src="images/screenshot-overview.png" alt="Overview: the Everything total by source, then one line for each source: OpenRouter, DeepSeek, Claude Code, Codex, OpenCode, OMP, Pi and Antigravity">
+<img src="images/screenshot-overview.png" alt="Narrow dark Overview with OpenRouter and DeepSeek balances above the Today selector and six coding-agent usage rows">
 
 ## Install
 
@@ -47,21 +47,25 @@ OpenRouter's all-time figure is a lower bound: it uses the larger of retained ac
 
 <table>
   <tr>
-    <td width="50%"><img src="images/screenshot-openrouter.png" alt="The OpenRouter tab: balance and spend, a 30-day spend chart with one day selected, and that day's models"><br><sub><b>OpenRouter, day by day</b></sub></td>
-    <td width="50%"><img src="images/screenshot-deepseek.png" alt="The DeepSeek tab: balance, spend worked out from it and marked ≈, and spend per day for 14 days"><br><sub><b>DeepSeek, from its balance</b></sub></td>
+    <td width="50%"><img src="images/screenshot-openrouter.png" alt="Dark OpenRouter account details opened from its Overview balance row, with reported balance, period spend, models and keys"><br><sub><b>OpenRouter account details</b></sub></td>
+    <td width="50%"><img src="images/screenshot-deepseek.png" alt="Dark DeepSeek account details opened from its Overview balance row, with balance and estimated spend marked approximately"><br><sub><b>DeepSeek account details</b></sub></td>
   </tr>
 </table>
 
+Select an account or agent row to see its details. Use **Back** to return to Overview. **More** opens Balance and Settings. Balance groups account funds and available agent plan limits. Expand **Plan limits** to see remaining percentages and reset windows.
+
+<img src="images/screenshot-claude.png" alt="Light Claude Code detail page with Plan limits expanded, showing percentages used and reset windows">
+
 ## Coding agents
 
-Claude Code, Codex, OpenCode, OMP, Pi and Antigravity each get a tab (only if they are on your machine) and a line on the Overview. All are on by default. Settings has a switch for each source: one that is off is gone from the panel and from every total, budget and alert. A period control (Today, 7D, 30D, This month, All) sets the spend shown for each harness.
+Claude Code, Codex, OpenCode, OMP, Pi and Antigravity each have a usage row on the Overview (only when available on your machine). Select a row to open that agent's details. All are on by default. Turn a source off in Settings to hide it and exclude it from usage totals, budgets and alerts. A period control (Today, 7D, 30D, This month, All) filters agent usage.
 
 - **What it cost.** Claude Code and Codex are the tokens priced at API list prices, from the session files they keep (`~/.claude`, `~/.codex`): "what the same usage would cost on the API", not your subscription bill, marked ≈. OpenCode (its database, `~/.local/share/opencode`), OMP (`~/.omp/agent/sessions`) and Pi (`~/.pi/agent/sessions`) record costs themselves; Pi and OMP are counted separately.
-- **Antigravity: tokens, not dollars.** Antigravity's CLI keeps each conversation in its own database (`~/.gemini/antigravity-cli/conversations`). The plugin reads those read-only and takes only each response's model, time and token counts, never message text. Its models have no public price, so Antigravity shows tokens per day and per model and adds nothing to the dollar total. It reports no limits, so it has none under Balance.
+- **Antigravity token usage.** Antigravity's CLI keeps each conversation in its own database (`~/.gemini/antigravity-cli/conversations`). The plugin reads those read-only and takes only each response's model, time and token counts, never message text. Its models have no public price, so Antigravity shows tokens per day and per model and adds nothing to dollar usage. It reports no limits.
 - **Your plan and your real limits.** Codex writes its 5-hour and weekly limits and plan into its session files, so those are exact. For Claude the plugin asks Anthropic, the way Orca's own usage bar does, using the sign-in Claude Code already keeps on your machine (the macOS Keychain item `Claude Code-credentials`, which macOS may ask you to allow, or `~/.claude/.credentials.json`) for one read-only request to `api.anthropic.com/api/oauth/usage`. That sign-in also names your plan. It is used for that request and dropped: never saved, logged, shown or sent anywhere else, and never renewed here. If Anthropic can't be asked, the panel says why and shows a 5-hour window worked out from your messages (≈).
-- **OpenCode Go.** With a Go subscription, the OpenCode tab shows your 5-hour, weekly and monthly limits with percent used and reset times, from OpenCode's documented usage endpoint (`opencode.ai/inference/go/v1/usage`). Nothing to paste: it uses the sign-in OpenCode already keeps on this machine (in its database, or `auth.json`) for that one request, the way Orca's own usage bar does for Claude. The sign-in is never saved, logged, shown or renewed.
-- **Spend by agent.** The Everything total counts each harness in full. It excludes account spend, which can overlap with what agents record through OpenRouter and DeepSeek.
-- **Balance.** One tab groups account balances and available plan limits without adding balances to estimated usage. OpenRouter's and DeepSeek's own pages (charts, models, keys) open from their rows there; they are not tabs of their own. Alerts and budgets stay about your accounts.
+- **OpenCode Go.** With a Go subscription, OpenCode details show your 5-hour, weekly and monthly limits with percent used and reset times, from OpenCode's documented usage endpoint (`opencode.ai/inference/go/v1/usage`). It uses the sign-in OpenCode already keeps on this machine (in its database, or `auth.json`) for that one request, the way Orca's own usage bar does for Claude. The sign-in is never saved, logged, shown or renewed.
+- **Spend by agent.** Each agent's usage is shown separately. Agent usage can overlap with spend reported by OpenRouter or DeepSeek, so account spend and agent totals are not added together.
+- **Balances and plan limits.** The Overview shows account balances. Open a balance row for provider details, or use More → Balance to see accounts and plan limits together. Expand Plan limits to find remaining percentages and reset windows. Changing the period leaves reported balances unchanged.
 
 The plugin reads usage fields, never message text. Its local agent cache also keeps file bookmarks (hashed paths and read cursors), 32-bit deduplication hashes for about 72 hours, Claude minute-level totals for up to 26 hours, Codex limit data, and OpenCode recovery records. New cache files are owner-readable and owner-writable on POSIX; existing user-selected directory permissions are left as they are. Turning an agent off removes its totals and bookmarks from the shared agent cache; shared recent deduplication hashes can remain until they expire, and an agent generation counter can remain. Turning it back on rereads available source files, but totals from source sessions that have since disappeared cannot be rebuilt.
 
@@ -71,21 +75,19 @@ OpenCode's folded identity records let it recognize duplicate copies and replace
 
 The first read of a long history takes about a minute; after that only new lines are read.
 
-<img src="images/screenshot-claude.png" alt="The Claude Code tab: plan, real 5-hour and weekly limits, estimated cost, spend per day and models">
+<img src="images/screenshot-codex.png" alt="Codex usage details with its estimated cost and the Plan limits section collapsed">
 
-<img src="images/screenshot-opencode.png" alt="The OpenCode tab: Go 5-hour, weekly and monthly limits, recorded cost and spend per day">
-
-<img src="images/screenshot-codex.png" alt="The Codex tab: plan, the 5-hour and weekly limits it reports, estimated cost and spend per day">
+<img src="images/screenshot-opencode.png" alt="OpenCode usage details in light theme, with its recorded cost, model breakdown and collapsed Plan limits section">
 
 ## Features
 
 - Harness spend for the selected period, with recorded costs and API-price estimates identified.
-- A Balance tab with account balances, runway and available plan limits; each account's full page opens from it.
+- Balances on Overview, with account details from each row and account balances plus plan limits under More → Balance.
 - OpenRouter: spend or tokens by day, the models behind each day, and your keys with their limits.
 - DeepSeek: spend per day, the balance trend, and whether it can make calls.
 - Alerts for low balances and budgets.
 - Claude Code, Codex, OpenCode, OMP and Pi: per-harness cost and usage, with available plan limits and resets. Antigravity: tokens per day and per model.
-- One "Everything" total across coding harnesses, excluding account spend that may overlap.
+- A period selector that filters agent usage while keeping balances unchanged.
 
 ## Privacy
 

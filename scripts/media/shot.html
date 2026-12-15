@@ -3,10 +3,10 @@
 <link rel="stylesheet" href="poster.css">
 <style>
   html, body, .stage { width: 1600px; height: 1000px; }
-  .title { left: 96px; top: 120px; width: 700px; font-size: 80px; }
-  .caption { left: 100px; top: 360px; width: 640px; font-size: 30px; }
-  .frame { left: 880px; top: 90px; width: 600px; height: 820px; }
-  .sea { height: 150px; }
+  .title { left: 96px; top: 110px; width: 820px; font-size: 72px; }
+  .caption { left: 100px; top: 340px; width: 740px; font-size: 30px; }
+  .frame { left: 1050px; top: 40px; width: 456px; height: 912px; }
+  .sea { height: 100px; }
   .sig { left: 96px; bottom: 36px; --logo: 52px; }
 </style></head>
 <body><div class="stage">
@@ -23,5 +23,5 @@
   document.getElementById('t').textContent = q.get('t') || '';
   document.getElementById('c').textContent = q.get('c') || '';
   sea(document.getElementById('sea'), 1600, 150);
-  panel(document.getElementById('frame'), q.get('h') || 'dark', +(q.get('w') || 400));
+  panel(document.getElementById('frame'), q.get('h') || 'dark', +(q.get('w') || 380), q.get('o'));
 </script></body></html>

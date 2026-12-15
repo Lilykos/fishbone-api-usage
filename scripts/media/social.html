@@ -4,20 +4,20 @@
 <style>
   html, body, .stage { width: 1280px; height: 640px; }
   .sig { left: 72px; top: 120px; --logo: 74px; }
-  .caption { left: 76px; top: 222px; width: 680px; font-size: 26px; }
-  .frame { left: 760px; top: 60px; width: 440px; height: 560px; }
+  .caption { left: 76px; top: 222px; width: 650px; font-size: 26px; }
+  .frame { left: 760px; top: 35px; width: 440px; height: 590px; }
   .sea { height: 240px; }
-  .on-water { left: 76px; bottom: 56px; width: 680px; font-size: 40px; }
+  .on-water { left: 76px; bottom: 48px; width: 680px; font-size: 38px; }
 </style></head>
 <body><div class="stage">
   <div class="sig"><img src="../../branding/fishbone/wordmark-full.svg" alt="fishbone API Usage"></div>
-  <p class="caption">Balances, spend and days left for OpenRouter and DeepSeek, in Orca's sidebar.</p>
+  <p class="caption">Provider balances, coding-agent usage and plan limits in Orca's sidebar.</p>
   <div class="frame" id="frame"><iframe title="panel"></iframe></div>
   <div class="sea" id="sea"></div>
-  <p class="on-water">What's left on each API account,<br>and how long it lasts</p>
+  <p class="on-water">Balances first. Agent usage and<br>reset details close at hand.</p>
 </div>
 <script src="wave.js"></script>
 <script>
   sea(document.getElementById('sea'), 1280, 240);
-  panel(document.getElementById('frame'), 'light,deepseek,calm', 500);
+  panel(document.getElementById('frame'), 'dark,deepseek,agents,calm', 500);
 </script></body></html>
