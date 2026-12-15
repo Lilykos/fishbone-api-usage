@@ -98,6 +98,52 @@ section('Script')
   r.status === 0 ? pass('inline script parses') : fail(`script syntax: ${r.stderr.split('\n')[0]}`)
 }
 
+section('Plan limit warning rules')
+{
+  const source = html.match(/function planLimitWarnings\(\) \{[\s\S]*?\n\}/)?.[0]
+  const freshnessSource = html.match(/function isFreshPlanWindow\(w\) \{[\s\S]*?\n\}/)?.[0]
+  const fresh = new Function('state', `${freshnessSource}; return (w) => isFreshPlanWindow(w);`)
+  const compile = source && new Function('state', 'AGENT_IDS', 'AGENTS', 'agentShown', 'isFreshPlanWindow', 'clockText', 'esc', `${source}; return planLimitWarnings;`)
+  const now = Date.now()
+  const window = (over = {}) => ({ label: '5-hour', minutes: 300, usedPercent: 89, active: true, inferred: false, asOf: now, resetsAt: now + 60_000, ...over })
+  const run = (agents, visible = ['claude', 'codex', 'opencode'], refreshMinutes = 5) => {
+    const state = { settings: { refreshMinutes }, agents: { agents: Object.entries(agents).map(([kind, windows]) => ({ kind, windows })) } }
+    return compile(
+      state,
+      ['claude', 'codex', 'opencode'],
+      Object.fromEntries(AGENTS.slice(0, 3).map((a) => [a.id, a])),
+      (kind) => visible.includes(kind), fresh(state),
+      () => '12:34 PM', String,
+    )()
+  }
+  const verify = (name, ok) => (ok ? pass(name) : fail(name))
+  const healthy = run({ claude: [window({ usedPercent: 89 })] })
+  const boundary = run({ claude: [window({ usedPercent: 90 })] })
+  const exhausted = run({ claude: [window({ usedPercent: 100 })] })
+  const providersHealthy = run(Object.fromEntries(['claude', 'codex', 'opencode'].map((kind) => [kind, [window({ usedPercent: 50 })]])))
+  const providersLow = run(Object.fromEntries(['claude', 'codex', 'opencode'].map((kind) => [kind, [window({ usedPercent: 90 })]])))
+  const providersExhausted = run(Object.fromEntries(['claude', 'codex', 'opencode'].map((kind) => [kind, [window({ usedPercent: 100 })]])))
+  const excluded = run({
+    claude: [window({ active: false }), window({ inferred: true }), window({ asOf: now - 16 * 60 * 1000 }), window({ asOf: null }), window({ resetsAt: null }), window({ resetsAt: now - 1000 })],
+    codex: [window({ usedPercent: 100 })],
+  }, ['claude'])
+  const providersUnavailable = run(Object.fromEntries(['claude', 'codex', 'opencode'].map((kind) => [kind, [
+    window({ active: false }), window({ inferred: true }), window({ asOf: now - 16 * 60 * 1000 }),
+    window({ asOf: null }), window({ resetsAt: null }), window({ resetsAt: now - 1000 }),
+  ]])))
+  const deduped = run({ opencode: [window({ usedPercent: 100 }), window({ usedPercent: 100 })] })
+  const freshLong = fresh({ settings: { refreshMinutes: 120 } })(window({ asOf: now - 120 * 60 * 1000 }))
+  const staleLong = fresh({ settings: { refreshMinutes: 120 } })(window({ asOf: now - 126 * 60 * 1000 }))
+  const freshShort = fresh({ settings: { refreshMinutes: 5 } })(window({ asOf: now - 14 * 60 * 1000 }))
+  const staleShort = fresh({ settings: { refreshMinutes: 5 } })(window({ asOf: now - 16 * 60 * 1000 }))
+  verify('11% remaining stays quiet while exactly 10% warns with agent, window and reset time', healthy.length === 0 && boundary.length === 1 && /Claude Code/.test(boundary[0].html) && /5-hour/.test(boundary[0].html) && /12:34 PM/.test(boundary[0].html))
+  verify('Claude, Codex and OpenCode stay quiet when healthy, warn at 10%, and mark exhaustion as danger', providersHealthy.length === 0 && providersLow.length === 3 && providersLow.every((w) => w.tone === 'warning') && providersExhausted.length === 3 && providersExhausted.every((w) => w.tone === 'danger'))
+  verify('an exhausted window is a danger alert and hidden, inactive, inferred, stale or unavailable windows are skipped', exhausted.length === 1 && exhausted[0].tone === 'danger' && excluded.length === 0)
+  verify('inactive, inferred, stale, missing, resetless and expired readings are skipped for every limits agent', providersUnavailable.length === 0)
+  verify('OpenCode low windows are included and duplicate alerts for one window are suppressed', deduped.length === 1 && /OpenCode/.test(deduped[0].html))
+  verify('freshness follows configured polling up to 120 minutes, with a five-minute grace', freshLong && !staleLong && freshShort && !staleShort)
+}
+
 const chrome = findChrome()
 if (!chrome) {
   console.log('\nChrome/Chromium not found: skipped the rendering checks (set CHROME).')
@@ -169,8 +215,11 @@ const views = [
   ['Claude limits that could not be read say why, keep a worked-out window and offer a retry', 'dark,claude-limits-error,tab=claude', ["didn't accept Claude Code's sign-in", 'worked out from your messages', 'Try again', 'worked out']],
   ['Codex on: estimates, the limits it reports and models', 'dark,codex,tab=codex', ['Codex', 'estimate', 'Plan', 'Plus', 'Today', 'Spend', 'Tokens', 'resets in', '% used', 'Weekly', 'reported by Codex', 'gpt-6.1-sol', 'How this is worked out', 'Read now']],
   ['Claude Code while the first read is running', 'dark,agents-scanning,tab=claude', ['Reading your session files', '(26%)']],
-  ['Overview shows every harness in full, accounts kept apart', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', ...AGENTS.map((a) => a.name), 'Agent', 'Tokens', 'Share', 'Everything', 'coding harnesses', `Adds up ${joinNames(AGENTS.map((a) => a.name))}`, 'Antigravity is counted in tokens only', 'not a subscription bill', 'not counted twice']],
-  ['Balance: reported plan limits and separate balances', 'dark,deepseek,agents,tab=balance', ['Plans', 'reported limits and resets', 'Balances', 'each account on its own', '% left', '$33.34', '$12.50', 'Details']],
+  ['Balance: collapsed plan limits and separate balances', 'dark,deepseek,agents,tab=balance', ['Plans', 'reported limits and resets', 'Plan limits', 'Balances', 'each account on its own', '$33.34', '$12.50']],
+  ['Balance plan limits stay readable in light theme', 'light,deepseek,agents,tab=balance', ['Plan limits', 'Balances', 'each account on its own']],
+  ['Agent usage shows all six compact rows and keeps account spend separate', 'dark,deepseek,agents', ['OpenRouter', 'DeepSeek', ...AGENTS.map((a) => a.name), 'Agent usage', 'Estimated and recorded costs', 'How this is calculated', 'Antigravity is counted in tokens only', 'not a subscription bill', 'not counted twice']],
+  ['Agent usage in light theme keeps all six rows', 'light,deepseek,agents', ['Agent usage', ...AGENTS.map((a) => a.name), 'Estimated and recorded costs']],
+  ['Agent usage remains visible while a scan runs', 'dark,agents-scanning', ['Agent usage']],
   ['Balance never gives an inferred limit a percentage', 'dark,claude-limits-error,tab=balance', ['Not reported', 'no exact percentage', '5-hour', 'Worked out from your messages']],
   ['Antigravity: tokens only, with no made-up cost, on its own page', 'dark,antigravity,tab=antigravity', ['Antigravity', 'tokens only', 'Tokens', 'No public price', 'Tokens per day', 'gemini-4-hydrogen-low', 'How this is worked out', 'never message text', 'It reports no limits'], { period: '7d' }],
   ['Pi: recorded cost, tokens and models on its own page', 'dark,pi,tab=pi', ['Pi', 'recorded', 'Today', 'Spend', 'Tokens', 'anthropic/claude-sonnet-5-5', 'went through provider keys', 'How this is worked out']],
@@ -180,7 +229,7 @@ const views = [
   ['OMP: recorded cost, the part through OpenRouter and DeepSeek, and models', 'dark,omp,tab=omp', ['recorded', 'Today', 'deepseek/deepseek-v4.1-flash', 'went through provider keys', 'counts it here in full']],
   ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],
   ['An agent with no usage yet', 'dark,codex,agents-none,tab=codex', ['No Codex usage found']],
-  ['DeepSeek in yuan stays in its own currency in Balance', 'dark,deepseek,cny,tab=balance', ['$33.34', '¥12.50', 'Balances', 'each account on its own', 'CNY · reported balance']],
+  ['DeepSeek in yuan stays in its own currency in Balance', 'dark,deepseek,cny,tab=balance', ['$33.34', '¥12.50', 'Balances', 'each account on its own', 'CNY', 'Reported balance']],
   ['keys labelled by agent', 'dark,tab=openrouter,agents', ['Claude Code', 'Codex', 'n8n', 'Not labelled'], { period: '30d' }],
   ['keys with no labels hint at it', 'dark,tab=openrouter', ['set “Used by”']],
 ]
@@ -343,9 +392,9 @@ try {
     check('Overview is home and destinations are no longer tabs', $('#tabpanel').dataset.page === 'overview' && !$('[role="tablist"]') && !$('[role="tab"]') && $('#page-title').innerText === 'Overview');
     const rows = $$('.srcs .src-row');
     const rowH = rows.map((r) => r.getBoundingClientRect().height);
-    check('every switched-on agent is one line on the Overview, and there are no agent cards', rows.length === enabled('claude', 'codex').length && rows.map((r) => r.dataset.val).sort().join() === enabled('claude', 'codex').map((a) => a.id).sort().join() && rowH.every((h) => h < 40) && !$('.acard'));
+    check('every switched-on agent is one compact Overview row with one amount, and there are no agent cards', rows.length === enabled('claude', 'codex').length && rows.map((r) => r.dataset.val).sort().join() === enabled('claude', 'codex').map((a) => a.id).sort().join() && rowH.every((h) => h <= 44) && rows.every((r) => r.querySelectorAll('.d').length === 1 && !r.querySelector('.t') && !r.querySelector('.m')) && !$('.acard'));
     check('there is no provider line on the harness spend Overview', !$('.src-row[data-val="openrouter"]') && !$('.src-row[data-val="deepseek"]'));
-    check('each line is a button whose name says the agent, amount, period and share', rows.every((r) => /^(Claude Code|Codex): ≈?\\$[\\d.,]+\\+? today, (estimate|recorded), .+ tokens, .+ of the total\\. Details$/.test(r.getAttribute('aria-label'))));
+    check('each line is a button whose name says the agent, amount, period, basis and tokens', rows.every((r) => /^(Claude Code|Codex): ≈?\\$[\\d.,]+\\+? today, (estimate|recorded), .+ tokens\\. Details$/.test(r.getAttribute('aria-label'))));
     await click('[data-act="menu"]');
     check('More provides Overview, Balance, Settings, top-ups and CSV export', !!$('.menu [data-val="overview"]') && !!$('.menu [data-val="balance"]') && !!$('.menu [data-act="settings"]') && /Add OpenRouter credits/.test($('.menu').innerText) && /Top up DeepSeek/.test($('.menu').innerText) && $$('.menu [data-act="export"]').length === 3);
     await click('.menu [data-val="balance"]');
@@ -367,7 +416,7 @@ try {
     check('Back through an account and Balance returns to Overview', $('#tabpanel').dataset.page === 'overview');
   `))
   report(drive('dark,deepseek,claude,codex', `
-    for (const [id, marker] of [['openrouter', 'Token mix'], ['deepseek', 'What DeepSeek reports'], ['overview', 'Everything']]) {
+    for (const [id, marker] of [['openrouter', 'Token mix'], ['deepseek', 'What DeepSeek reports'], ['overview', 'Agent usage']]) {
       await tab(id); check('the ' + id + ' page shows its content', txt().includes(marker));
     }
     await tab('deepseek');
@@ -645,21 +694,23 @@ try {
     check('turning Claude Code on gives it an Overview row route', !!$('.src-row[data-val="claude"]') && !$('.src-row[data-val="codex"]'));
     await tab('claude');
     check('the agent detail has no switch of its own: Settings is the one place', !$('[data-act="agents-on"]'));
+    $('[data-disclosure="agent:claude:limits"] summary').click(); await wait(80);
     const claude = $('#h-ag-claude').closest('section').innerText;
     check('the agent detail avoids a duplicate title row and keeps its estimate mark', !$('.ag-title') && getComputedStyle($('#h-ag-claude')).position === 'absolute' && !!$('.ag-meta .badge'));
     check("Claude's limits are Anthropic's own report: percent used, no offer and no extra switch", (claude.match(/% used/g) || []).length >= 2 && /reported by Claude/.test(claude) && !/real limits/i.test(claude));
-    check('its costs are marked as estimates and its models listed', /≈\\$/.test(claude) && /estimate/i.test(claude) && $$('.ag-models').length === 1 && /claude-opus-5-5/.test(claude));
+    check('its costs are marked as estimates and its models listed', /≈\\$/.test(claude) && /estimate/i.test(claude) && $$('.ag-sec .ag-models').length === 1 && /claude-opus-5-5/.test(claude));
     await openSettings();
     await setSource('codexUsage', true);
     await click('[data-act="back"]');
     await tab('codex');
+    $('[data-disclosure="agent:codex:limits"] summary').click(); await wait(80);
     const codex = $('#h-ag-codex').closest('section').innerText;
     check("Codex's limits are reported by Codex, with a percent", (codex.match(/% used/g) || []).length >= 2 && /reported by Codex/.test(codex) && /gpt-6.1-sol/.test(codex) && /≈\\$/.test(codex));
     await nav('overview');
     const everything = $('#h-all') && $('#h-all').closest('section');
     check('the Overview has one line for each agent that is on', enabled('claude', 'codex').every((a) => !!$('.src-row[data-val="' + a.id + '"]')) && $$('.src-row').length === enabled('claude', 'codex').length);
-    check('the total is the harness spend, one line each, with provider accounts kept out', !!everything && /Everything/.test(everything.innerText) && $$('.srcs li').length === enabled('claude', 'codex').length && /Claude Code/.test(everything.innerText) && /Codex/.test(everything.innerText) && /not counted twice/.test(everything.innerText));
-    check('the compact header does not repeat the Everything spend', !$('.hd-headline') && !!everything.querySelector('.total-figure .v'));
+    check('the compact header does not repeat the Agent usage spend', !$('.hd-headline') && !!everything.querySelector('.total-figure .v'));
+    check('the estimate total is marked approximate, one line each, with provider accounts kept out', !!everything && /Agent usage/.test(everything.innerText) && /Estimated API prices/.test(everything.innerText) && /^≈\\$/.test(everything.querySelector('.total-figure .v').innerText) && $$('.srcs li').length === enabled('claude', 'codex').length && /Claude Code/.test(everything.innerText) && /Codex/.test(everything.innerText));
     $('.src-row[data-val="claude"]').click(); await wait(300);
     check('an agent line on Overview opens its detail page', $('#tabpanel').dataset.page === 'claude');
     await openSettings();
@@ -704,6 +755,42 @@ try {
     await tab('balance');
     check('switching an account back on brings its balance back to Balance', !!$('.lbal[data-val="openrouter"]'));
   `))
+  report(drive('dark,deepseek', `
+    check('T03 all agents off leaves no total, amount or agent row', !$('#h-all') && !$('.total-figure') && !$('.src-row'));
+  `));
+  // Zero and partially unpriced values remain distinct in the visible Overview amount.
+  report(drive('dark,agents-zero', `
+    const codex = $('.src-row[data-val="codex"]');
+    check('zero use remains a visible $0.00 amount', !!codex && codex.querySelector('.d').innerText === '$0.00');
+  `));
+  report(drive('dark,antigravity', `
+    check('T03 tokens-only total shows tokens instead of zero dollars', /tokens/.test($('.total-figure .v').innerText) && !/\\$/.test($('.total-figure .v').innerText));
+    $('.calc summary').click();
+    check('T03 tokens-only calculation excludes provider account spend', /Provider account spend is excluded/.test($('#total-note-detail').innerText));
+  `));
+  report(drive('dark,claude', `
+    check('T03 one enabled agent has one compact amount row', $$('.src-row').length === 1 && !!$('.src-row[data-val="claude"]') && $('.src-row .d').innerText.length > 0);
+  `));
+  report(drive('dark,deepseek,agents', `
+    const total = $('#h-all').closest('section').querySelector('.total-figure');
+    check('T03 mixed estimate and recorded total is visibly approximate', /^≈\\$/.test(total.querySelector('.v').innerText) && /Estimated and recorded costs/.test(total.innerText));
+  `));
+  // T03 focused synthetic overview checks: accessible rows, keyboard-ready disclosure, and all five fixture periods.
+  report(drive('dark,deepseek,agents', `
+    const section = () => $('#h-all').closest('section');
+    const rows = () => $$('.src-row');
+    check('T03 rows announce amount, period, provenance and tokens, with a focusable details disclosure', rows().length === AGENTS.length && rows().every((r) => /today, /.test(r.getAttribute('aria-label')) && /tokens\. Details$/.test(r.getAttribute('aria-label')) && !!r.querySelector('.ag-ic svg') && !!r.querySelector('.d').innerText) && $('.calc summary').tabIndex === 0 && !$('.calc').open);
+    const summary = $('.calc summary'); summary.focus(); summary.click();
+    check('T03 calculation disclosure opens with estimate, provider exclusion and UTC details', $('.calc').open && /API list prices/.test($('#total-note-detail').innerText) && /not counted twice/.test($('#total-note-detail').innerText) && /Days follow UTC/.test($('#total-note-detail').innerText));
+    const num = (t) => { const m = String(t).match(/[$¥]([0-9][0-9,]*(?:\\.[0-9]+)?)/); return m ? +m[1].replace(/,/g, '') : 0; };
+    const sumMatchesRows = () => Math.abs(rows().reduce((n, r) => n + num(r.querySelector('.d').innerText), 0) - num(section().querySelector('.total-figure .v').innerText)) < 0.05 + rows().length * 0.01;
+    const periods = [['today', 'today'], ['7d', 'last 7 days'], ['30d', 'last 30 days'], ['month', 'this month'], ['all', 'all time']];
+    for (const [id, spoken] of periods) {
+      await click('[data-act="period"][data-val="' + id + '"]');
+      check('T03 period ' + id + ' matches its visible agent amounts', $('[data-act="period"][data-val="' + id + '"]').getAttribute('aria-checked') === 'true' && rows().every((r) => r.getAttribute('aria-label').includes(spoken)) && sumMatchesRows());
+    }
+    check('T03 period choices remain available by keyboard and there is no account row', $$('.pbar [role="radio"]').length === 5 && !$('.src-row[data-val="openrouter"]') && !$('.src-row[data-val="deepseek"]'));
+  `));
   // The period: Today, 7D, 30D and All feed every source's figure and the total, and each details page has them all.
   report(drive('dark,agents,deepseek', `
     const radios = () => $$('.pbar [role="radio"]');
@@ -711,25 +798,26 @@ try {
     const num = (t) => { const m = String(t).match(/[$¥]([0-9][0-9,]*(?:\\.[0-9]+)?)/); return m ? +m[1].replace(/,/g, '') : 0; };
     const lines = () => $$('.srcs li').map((li) => num(li.querySelector('.d').innerText));
     const total = () => num($('#h-all').closest('section').querySelector('.total-figure .v').innerText);
+    const sumMatchesRows = () => Math.abs(lines().reduce((a, b) => a + b, 0) - total()) < 0.05 + lines().length * 0.01;
     // The one retained numeric spot-check in this drive: Today total = sum of lines. Its unit twin is
     // agent-insights.test.ts 'daily rows are sparse, ordered and add up to the all-retained totals'
     // (and 'the five ranges include today and stop exactly at their boundaries' for the period windows);
     // the 7D/month sums and the 2,810 figure that used to be re-derived here are dropped on that proof.
-    check('today: the harness total is the sum of its lines (spot-check, twin in agent-insights.test.ts)', Math.abs(lines().reduce((a, b) => a + b, 0) - total()) < 0.05 + lines().length * 0.01);
-    check('the Everything card has one period figure, not a separate fixed month', $$('.total-figure').length === 1 && $$('.total-figure .label').length === 1 && !/December/.test($('#h-all').closest('section').innerText));
+    check('today: the harness total is the sum of its lines (spot-check, twin in agent-insights.test.ts)', sumMatchesRows());
+    check('Agent usage has one prominent figure and no repeated period label', $$('.total-figure').length === 1 && !$$('.total-figure .label').length && !/December/.test($('#h-all').closest('section').innerText));
     const today = total();
     await click('[data-act="period"][data-val="7d"]');
-    check('7D: the control, the labels and every line follow', radios()[1].getAttribute('aria-checked') === 'true' && /7 days/.test($('.total-figure').innerText) && /7 days/.test($('.src-head').innerText) && $$('.src-row').every((r) => /last 7 days/.test(r.getAttribute('aria-label'))));
-    check('7D: the total grew with the longer period', total() > today);
+    check('7D: the shared control and every agent row follow', radios()[1].getAttribute('aria-checked') === 'true' && /today and 6 days before/.test($('.total-figure').innerText) && $$('.src-row').every((r) => /last 7 days/.test(r.getAttribute('aria-label'))));
+    check('7D: the total grew with the longer period and matches the fixture rows', total() > today && sumMatchesRows());
     await click('[data-act="period"][data-val="30d"]');
     check('30D: Claude Code shows a 30-day dollar figure, one line per harness in AGENTS', /\\$[\\d.,]+/.test($('.src-row[data-val="claude"]').innerText) && $$('.srcs li').length === AGENTS.length);
-    check('30D: the shared heading and source labels identify the selected period', /30 days/i.test($('.src-head').innerText) && $$('.src-row').every((x) => /30 days/i.test(x.getAttribute('aria-label'))));
+    check('30D: every accessible agent row identifies the selected period and sums to the fixture total', $$('.src-row').every((x) => /last 30 days/i.test(x.getAttribute('aria-label'))) && sumMatchesRows());
     const d30 = total();
     await click('[data-act="period"][data-val="month"]');
-    check('This month is a period of its own, and every figure follows it', radios()[3].getAttribute('aria-checked') === 'true' && /This month/.test($('.total-figure').innerText) && $$('.src-row').every((x) => /this month/.test(x.getAttribute('aria-label'))));
     check('choosing This month leaves no fixed December figure behind', !/December/.test($('#h-all').closest('section').innerText));
+    check('This month is a period of its own, and every figure follows it', radios()[3].getAttribute('aria-checked') === 'true' && /so far, UTC month/.test($('.total-figure').innerText) && $$('.src-row').every((x) => /this month/.test(x.getAttribute('aria-label'))) && sumMatchesRows());
     await click('[data-act="period"][data-val="all"]');
-    check('All: from the day each agent keeps', total() >= d30);
+    check('All: from the day each agent keeps and matches the fixture rows', total() >= d30 && sumMatchesRows());
     check('All: the harness total names no provider account', !/OpenRouter/.test($('#h-all').closest('section').innerText));
     await tab('openrouter');
     check("All: OpenRouter's own detail page keeps its lower-bound mark", /≥/.test($('#tabpanel').innerText));
@@ -751,18 +839,19 @@ try {
     const tabIds = $$('.src-row').map((t) => t.dataset.val).sort().join();
     // The AGENTS table asserted once against the rendered DOM: tab ids/order exactly as derived, and the
     // Overview lines are exactly the table's agents (id:name pairs as sets — line order is by spend).
-    check('AGENTS table matches Overview rows (ids and names), without tabs', tabIds === AGENTS.map((a) => a.id).sort().join() && !$('[role="tablist"]') && $$('.src-row').length === AGENTS.length && $$('.src-row').map((r) => r.dataset.val + ':' + r.querySelector('.n').textContent.trim()).sort().join('|') === AGENTS.map((a) => a.id + ':' + a.name).sort().join('|'));
+    check('AGENTS table matches Overview rows (ids and names), without tabs', tabIds === AGENTS.map((a) => a.id).sort().join() && !$('[role="tablist"]') && $$('.src-row').length === AGENTS.length && $$('.src-row').map((r) => r.dataset.val + ':' + r.querySelector('.n').textContent.trim()).sort().join('|') === AGENTS.map((a) => a.id + ':' + a.name).sort().join('|') && !$('.src-head') && !$('.src-row .t') && !$('.src-row .m'));
     const everything = $('#h-all').closest('section');
-    check('the Everything total names no provider account', !!everything && !/OpenRouter/.test(everything.innerText) && !/DeepSeek/.test(everything.innerText));
-    check('the note says provider account spend is not added, so nothing is counted twice', /not counted twice/.test(everything.innerText));
-    await click('[data-act="total-note"]');
-    check('the calculation explanation expands with the full caveat', /deliberately not added/.test($('#total-note-detail').innerText) && $('[data-act="total-note"]').getAttribute('aria-expanded') === 'true');
+    check('Antigravity shows its token count and unit while unpriced use stays separate from zero dollars', /\d[\d.,]*[KMB]? tokens/.test($('.src-row[data-val="antigravity"]').innerText) && /tokens only, no public price/.test($('.src-row[data-val="antigravity"]').getAttribute('aria-label')) && !/\$0\.00/.test($('.src-row[data-val="antigravity"]').innerText));
+    check('the Agent usage total names no provider account', !!everything && !/OpenRouter/.test(everything.innerText) && !/DeepSeek/.test(everything.innerText));
     const omp = [...$$('.srcs li')].find((li) => /OMP/.test(li.innerText)).innerText;
     check('OMP counts everything it spent, including what went through the two accounts', /\\$[\\d.,]+/.test(omp));
     const pi = $('.src-row[data-val="pi"]').innerText + ' ' + $('.src-row[data-val="pi"]').getAttribute('aria-label');
     check('Pi is a separate recorded harness, not marked as an API-price estimate', /\\$[\\d.,]+/.test(pi) && !/≈/.test(pi) && /recorded/.test(pi));
     await tab('opencode');
+    $('[data-disclosure="agent:opencode:limits"] summary').click(); await wait(80);
     check('the OpenCode tab shows its Go meters, with nothing to paste or disconnect', /% used/.test(txt()) && !$('input[type="password"]') && !/Disconnect|API key/.test(txt()));
+    const go = $('[data-disclosure="agent:opencode:limits"]').innerText;
+    check('OpenCode shows all fixture percentages and reset windows after expansion', ['18% used', '46% used', '31% used', 'Monthly'].every((v) => go.includes(v)) && (go.match(/resets in/g) || []).length === 3);
     await openSettings();
     check('Settings has a switch for every reported-cost harness', AGENTS.filter((a) => a.kind === 'reported').every((a) => !!$('[data-set="' + a.usageSetting + '"]')));
   `))
@@ -810,14 +899,26 @@ try {
     await tab('balance');
     const planSec = $('#h-left-plans').closest('section'), balSec = $('#h-left-bals').closest('section');
     check('Balance is its own detail page, with Plans and Balances kept apart', !!planSec && !!balSec && planSec !== balSec && /reported limits and resets/.test(planSec.innerText) && /each account on its own/.test(balSec.innerText));
+    const disclosure = $('[data-fk="plan-limits"]');
+    check('Plan limits start collapsed with a count and no visible reset countdowns', !!disclosure && disclosure.getAttribute('aria-expanded') === 'false' && disclosure.querySelector('.count').textContent === '3' && $('#plan-limits-body').hidden);
+    disclosure.focus(); await click('[data-fk="plan-limits"]');
+    check('expanding shows reported remaining percentages and exact reset details', $('[data-fk="plan-limits"]').getAttribute('aria-expanded') === 'true' && /59% left/.test($('#plan-limits-body').innerText) && /resets in/.test($('#plan-limits-body').innerText));
+    await refreshAndWait();
+    check('open Plan limits and its keyboard focus survive refresh', $('[data-fk="plan-limits"]').getAttribute('aria-expanded') === 'true' && document.activeElement === $('[data-fk="plan-limits"]'));
+    await click('[data-fk="plan-limits"]');
+    check('collapsing hides routine countdowns', $('[data-fk="plan-limits"]').getAttribute('aria-expanded') === 'false' && $('#plan-limits-body').hidden);
     // Percent-left rendering fact for every limits agent, plus the one retained spot-check: 59% left is
     // Claude's 5-hour window inverted (100 - used) by the panel, which no unit test covers — the used
     // percents themselves are proven in claude-limits/agents/opencode-go tests cited at the Views list.
-    check('reported windows show percent left, never used, and when they reset', (planSec.innerText.match(/% left/g) || []).length >= AGENTS.filter((a) => a.limits).length && /59% left/.test(planSec.innerText) && /resets in/.test(planSec.innerText) && !/% used/.test(planSec.innerText));
+    await click('[data-fk="plan-limits"]');
+    check('reported windows show percent left, never used, and when they reset', ($('#plan-limits-body').innerText.match(/% left/g) || []).length >= AGENTS.filter((a) => a.limits).length && /59% left/.test($('#plan-limits-body').innerText) && /resets in/.test($('#plan-limits-body').innerText) && !/% used/.test($('#plan-limits-body').innerText));
     check('balances are listed one by one, without a combined total', /\\$33\\.34/.test(balSec.innerText) && /\\$12\\.50/.test(balSec.innerText) && !/total/i.test(balSec.innerText) && !$('.total-figure'));
     check('every plan and balance opens its source details page', !!$('.lbal[data-val="openrouter"]') && !!$('.lhead[data-val="claude"]') && !!$('[data-val="deepseek"].lbal'));
     await click('.lbal[data-val="openrouter"]'); await wait(300);
     check('a Balance row opens the named OpenRouter detail page', /Token mix/.test(txt()) && $('#tabpanel').dataset.page === 'openrouter' && $('#page-title').innerText === 'OpenRouter');
+    await tab('balance');
+    await click('.lbal[data-val="deepseek"][data-fk="balance:deepseek:USD"]');
+    check('a DeepSeek currency row opens DeepSeek details, under Balance', /Can make calls/.test(txt()) && /Balance and spend/.test(txt()) && $('#tabpanel').dataset.page === 'deepseek');
     await tab('balance');
     await window.orca.plugin.request('settings.set', { claudeUsage: false });
     window.orca.emit('settings.changed', { at: Date.now() });
@@ -875,17 +976,83 @@ try {
     await click('[data-act="period"][data-val="7d"]'); await wait(250);
     check('choosing 7D relabels both the trend and the models, never claiming 30 days', tag(/Models/) === '7 days' && /7 days/.test(tag(/Spend per/)) && !/30 days/.test(tag(/Models/) + tag(/Spend per/)));
     check('the 7D trend has one zero-fillable bar per day', sec().querySelectorAll('.ds-bars i').length === 7);
+    await click('[data-act="period"][data-val="30d"]'); await wait(250);
+    check('choosing 30D relabels the trend and model breakdown', tag(/Models/) === '30 days' && /30 days/.test(tag(/Spend per/)));
+    await click('[data-act="period"][data-val="month"]'); await wait(250);
+    check('choosing This month relabels the trend and model breakdown', tag(/Models/) === 'This month' && /This month/.test(tag(/Spend per/)));
     await click('[data-act="period"][data-val="all"]'); await wait(250);
     check('All time names where retained history begins', /All time/.test(tag(/Spend per/)) && /History begins/.test(sec().innerText));
     await tab('overview');
     check('the detail period is the same choice as Overview', $('.pbar [data-act="period"][data-val="all"]').getAttribute('aria-checked') === 'true');
   `))
-  // Leftover balances keep each currency separate, with unique focusable rows and accessible names.
+  // Agent detail disclosures: keyboard-native summaries, no empty sections, and open state survives refresh.
+  for (const a of AGENTS) {
+    report(drive(`dark,${a.id},tab=${a.id}`, `
+    await wait(INITIAL_SETTLE);
+    const sec = () => $('#h-ag-${a.id}').closest('section');
+    const calc = () => $('[data-disclosure="agent:${a.id}:calculation"]');
+    check('${a.name} calculation notes are available in a collapsed native disclosure', !!calc() && !calc().open && calc().querySelector('summary').tagName === 'SUMMARY' && calc().querySelector('summary').tabIndex === 0);
+    check('${a.name} has no empty model disclosure', ![...sec().querySelectorAll('details')].some((d) => /^Models$/.test(d.querySelector('summary')?.innerText.trim() || '')));
+    ${a.limits ? `check('${a.name} plan limits are on demand', !!$('[data-disclosure="agent:${a.id}:limits"]') && !$('[data-disclosure="agent:${a.id}:limits"]').open);` : `check('${a.name} has no invented plan limit section', !$('[data-disclosure="agent:${a.id}:limits"]'));`}
+    const limits = $('[data-disclosure="agent:${a.id}:limits"]');
+    if (limits) { limits.querySelector('summary').click(); await wait(100); check('${a.name} limit details retain their reset information', /resets in/.test(limits.innerText)${a.id === 'claude' ? ` && /reported/.test(limits.innerText) && /≈\\$/.test(limits.innerText)` : ''}${a.id === 'opencode' ? ` && /Monthly/.test(limits.innerText)` : ''}); }
+    const token = $('[data-disclosure="agent:${a.id}:tokens"]');
+    check('${a.name} exposes token breakdown only with token rows', !token || (!!token.querySelector('.ag-models li') && !token.open));
+    if (token) { token.querySelector('summary').click(); await wait(100); check('${a.name} token breakdown opens on demand', token.open); }
+    calc().querySelector('summary').click(); await wait(100);
+    check('${a.name} explains its local calculation and privacy', calc().open && /never message text/.test(calc().innerText)${a.id === 'antigravity' ? ` && /no public price/.test(calc().innerText)` : ''});
+    window.orca.emit('agents.changed', {}); await wait(1800);
+    check('${a.name} keeps open disclosures through a refreshed render', !!calc() && calc().open && (!token || $('[data-disclosure="agent:${a.id}:tokens"]').open) && (!limits || $('[data-disclosure="agent:${a.id}:limits"]').open));
+  `))
+  }
+  // Current balances use one compact, focusable row per connected visible account/currency.
+  report(drive('dark,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    const row = $('.lbal[data-val="openrouter"]');
+    check('OpenRouter alone has one compact clickable row with amount and currency: ' + JSON.stringify({ count: $$('.lbal').length, text: row && row.innerText, height: row && row.offsetHeight }), $$('.lbal').length === 1 && !!row && /\\$[\\d,]+\\.\\d{2}/.test(row.innerText) && /USD/.test(row.innerText) && row.offsetHeight <= 48);
+    row.focus();
+    check('OpenRouter row is keyboard-focusable with a visible focus outline', document.activeElement === row && row.tagName === 'BUTTON' && row.type === 'button' && row.dataset.fk === 'balance:openrouter' && getComputedStyle(row).outlineStyle !== 'none');
+    const before = row.innerText;
+    await tab('overview');
+    await click('[data-act="period"][data-val="all"]');
+    await tab('balance');
+    check('changing Today to All leaves the available balance unchanged', $('.lbal[data-val="openrouter"]').innerText === before);
+  `))
+  report(drive('light,ds-only,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('DeepSeek alone has one row and no OpenRouter placeholder', $$('.lbal').length === 1 && !!$('.lbal[data-val="deepseek"]') && !$('.lbal[data-val="openrouter"]'));
+    check('light theme keeps the balance row readable', getComputedStyle($('.lbal .lstate')).color !== '');
+  `))
   report(drive('dark,deepseek,ds-both,tab=balance', `
     await wait(INITIAL_SETTLE);
     const rows = $$('.lbal[data-val="deepseek"]');
     check('multi-currency DeepSeek balances are two separate rows with currency in their names', rows.length === 2 && /USD/.test(rows[0].getAttribute('aria-label')) && /CNY/.test(rows[1].getAttribute('aria-label')));
     check('each row has its own focus key', new Set(rows.map((r) => r.dataset.fk)).size === 2 && rows.every((r) => r.tagName === 'BUTTON' && r.tabIndex === 0));
+    check('each amount stays paired with its own currency and provider: ' + JSON.stringify(rows.map((r) => r.innerText)), rows[0].innerText.includes('$12.50') && rows[0].innerText.includes('USD') && rows[1].innerText.includes('¥80.00') && rows[1].innerText.includes('CNY'));
+  `))
+  report(drive('dark,zero,ds-zero,deepseek,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('a real zero is rendered as zero for both providers, not as unknown: ' + JSON.stringify($$('.lbal').map((r) => r.innerText)), $('.lbal[data-val="openrouter"]').innerText.includes('$0.00') && $('.lbal[data-val="deepseek"]').innerText.includes('$0.00') && !($('.lbal[data-val="openrouter"]').innerText + $('.lbal[data-val="deepseek"]').innerText).includes('—'));
+  `))
+  report(drive('dark,long,ds-long,deepseek,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('long balances retain full precision and remain inside the compact rows: ' + JSON.stringify($$('.lbal').map((r) => ({ text: r.innerText, w: r.scrollWidth, cw: r.clientWidth }))), $('.lbal[data-val="openrouter"]').innerText.includes('$123,456,789.01') && $('.lbal[data-val="deepseek"]').innerText.includes('$9,876,543.21') && [...$$('.lbal')].every((r) => r.scrollWidth <= r.clientWidth + 1));
+  `))
+  report(drive('dark,stale,ds-stale,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('cached provider balances remain visible with an offline mark and observation time: ' + JSON.stringify($$('.lbal').map((r) => r.innerText)), $$('.lbal').every((r) => r.innerText.includes('Offline · read ') && r.innerText.includes(',')));
+  `))
+  report(drive('dark,revoked,ds-rejected,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('rejected keys are distinct from unknown balance values: ' + JSON.stringify($$('.lbal').map((r) => r.innerText)), $('.lbal[data-val="openrouter"]').innerText.includes('Key rejected') && $('.lbal[data-val="deepseek"]').innerText.includes('Key rejected') && $('.lbal[data-val="openrouter"]').innerText.includes('—') && $('.lbal[data-val="deepseek"]').innerText.includes('$12.50'));
+  `))
+  report(drive('dark,offline,ds-error,tab=balance', `
+    await wait(INITIAL_SETTLE);
+    check('failed first reads show unknown values without inventing a zero', $$('.lbal').length === 2 && $$('.lbal').every((r) => /Could not read/.test(r.innerText) && /—/.test(r.innerText) && !/\$0\.00/.test(r.innerText)));
+  `))
+  report(drive('dark,row-loading,deepseek,tab=balance', `
+    await wait(150);
+    check('loading provider reads have an explicit loading state and unknown amount: ' + JSON.stringify($$('.lbal').map((r) => r.innerText)), $$('.lbal').length === 2 && $$('.lbal').every((r) => /Loading|Reading/.test(r.innerText) && /—/.test(r.innerText)));
   `))
   report(drive('dark,setup,omp,tab=balance', `
     await wait(INITIAL_SETTLE);
@@ -902,7 +1069,7 @@ section('Widths')
     const f = join(tmp, `width-${w}-${hash.replace(/\W+/g, '-')}${prefs ? '-prefs' : ''}.html`)
     const panelFile = prefs ? seeded(prefs) : panelPath
     writeFileSync(f, `<!doctype html><html><body style="margin:0"><iframe id="f" style="width:${w}px;height:1400px;border:0" src="${pathToFileURL(panelFile).href}#${hash}"></iframe>
-      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1; }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; const names = [...d.querySelectorAll('.srcs .n')]; const clipped = names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent); const vals = [...d.querySelectorAll('.srcs .d')].map((el) => el.getBoundingClientRect().right); const numClipped = [...d.querySelectorAll('.srcs .d')].filter((el) => el.scrollWidth > el.clientWidth + 1).length; const shares = [...d.querySelectorAll('.srcs .m')].filter((el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0).length; document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two, clipped, nameCount: names.length, valCount: vals.length, valSpread: vals.length ? Math.max(...vals) - Math.min(...vals) : null, numClipped, shares, leftPlans: d.querySelectorAll('.lplan').length, leftBals: d.querySelectorAll('.lbal').length, horizontalOverflow: d.documentElement.scrollWidth > ${w} || d.body.scrollWidth > ${w}, tabs: d.querySelectorAll('[role=tab], [role=tablist]').length, headerHeadline: !!d.querySelector('.fb-head .hd-headline'), page: d.querySelector('#tabpanel')?.dataset.page }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
+      <script>setTimeout(() => { try { const d = document.getElementById('f').contentDocument; const over = [...d.querySelectorAll('#app *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > ${w} + 1; }).map((el) => el.className || el.tagName).slice(0, 5); const two = getComputedStyle(d.querySelector('.acards') || d.body).gridTemplateColumns.split(' ').length; const names = [...d.querySelectorAll('.srcs .n')]; const clipped = names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent); const vals = [...d.querySelectorAll('.srcs .d')].map((el) => el.getBoundingClientRect().right); const numClipped = [...d.querySelectorAll('.srcs .d')].filter((el) => el.scrollWidth > el.clientWidth + 1).length; const rowHeights = [...d.querySelectorAll('.src-row')].map((el) => el.getBoundingClientRect().height); const balRows = [...d.querySelectorAll('.lbal')].map((r) => ({ height: r.offsetHeight, clipped: r.scrollWidth > r.clientWidth + 1 })); const detailSummaries = [...d.querySelectorAll('#tabpanel details.ag-disclosure > summary')].map((el) => ({ height: el.getBoundingClientRect().height, right: el.getBoundingClientRect().right })); const agentDetail = !!d.querySelector('#tabpanel [id^="h-ag-"]'); document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ over, two, clipped, nameCount: names.length, valCount: vals.length, valSpread: vals.length ? Math.max(...vals) - Math.min(...vals) : null, numClipped, agentDetail, detailSummaries, rowHeights, balRows, planToggle: !!d.querySelector('[data-fk="plan-limits"]'), leftPlans: d.querySelectorAll('.lplan').length, visiblePlans: [...d.querySelectorAll('.lplan')].filter((el) => el.getClientRects().length > 0).length, leftBals: d.querySelectorAll('.lbal').length, horizontalOverflow: d.documentElement.scrollWidth > ${w} || d.body.scrollWidth > ${w}, tabs: d.querySelectorAll('[role=tab], [role=tablist]').length, headerHeadline: !!d.querySelector('.fb-head .hd-headline'), page: d.querySelector('#tabpanel')?.dataset.page }) + '</pre>'); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<pre id="__w">' + JSON.stringify({ error: e.message }) + '</pre>'); } }, 3000);</script></body></html>`)
     // Same one Chrome runner as dump()/drive() (budget 8000 preserved, file-access flag for the iframe);
     // the marker is the wrapper iframe, so the empty-DOM guard applies here too (it lacked one before).
     let dom
@@ -940,9 +1107,9 @@ section('Widths')
       problems.length ? fail(`${w}px ${page} navigation: ${problems.join('; ')}`) : pass(`${w}px ${page} rendered: no horizontal overflow, no tab strip, no repeated header spend`)
     }
   }
-  for (const w of [220, 260, 320, 480]) {
-    if (!wanted(`Widths ${w}px dark,deepseek,agents`)) continue
-    const res = frame(w, 'dark,deepseek,agents', { period: 'all' })
+  for (const [w, theme] of [[220, 'dark'], [260, 'dark'], [320, 'dark'], [320, 'light'], [480, 'dark']]) {
+    if (!wanted(`Widths ${w}px ${theme},deepseek,agents`)) continue
+    const res = frame(w, `${theme},deepseek,agents`, { period: 'all' })
     // Per-property problems, naming the failing property (counts derive from AGENTS: every agent enabled).
     const problems = [
       res.error ? `frame error: ${res.error}` : null,
@@ -951,22 +1118,22 @@ section('Widths')
       !res.error && res.valCount !== AGENTS.length ? `values ${res.valCount} != ${AGENTS.length} agents` : null,
       !res.error && (res.valSpread == null || res.valSpread >= 1.5) ? `value right-edge spread ${res.valSpread}px >= 1.5px` : null,
       !res.error && res.numClipped !== 0 ? `${res.numClipped} values clipped` : null,
-      !res.error && res.shares !== AGENTS.length ? `shares ${res.shares} != ${AGENTS.length} agents` : null,
+      !res.error && res.rowHeights.some((h) => h >= 44) ? `row taller than 44px: ${res.rowHeights.join(', ')}` : null,
       !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
     ].filter(Boolean)
-    problems.length ? fail(`${w}px Everything row: ${problems.join('; ')}`) : pass(`${w}px: Everything values share one edge with thousands and cents, names and Share stay readable`)
+    problems.length ? fail(`${w}px ${theme} Agent usage row: ${problems.join('; ')}`) : pass(`${w}px ${theme}: all agent names and amounts fit on compact rows with aligned amounts`)
   }
   for (const w of [220, 260, 320]) {
     if (wanted(`Widths ${w}px dark,deepseek,agents,tab=balance`)) {
       const res = frame(w, 'dark,deepseek,agents,tab=balance')
-      const limitsPlans = AGENTS.filter((a) => a.limits).length
       const problems = [
         res.error ? `frame error: ${res.error}` : null,
-        !res.error && res.leftPlans !== limitsPlans ? `plans ${res.leftPlans} != ${limitsPlans} limits agents` : null,
+        !res.error && !res.planToggle ? 'Plan limits disclosure missing' : null,
+        !res.error && res.visiblePlans !== 0 ? `visible plans ${res.visiblePlans} != 0` : null,
         !res.error && res.leftBals !== ACCOUNT_IDS.length ? `balances ${res.leftBals} != ${ACCOUNT_IDS.length} accounts` : null,
         !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
       ].filter(Boolean)
-      problems.length ? fail(`${w}px Balance layout: ${problems.join('; ')}`) : pass(`${w}px: Plans and Balances fit with one plan per limits agent and one balance per account`)
+      problems.length ? fail(`${w}px Balance layout: ${problems.join('; ')}`) : pass(`${w}px: collapsed Plan limits and Balances fit with no visible countdown rows`)
     }
     if (wanted(`Widths ${w}px dark,pi`)) {
       const pi = frame(w, 'dark,pi')
@@ -976,8 +1143,37 @@ section('Widths')
         !pi.error && pi.clipped.length ? `clipped names: ${pi.clipped.join(', ')}` : null,
         !pi.error && pi.over.length ? `wider than the panel: ${pi.over.join(', ')}` : null,
       ].filter(Boolean)
-      problems.length ? fail(`${w}px Pi layout: ${problems.join('; ')}`) : pass(`${w}px: Pi's card and Everything row fit`)
+      problems.length ? fail(`${w}px Pi layout: ${problems.join('; ')}`) : pass(`${w}px: Pi's card and Agent usage row fit`)
     }
+  }
+  for (const [w, theme] of [[320, 'dark'], [400, 'dark'], [320, 'light'], [400, 'light']]) {
+    const hash = `${theme},antigravity,tab=antigravity`
+    if (!wanted(`Agent detail ${w}px ${theme}`)) continue
+    const res = frame(w, hash)
+    const problems = [
+      res.error ? `frame error: ${res.error}` : null,
+      !res.error && !res.agentDetail ? 'agent detail was not rendered' : null,
+      !res.error && res.detailSummaries.length < 2 ? `only ${res.detailSummaries.length} actionable disclosure rows` : null,
+      !res.error && res.detailSummaries.some((x) => x.height < 38 || x.right > w + 1) ? 'a disclosure row is too small or extends past the panel' : null,
+      !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
+    ].filter(Boolean)
+    problems.length ? fail(`${w}px ${theme} Antigravity detail: ${problems.join('; ')}`) : pass(`${w}px ${theme}: Antigravity detail fits with ${res.detailSummaries.length} 40px disclosure rows`)
+  }
+  for (const [theme, hash] of [['dark', 'dark,deepseek,long,ds-long,ds-both,tab=balance'], ['light', 'light,deepseek,long,ds-long,ds-both,tab=balance']]) {
+    if (!wanted(`Widths 320px ${theme} balance rows`)) continue
+    const res = frame(320, hash)
+    const problems = [
+      res.error ? `frame error: ${res.error}` : null,
+      !res.error && res.leftBals !== 3 ? `rows ${res.leftBals} != 3 provider/currency rows` : null,
+      !res.error && res.balRows.some((r) => r.height > 48 || r.clipped) ? `row geometry: ${JSON.stringify(res.balRows)}` : null,
+      !res.error && res.over.length ? `wider than the panel: ${res.over.join(', ')}` : null,
+    ].filter(Boolean)
+    problems.length ? fail(`320px ${theme} balances: ${problems.join('; ')}`) : pass(`320px ${theme} balances render three compact rows without clipping: ${JSON.stringify(res.balRows)}`)
+  }
+  if (wanted('Widths 320px long provider balance rows')) {
+    const res = frame(320, 'dark,long,ds-long,deepseek,tab=balance')
+    const problems = [res.error ? `frame error: ${res.error}` : null, !res.error && res.leftBals !== 2 ? `rows ${res.leftBals} != 2` : null, !res.error && res.balRows.some((r) => r.clipped || r.height > 48) ? `row rendering: ${JSON.stringify(res.balRows)}` : null, !res.error && res.over.length ? `wider than 320px: ${res.over.join(', ')}` : null].filter(Boolean)
+    problems.length ? fail(`320px long provider balance rows: ${problems.join('; ')}`) : pass(`320px: ${res.leftBals} long provider rows fit; row heights ${res.balRows.map((r) => r.height).join(', ')}px; no clipping or overflow`)
   }
 }
 // ---- 6. listing images meet Orca's limits ----
