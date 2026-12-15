@@ -119,7 +119,7 @@ section('Views')
 // totals'. Retained on purpose: account/budget/key figures (they are the scene's own settings and provider
 // fixtures, rendered verbatim).
 const views = [
-  ['Overview balances: both accounts alone show an honest empty state', 'dark,deepseek', ['OpenRouter, DeepSeek', 'Overview', 'Balances', 'Every coding harness is switched off', '$33.34', '$12.50']],
+  ['Overview balances: both accounts alone show an honest empty state', 'dark,deepseek', ['OpenRouter', 'DeepSeek', 'Overview', 'Balances', 'Every coding harness is switched off', '$33.34', '$12.50']],
   ['Overview balances, light', 'light,deepseek', ['Overview', 'Balances', 'Every coding harness is switched off']],
   ['Overview balances: OpenRouter alone', 'dark', ['Overview', 'Balances', 'Every coding harness is switched off']],
   ['Overview balances: DeepSeek alone', 'dark,ds-only', ['Overview', 'Balances', 'Every coding harness is switched off']],
@@ -339,18 +339,18 @@ try {
     check('the header shows the logo as one image, out of the tab order, then the name', !!$('.fb-head [role="img"][aria-label="fishbone API Usage logo"] svg') && !$('.fb-head [role="img"] [tabindex]') && $('.fb-head h1 > svg[role="img"]').getAttribute('aria-label') === 'fishbone API Usage');
     {
       // The lockup: a 37px logo, the wordmark beside it with the same top, drawn at 37px × (viewBox height / 100) so
-      // the name's baseline lands on the logo's bottom; the refresh and ⋯ buttons on the same row, the accounts under it.
+      // the name's baseline lands on the logo's bottom; the refresh and ⋯ buttons on the same row.
       const logo = $('.hd-logo').getBoundingClientRect(), wm = $('.fb-head h1 > svg').getBoundingClientRect();
       const vb = $('.fb-head h1 > svg').viewBox.baseVal, near = (a, b) => Math.abs(a - b) < 0.5;
       check('the logo is 37px', near(logo.width, 37) && near(logo.height, 37));
       check("the wordmark's top is the logo's top, 10px to its right", near(wm.top, logo.top) && near(wm.left - logo.right, 10));
       check("the wordmark is drawn at the logo's height × viewBox height / 100, so the name sits on the logo's bottom", near(wm.height, 37 * vb.height / 100) && near(wm.width, 37 * vb.width / 100));
       check('the wordmark is not focusable and has no text of its own', $('.fb-head h1 > svg').getAttribute('focusable') === 'false' && !$('.fb-head h1 [tabindex]') && $('.fb-head h1').textContent.trim() === '');
-      check('"fishbone" is faded and the name takes the text colour', getComputedStyle($('.fb-head h1 > svg path')).fill === getComputedStyle($('.hd-ctx')).color && getComputedStyle($('.fb-head h1 > svg path:last-child')).fill === getComputedStyle(document.body).color);
-      const ctl = $('.hd-ctl').getBoundingClientRect(), ctx = $('.hd-ctx').getBoundingClientRect();
-      check('refresh and ⋯ sit at the end of the lockup row, with the accounts line below', ctl.left >= wm.right && ctl.top < logo.bottom && ctx.top >= wm.bottom);
+      check('"fishbone" is faded and the name takes the text colour', getComputedStyle($('.fb-head h1 > svg path')).fill === getComputedStyle($('.pb-l')).color && getComputedStyle($('.fb-head h1 > svg path:last-child')).fill === getComputedStyle(document.body).color);
+      const ctl = $('.hd-ctl').getBoundingClientRect();
+      check('refresh and ⋯ sit at the end of the lockup row', ctl.left >= wm.right && ctl.top < logo.bottom);
     }
-    check('the context line names the connected accounts', $('.hd-ctx').textContent === ['OpenRouter', 'DeepSeek', ...enabled('claude', 'codex').map((a) => a.name)].join(', '));
+    check('the header omits the provider and agent list', !$('.hd-ctx') && !/OpenRouter|DeepSeek|Claude Code|Codex/.test($('.fb-head').innerText));
     check('the header omits duplicate agent spend', !/Harness spend|Loading spend/.test($('.fb-head').textContent) && !$('.hl-spend'));
     const tabs = $$('[role="tablist"] [role="tab"]');
     check('the tablist is Overview, then the switched-on agents; the accounts are not tabs', tabs.map((t) => t.dataset.val).join() === ['overview', ...enabled('claude', 'codex').map((a) => a.id)].join());
@@ -529,8 +529,8 @@ try {
   report(drive('dark,deepseek,agents', `
     await window.orca.plugin.request('settings.set', { showDeepseek: false, claudeUsage: false });
     window.orca.emit('settings.changed', { at: Date.now() });
-    await waitFor(() => !$('[role="tab"][data-val="claude"]') && !/DeepSeek|Claude Code/.test($('.hd-ctx').innerText)); await wait(RELOAD_SETTLE);
-    check('external settings changes hide the account and agent immediately', !$('[role="tab"][data-val="claude"]') && !/DeepSeek|Claude Code/.test($('.hd-ctx').innerText));
+    await waitFor(() => !$('[role="tab"][data-val="claude"]') && !$('.lbal[data-val="deepseek"]') && !$('.src-row[data-val="claude"]')); await wait(RELOAD_SETTLE);
+    check('external settings changes hide the account and agent immediately', !$('[role="tab"][data-val="claude"]') && !$('.lbal[data-val="deepseek"]') && !$('.src-row[data-val="claude"]'));
     await tab('omp');
     check('hidden account names do not appear in agent overlap notes', !/DeepSeek/.test($('#tabpanel').innerText));
   `))
@@ -684,7 +684,7 @@ try {
     check('the switch for DeepSeek stays off and says Saved', !$('[data-set="showDeepseek"]').checked && /Saved/.test($('#set-saved').innerText));
     check('its key stays: Settings still lists the account as connected', /Test connection/.test(txt()) && /Connected/.test(txt()));
     await click('[data-act="back"]');
-    check('DeepSeek is gone: not in the header, not in the harness total', !/DeepSeek/.test($('.hd-ctx').innerText) && !/DeepSeek/.test($('#h-all').closest('section').innerText) && $$('.srcs li').length === AGENTS.length);
+    check('DeepSeek is gone: not in the header, not in the harness total', !/DeepSeek/.test($('.fb-head').innerText) && !/DeepSeek/.test($('#h-all').closest('section').innerText) && $$('.srcs li').length === AGENTS.length);
     check('and nothing else on the panel mentions it', !/DeepSeek/.test($('#tabpanel').innerText));
     await click('[data-act="menu"]'); check('and the ⋯ menu no longer offers to top it up', !/Top up DeepSeek/.test($('.menu').innerText)); await click('[data-act="settings"]'); await waitFor(() => !!$('[data-act="back"]'));
     for (const a of AGENTS.filter((x) => x.kind !== 'priced')) await setSource(a.usageSetting, false);
