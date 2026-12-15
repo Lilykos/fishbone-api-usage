@@ -348,10 +348,10 @@ try {
       check('the wordmark is not focusable and has no text of its own', $('.fb-head h1 > svg').getAttribute('focusable') === 'false' && !$('.fb-head h1 [tabindex]') && $('.fb-head h1').textContent.trim() === '');
       check('"fishbone" is faded and the name takes the text colour', getComputedStyle($('.fb-head h1 > svg path')).fill === getComputedStyle($('.hd-ctx')).color && getComputedStyle($('.fb-head h1 > svg path:last-child')).fill === getComputedStyle(document.body).color);
       const ctl = $('.hd-ctl').getBoundingClientRect(), ctx = $('.hd-ctx').getBoundingClientRect();
-      check('refresh and ⋯ sit at the end of the lockup row, the accounts line and the headline under it', ctl.left >= wm.right && ctl.top < logo.bottom && ctx.top >= wm.bottom && $('.hd-headline').getBoundingClientRect().top >= ctx.bottom);
+      check('refresh and ⋯ sit at the end of the lockup row, with the accounts line below', ctl.left >= wm.right && ctl.top < logo.bottom && ctx.top >= wm.bottom);
     }
     check('the context line names the connected accounts', $('.hd-ctx').textContent === ['OpenRouter', 'DeepSeek', ...enabled('claude', 'codex').map((a) => a.name)].join(', '));
-    check('the headline says what the selected period cost, in one plain sentence with no pill, and no balance', /^Harness spend ≈?\\$[\\d,.]+ today/.test($('.hd-headline').textContent.replace(/\\s+/g, ' ')) && !$('.hl-pill') && !/left/.test($('.hd-headline').textContent));
+    check('the header omits duplicate agent spend', !/Harness spend|Loading spend/.test($('.fb-head').textContent) && !$('.hl-spend'));
     const tabs = $$('[role="tablist"] [role="tab"]');
     check('the tablist is Overview, then the switched-on agents; the accounts are not tabs', tabs.map((t) => t.dataset.val).join() === ['overview', ...enabled('claude', 'codex').map((a) => a.id)].join());
     check('only the selected tab is in the tab order, and the panel is labelled by it', tabs.filter((t) => t.tabIndex === 0).length === 1 && $('[role="tabpanel"]').getAttribute('aria-labelledby') === 'tab-overview');
@@ -600,7 +600,7 @@ try {
     check('it keeps the honest note that DeepSeek only reports its balance', /only reports your balance/.test(txt()));
     check('it is a full view, not a collapsible card', !$('[data-act="toggle"][data-val="ds"]') && $$('.tabpanel > .ucard').length >= 4);
     await tab('overview');
-    check('Overview now has a line per agent and no provider line', $$('.src-row').length >= 1 && !$('.src-row[data-val="openrouter"]') && !$('.src-row[data-val="deepseek"]') && /^Harness spend /.test($('.hd-headline').innerText));
+    check('Overview now has a line per agent and no provider line', $$('.src-row').length >= 1 && !$('.src-row[data-val="openrouter"]') && !$('.src-row[data-val="deepseek"]') && !!$('.total-figure') && !$('.hl-spend'));
     await openSettings();
     check('Settings lists both accounts the same way', $$('.acct-sec').length === Object.keys(ACCOUNT_SWITCHES).length && $$('.acct-sec .badge.ok').length === Object.keys(ACCOUNT_SWITCHES).length && $$('.acct-sec [data-act$="test"]').length === Object.keys(ACCOUNT_SWITCHES).length);
     await click('[data-act="ds-test"]'); await wait(800);
@@ -610,7 +610,7 @@ try {
     await click('[data-act="ds-remove-yes"]'); await waitFor(() => /Not connected/.test(txt()) && !!$('[data-act="ds-add"]'));
     check('then lists it as not connected, offering to connect it again', /Not connected/.test(txt()) && !!$('[data-act="ds-add"]'));
     const style = () => $('[data-set="bannerStyle"]');
-    check('the header is quiet by default: the headline sits in it and there is no banner', !!$('.fb-head .hd-headline') && !$('.banner') && !$('[data-set="bannerColor"]'));
+    check('the default header omits the spend line and banner', !$('.fb-head .hl-spend') && !$('.banner') && !$('[data-set="bannerColor"]'));
     style().value = 'coloured'; style().dispatchEvent(new Event('change', { bubbles: true })); await wait(150);
     check('Banner: Coloured brings the banner and its colour settings', !!$('.banner[aria-label="Spend"]') && !$('.fb-head .hd-headline') && !!$('[data-set="bannerColor"]'));
     check('with the banner the header keeps its lockup: logo and wordmark top-aligned, the controls beside them', (() => { const l = $('.fb-head .hd-logo').getBoundingClientRect(), w = $('.fb-head h1 > svg').getBoundingClientRect(); return Math.abs(l.height - 37) < 0.5 && Math.abs(w.top - l.top) < 0.5 && !!$('.fb-head .hd-row .hd-ctl'); })());
@@ -626,7 +626,7 @@ try {
     check('the banner choice is saved, not just shown', /\\bc-gold\\b/.test(top()) && /\\bvivid\\b/.test(top()));
     check('the banner style is the Orca setting, not a panel preference', (await window.orca.plugin.request('settings.get')).bannerStyle === 'coloured' && !('bannerStyle' in JSON.parse(localStorage.getItem('fishbone-api-usage:prefs') || '{}')));
     style().value = 'quiet'; style().dispatchEvent(new Event('change', { bubbles: true })); await wait(800);
-    check('Banner: Quiet puts the headline back in the header', !$('.banner') && !!$('.fb-head .hd-headline'));
+    check('Quiet removes the banner without repeating spend', !$('.banner') && !/Harness spend/.test($('.fb-head').textContent));
     const budget = $('[data-set="monthlyBudgetUsd"]');
     check('Settings has an optional monthly budget that covers both accounts', !!budget && +budget.value === 0 && /both accounts/.test(budget.closest('.srow').innerText));
     budget.value = '100'; budget.dispatchEvent(new Event('change', { bubbles: true })); await wait(900);
@@ -663,7 +663,7 @@ try {
     const everything = $('#h-all') && $('#h-all').closest('section');
     check('the Overview has one line for each agent that is on', enabled('claude', 'codex').every((a) => !!$('.src-row[data-val="' + a.id + '"]')) && $$('.src-row').length === enabled('claude', 'codex').length);
     check('the total is the harness spend, one line each, with provider accounts kept out', !!everything && $('#h-all').textContent.trim() === 'Agent usage' && $$('.srcs li').length === enabled('claude', 'codex').length && /Claude Code/.test(everything.innerText) && /Codex/.test(everything.innerText) && /not counted twice/.test(everything.innerText));
-    check('the header spends the same total as the Agent usage card', $('.hd-headline b').innerText === everything.querySelector('.total-figure .v').innerText.replace(/\\s+/g, ''));
+    check('the Agent usage total appears only once', !!everything.querySelector('.total-figure .v') && !$('.fb-head').textContent.includes(everything.querySelector('.total-figure .v').innerText));
     $('.src-row[data-val="claude"]').click(); await wait(300);
     check('an agent line on the Overview opens that agent tab', $('[role="tab"][aria-selected="true"]').dataset.val === 'claude');
     await openSettings();
@@ -730,7 +730,7 @@ try {
     const d30 = total();
     await click('[data-act="period"][data-val="month"]');
     check('This month is a period of its own, and every figure follows it', radios()[3].getAttribute('aria-checked') === 'true' && /This month/.test($('.total-figure').innerText) && $$('.src-row').every((x) => /this month/.test(x.getAttribute('aria-label'))));
-    check('choosing This month leaves no fixed December figure behind', !/December/.test($('.hd-headline').innerText) && !/December/.test($('#h-all').closest('section').innerText));
+    check('choosing This month leaves no fixed December figure behind', !/December/.test($('.fb-head').innerText) && !/December/.test($('#h-all').closest('section').innerText));
     await click('[data-act="period"][data-val="all"]');
     check('All: from the day each agent keeps', total() >= d30);
     check('All: the harness total names no provider account', !/OpenRouter/.test($('#h-all').closest('section').innerText));

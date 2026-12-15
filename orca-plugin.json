@@ -125,7 +125,7 @@
       {
         "key": "bannerStyle",
         "title": "Banner",
-        "description": "Show the headline (what everything cost today and this month, and anything that needs you) quietly under the panel's title, or in a coloured banner.",
+        "description": "Show only account alerts under the title or include agent spending in a coloured banner.",
         "type": "string",
         "default": "quiet",
         "enum": [

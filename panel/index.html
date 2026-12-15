@@ -462,10 +462,8 @@ html:not(.light) .kav { color: hsl(var(--h) 70% 72%); background: hsl(var(--h) 5
 .kvl-r { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 2px 0; color: var(--fb-fg-muted); }
 .kvl-r b { font-weight: 500; color: var(--fb-fg); font-variant-numeric: tabular-nums; text-align: right; }
 
-/* ---------- the headline (guide §5.1): an accent pill, then facts, problems in ink ---------- */
+/* Account alerts in the header */
 .hd-headline { margin: 0; font-size: 12px; line-height: 20px; color: var(--fb-fg-muted); font-variant-numeric: tabular-nums; }
-.hl-spend b { color: var(--fb-fg); font-weight: 600; }
-.hl-skel { display: inline-block; vertical-align: middle; width: 180px; max-width: 80%; height: 18px; border-radius: 999px; }
 .ink-warning { color: var(--fb-warning-ink); }
 .ink-danger { color: var(--fb-danger-ink); }
 .ink-success { color: var(--fb-success-ink); }
@@ -921,7 +919,6 @@ const lowOf = () => (state.settings && state.settings.lowBalanceUsd) || 0;
 const budgetOf = () => (state.settings ? state.settings.monthlyBudgetUsd : state.report ? state.report.monthlyBudgetUsd : 0) || 0;
 const BANNER_COLORS = [['purple', 'Purple'], ['gold', 'Gold'], ['teal', 'Teal'], ['rose', 'Rose'], ['graphite', 'Graphite']];
 const BANNER_STYLES = [['quiet', 'Quiet'], ['coloured', 'Coloured']];
-// The headline sits quietly in the header (fishbone guide §5.1) unless the Banner setting is Coloured.
 const coloured = () => !!(state.settings && state.settings.bannerStyle === 'coloured');
 const bannerClass = () => {
   const s = state.settings || {};
@@ -1129,9 +1126,7 @@ const modelVal = (m) => (TOK() ? m.prompt + m.completion : m.cost);
 // "~12 days", read out as "about 12 days".
 const approxDays = (n) => `<span aria-hidden="true">~</span><span class="sr-only">about </span>${days(n)}`;
 
-// The headline (guide §5.1): the selected period's coding-harness spend, then only what needs the person
-// (an account or plan running out, offline or refused). Provider balances appear separately on Overview.
-function headline() {
+function accountFacts() {
   const { soonest, items } = balances();
   const many = connected().length > 1;
   const facts = [];
@@ -1150,12 +1145,10 @@ function headline() {
   else if (dss === 'waiting') facts.push({ html: 'Waiting for the first DeepSeek balance' });
   else if (state.ds && accounts().deepseek && state.ds.available === false) facts.push({ tone: 'danger', html: 'DeepSeek used up' });
   else if (dss === 'ok' && state.ds.error) facts.push({ tone: 'warning', html: 'DeepSeek offline' });
-  const all = everything();
-  const loading = !all && (!state.agents || (state.agents.scanning && !state.agents.agents.some((a) => a.hasData)));
-  return { all, facts, loading };
+  return facts;
 }
 
-const factsHtml = (facts, first) => facts.map((f, i) => `<span class="hl-f${f.tone ? ' ink-' + f.tone : ''}">${i || !first ? ' · ' : ''}${f.html}</span>`).join('');
+const factsHtml = (facts) => facts.map((f, i) => `<span class="hl-f${f.tone ? ' ink-' + f.tone : ''}">${i ? ' · ' : ''}${f.html}</span>`).join('');
 // How the cost is known, in the panel's words. mode is the AGENTS registry's mode.
 const provenance = (mode, short) => (mode === 'tokens-only' ? (short ? 'tokens only' : 'tokens only, no public price') : mode === 'reported' ? 'recorded' : 'estimate');
 // One spend string for every agent mode and the totals: `sp` carries what is known (cost null means no
@@ -1172,31 +1165,28 @@ const spendText = (sp, mode) => {
 const spendFmt = (all) => spendText({ cost: all.val, unpriced: all.plus ? 1 : 0 }, all.est ? 'priced' : 'reported');
 
 function headlineHtml() {
-  const h = headline();
-  if (h.loading) return '<p class="hd-headline"><span class="skel hl-skel" aria-hidden="true"></span><span class="sr-only">Loading spend</span></p>';
-  const spend = h.all ? `<span class="hl-spend">Harness spend <b>${esc(spendFmt(h.all))}</b> ${esc(PERIOD_PHRASE[state.period])}</span>` : '';
-  if (!spend && !h.facts.length) return '';
-  return `<p class="hd-headline">${spend}${factsHtml(h.facts, !spend)}</p>`;
+  const facts = accountFacts();
+  if (!facts.length) return '';
+  return `<p class="hd-headline">${factsHtml(facts)}</p>`;
 }
 
-// The coloured banner, an option in Settings: the same headline, with today's spend as the hero number.
 // preview: the copy shown in Settings, hidden from screen readers.
 function bannerHtml(preview) {
-  const h = headline();
+  const facts = accountFacts();
+  const all = everything();
+  const loading = !all && (!state.agents || (state.agents.scanning && !state.agents.agents.some((a) => a.hasData)));
   const attrs = preview ? ' bn-preview" aria-hidden="true"' : '" aria-label="Spend"';
   let inner;
-  if (!h.all) inner = h.loading ? '<div class="bn-label">Coding harness spend</div><span class="bn-skel" aria-hidden="true"></span><span class="sr-only">Loading spend</span>' : `<div class="bn-label">Coding harness spend</div><div class="bn-facts">${h.facts.length ? factsHtml(h.facts, true) : 'No harness spend yet'}</div>`;
+  if (!all) inner = loading ? '<div class="bn-label">Coding harness spend</div><span class="bn-skel" aria-hidden="true"></span><span class="sr-only">Loading spend</span>' : `<div class="bn-label">Coding harness spend</div><div class="bn-facts">${facts.length ? factsHtml(facts) : 'No harness spend yet'}</div>`;
   else {
-    const [whole, cents] = spendFmt(h.all).split('.');
+    const [whole, cents] = spendFmt(all).split('.');
     const label = `Harness spend ${PERIOD_PHRASE[state.period]}`;
     inner = `${preview ? '' : '<h2 class="sr-only">Spend</h2>'}<div class="bn-label">${esc(label)}</div>
-      <div class="hero-num">${esc(whole)}${cents ? `<span class="c">.${esc(cents)}</span>` : ''}</div><div class="bn-facts">${factsHtml(h.facts, true)}</div>`;
+      <div class="hero-num">${esc(whole)}${cents ? `<span class="c">.${esc(cents)}</span>` : ''}</div><div class="bn-facts">${factsHtml(facts)}</div>`;
   }
   return `<section class="banner ${bannerClass()}${attrs}><div class="bn-main">${inner}</div></section>`;
 }
 
-// fishbone guide §5.1: the logo and wordmark with the panel's controls, a context line naming the connected
-// accounts under them, then the headline (unless the coloured banner carries it). Every state of the panel opens with it.
 function headerHtml() {
   const st = state.status;
   const ready = !!(st && (st.configured || hasAgentSources()));
@@ -2285,7 +2275,7 @@ function settingsHtml() {
   const account = settingsGroup('conn', 'Accounts', "Connect either or both. Keys are verified once, then kept in Orca's encrypted secret store. The plugin only reads: it never changes anything on an account. Disconnecting erases that account's local cache; DeepSeek's balance history cannot be rebuilt from a new balance alone.", providerSettingsHtml('openrouter') + providerSettingsHtml('deepseek'));
   if (!s) return top + account + `<p class="${state.settingsErr ? 'err-t' : 'muted'}"${state.settingsErr ? ' role="alert"' : ''}>${state.settingsErr ? "Couldn't load settings: " + esc(said(state.settingsErr)) + ' Close and reopen the panel to try again.' : 'Loading settings…'}</p>`;
   const col = coloured();
-  const style = settingsRow('Banner', col ? 'The headline in a coloured banner' : 'The headline sits quietly under the title', `<select class="select" aria-label="Banner style" data-set="bannerStyle" data-fk="set:bannerStyle">${BANNER_STYLES.map(([v, l]) => `<option value="${v}"${(col ? 'coloured' : 'quiet') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`);
+  const style = settingsRow('Banner', col ? 'Show agent spend in a coloured banner' : 'Show only account alerts under the title', `<select class="select" aria-label="Banner style" data-set="bannerStyle" data-fk="set:bannerStyle">${BANNER_STYLES.map(([v, l]) => `<option value="${v}"${(col ? 'coloured' : 'quiet') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`);
   const look = settingsGroup('look', 'Appearance', '', `${style}${col ? `<div class="look">
       <div class="look-ctl">
         ${settingsRow('Colour', '', `<select class="select" aria-label="Banner colour" data-set="bannerColor" data-fk="set:bannerColor">${BANNER_COLORS.map(([v, l]) => `<option value="${v}"${s.bannerColor === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
