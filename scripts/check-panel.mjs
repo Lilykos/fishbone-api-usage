@@ -176,7 +176,7 @@ const views = [
   ['OpenCode with Go: recorded cost, Go meters with percent and reset, and its models', 'dark,opencode,tab=opencode', ['recorded', 'Today', 'This month', '% used', 'Monthly', 'reported by OpenCode Go', 'glm-5.2', 'never saved, logged or shown', 'went through provider keys'], { period: 'month' }],
   ['OpenCode without a Go subscription shows its cost and no limits section', 'dark,opencode-nogo,tab=opencode', ['recorded', 'This month']],
   ['OpenCode Go limits that could not be read say why and offer a retry', 'dark,opencode,opencode-limits-error,tab=opencode', ["didn't accept your sign-in", 'Try again']],
-  ['OMP: recorded cost, the part through OpenRouter and DeepSeek, and models', 'dark,omp,tab=omp', ['recorded', 'Today', 'deepseek/deepseek-v4.1-flash', 'went through provider keys', 'counts it here in full']],
+  ['OMP: recorded cost, the part through OpenRouter and DeepSeek, and models', 'dark,omp,tab=omp', ['recorded', 'Today', 'deepseek/deepseek-v4.1-flash', 'went through provider keys', 'The Agent usage total includes this amount']],
   ['A Codex limit nearly used', 'light,agents-low,tab=codex', ['93% used']],
   ['An agent with no usage yet', 'dark,codex,agents-none,tab=codex', ['No Codex usage found']],
   ['DeepSeek in yuan stays in its own currency on Overview', 'dark,deepseek,cny', ['$33.34', '¥12.50', 'Balances']],

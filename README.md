@@ -18,7 +18,7 @@
 
 Overview shows current provider balances and one spending row per coding agent. Open an agent tab to see its available plan limits and reset times. The harness total counts each agent in full; OpenRouter and DeepSeek account spend is available in their details and is not added to that total.
 
-<img src="images/screenshot-overview.png" alt="Overview: the Everything total by source, then one line for each source: OpenRouter, DeepSeek, Claude Code, Codex, OpenCode, OMP, Pi and Antigravity">
+<img src="images/screenshot-overview.png" alt="Narrow dark Overview with OpenRouter and DeepSeek balances above today’s usage and six agent rows.">
 
 ## Install
 
@@ -45,12 +45,9 @@ DeepSeek reports only its balance. Its spend is worked out from how the balance 
 
 OpenRouter's all-time figure is a lower bound: it uses the larger of retained activity and current key totals, because either can omit older usage.
 
-<table>
-  <tr>
-    <td width="50%"><img src="images/screenshot-openrouter.png" alt="The OpenRouter tab: balance and spend, a 30-day spend chart with one day selected, and that day's models"><br><sub><b>OpenRouter, day by day</b></sub></td>
-    <td width="50%"><img src="images/screenshot-deepseek.png" alt="The DeepSeek tab: balance, spend worked out from it and marked ≈, and spend per day for 14 days"><br><sub><b>DeepSeek, from its balance</b></sub></td>
-  </tr>
-</table>
+<img src="images/screenshot-openrouter.png" alt="OpenRouter account details reached from its Overview balance row, with the selected-period spend and account information.">
+
+<img src="images/screenshot-deepseek.png" alt="DeepSeek account details reached from its Overview balance row, with balance and estimated spend clearly marked.">
 
 ## Coding agents
 
@@ -60,7 +57,7 @@ Claude Code, Codex, OpenCode, OMP, Pi and Antigravity each get a tab (only if th
 - **Antigravity: tokens, not dollars.** Antigravity's CLI keeps each conversation in its own database (`~/.gemini/antigravity-cli/conversations`). The plugin reads those read-only and takes only each response's model, time and token counts, never message text. Its models have no public price, so Antigravity shows tokens per day and per model and adds nothing to the dollar total. It reports no plan limits.
 - **Your plan and your real limits.** Codex writes its 5-hour and weekly limits and plan into its session files, so those are exact. For Claude the plugin asks Anthropic, the way Orca's own usage bar does, using the sign-in Claude Code already keeps on your machine (the macOS Keychain item `Claude Code-credentials`, which macOS may ask you to allow, or `~/.claude/.credentials.json`) for one read-only request to `api.anthropic.com/api/oauth/usage`. That sign-in also names your plan. It is used for that request and dropped: never saved, logged, shown or sent anywhere else, and never renewed here. If Anthropic can't be asked, the panel says why and shows a 5-hour window worked out from your messages (≈).
 - **OpenCode Go.** With a Go subscription, the OpenCode tab shows your 5-hour, weekly and monthly limits with percent used and reset times, from OpenCode's documented usage endpoint (`opencode.ai/inference/go/v1/usage`). Nothing to paste: it uses the sign-in OpenCode already keeps on this machine (in its database, or `auth.json`) for that one request, the way Orca's own usage bar does for Claude. The sign-in is never saved, logged, shown or renewed.
-- **Spend by agent.** The Everything total counts each harness in full. It excludes account spend, which can overlap with what agents record through OpenRouter and DeepSeek.
+- **Spend by agent.** The Agent usage total counts each harness in full. It excludes account spend, which can overlap with what agents record through OpenRouter and DeepSeek.
 - **Balances.** Select an OpenRouter or DeepSeek balance on Overview to open its account details. Select Overview to return. Alerts and budgets stay about your accounts.
 
 The plugin reads usage fields, never message text. Its local agent cache also keeps file bookmarks (hashed paths and read cursors), 32-bit deduplication hashes for about 72 hours, Claude minute-level totals for up to 26 hours, Codex limit data, and OpenCode recovery records. New cache files are owner-readable and owner-writable on POSIX; existing user-selected directory permissions are left as they are. Turning an agent off removes its totals and bookmarks from the shared agent cache; shared recent deduplication hashes can remain until they expire, and an agent generation counter can remain. Turning it back on rereads available source files, but totals from source sessions that have since disappeared cannot be rebuilt.
@@ -71,11 +68,11 @@ OpenCode's folded identity records let it recognize duplicate copies and replace
 
 The first read of a long history takes about a minute; after that only new lines are read.
 
-<img src="images/screenshot-claude.png" alt="The Claude Code tab: plan, real 5-hour and weekly limits, estimated cost, spend per day and models">
+<img src="images/screenshot-claude.png" alt="Claude Code details in light theme with percentages used and reset windows.">
 
-<img src="images/screenshot-opencode.png" alt="The OpenCode tab: Go 5-hour, weekly and monthly limits, recorded cost and spend per day">
+<img src="images/screenshot-opencode.png" alt="OpenCode usage details in light theme, with its recorded cost, model breakdown and Go limits.">
 
-<img src="images/screenshot-codex.png" alt="The Codex tab: plan, the 5-hour and weekly limits it reports, estimated cost and spend per day">
+<img src="images/screenshot-codex.png" alt="Codex usage details in dark theme with estimated cost and reported plan limits.">
 
 ## Features
 
@@ -85,7 +82,7 @@ The first read of a long history takes about a minute; after that only new lines
 - DeepSeek: spend per day, the balance trend, and whether it can make calls.
 - Alerts for low balances and budgets.
 - Claude Code, Codex, OpenCode, OMP and Pi: per-harness cost and usage, with available plan limits and resets. Antigravity: tokens per day and per model.
-- One "Everything" total across coding harnesses, excluding account spend that may overlap.
+- One "Agent usage" total across coding harnesses, excluding account spend that may overlap.
 
 ## Privacy
 

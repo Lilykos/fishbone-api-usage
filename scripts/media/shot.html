@@ -3,18 +3,21 @@
 <link rel="stylesheet" href="poster.css">
 <style>
   html, body, .stage { width: 1600px; height: 1000px; }
-  .title { left: 96px; top: 120px; width: 700px; font-size: 80px; }
-  .caption { left: 100px; top: 360px; width: 640px; font-size: 30px; }
-  .frame { left: 880px; top: 90px; width: 600px; height: 820px; }
-  .sea { height: 150px; }
-  .sig { left: 96px; bottom: 36px; --logo: 52px; }
+  .copy { position: absolute; left: 96px; width: 820px; top: 46%; transform: translateY(-50%); }
+  .copy img { display: block; height: 84px; margin-bottom: 52px; }
+  .copy .title { position: static; font-size: 76px; line-height: 1.1; }
+  .copy .caption { position: static; margin-top: 24px; width: 760px; font-size: 36px; text-wrap: balance; }
+  .frame { right: 96px; top: 64px; width: 456px; height: 912px; }
+  .sea { height: 100px; }
 </style></head>
 <body><div class="stage">
-  <h1 class="title" id="t"></h1>
-  <p class="caption" id="c"></p>
+  <div class="copy">
+    <img src="../../branding/fishbone/wordmark-full.svg" alt="fishbone API Usage">
+    <h1 class="title" id="t"></h1>
+    <p class="caption" id="c"></p>
+  </div>
   <div class="frame" id="frame"><iframe title="panel"></iframe></div>
   <div class="sea" id="sea"></div>
-  <div class="sig"><img src="../../branding/fishbone/wordmark-full-dark.svg" alt="fishbone API Usage"></div>
 </div>
 <script src="wave.js"></script>
 <script>
@@ -23,5 +26,5 @@
   document.getElementById('t').textContent = q.get('t') || '';
   document.getElementById('c').textContent = q.get('c') || '';
   sea(document.getElementById('sea'), 1600, 150);
-  panel(document.getElementById('frame'), q.get('h') || 'dark', +(q.get('w') || 400));
+  panel(document.getElementById('frame'), q.get('h') || 'dark', +(q.get('w') || 380));
 </script></body></html>
