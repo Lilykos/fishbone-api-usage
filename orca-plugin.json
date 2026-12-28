@@ -2,15 +2,15 @@
   "manifestVersion": 2,
   "id": "fishbone-api-usage",
   "name": "fishbone API Usage",
-  "version": "1.3.1",
-  "description": "OpenRouter and DeepSeek balances, plus Claude Code, Codex, OpenCode, OMP, Pi and Antigravity usage and plan limits in Orca's sidebar. The usage period does not change balances. Estimates and recorded costs are identified. Keys stay in Orca's encrypted secret store.",
+  "version": "1.3.2",
+  "description": "Track OpenRouter and DeepSeek balances, agent costs and plan limits in Orca’s sidebar. Supports Claude Code, Codex, OpenCode, OMP, Pi and Antigravity. Watch the 26-second tour at https://lilykos.github.io/fishbone-api-usage/",
   "author": {
     "name": "Lilykos",
     "url": "https://github.com/Lilykos"
   },
   "license": "MIT",
   "repository": "https://github.com/Lilykos/fishbone-api-usage",
-  "homepage": "https://github.com/Lilykos/fishbone-api-usage",
+  "homepage": "https://lilykos.github.io/fishbone-api-usage/",
   "icon": "branding/fishbone/icon.png",
   "cover": {
     "path": "images/cover.png",

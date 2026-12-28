@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.2
+
+- Added the [plugin website and video tour](https://lilykos.github.io/fishbone-api-usage/) to the marketplace description and manifest homepage. Plugin behavior and permissions are unchanged.
+
 ## 1.3.1
 
 - Restored agent tabs alongside Overview. Select a balance on Overview for account details, or open an agent tab for plan limits and reset times. Old Balance links open Overview.
