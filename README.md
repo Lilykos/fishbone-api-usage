@@ -14,6 +14,8 @@
 [![Orca](https://img.shields.io/badge/Orca-1.4.274%2B-5b4fd6)](https://orca.dev)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5b4fd6)](LICENSE)
 
+[**Watch the 26-second tour**](https://lilykos.github.io/fishbone-api-usage/#tour) · [Download the MP4](https://raw.githubusercontent.com/Lilykos/fishbone-api-usage/main/media/fishbone-api-usage.mp4)
+
 </div>
 
 Overview shows current provider balances and one spending row per coding agent. Open an agent tab to see its available plan limits and reset times. The harness total counts each agent in full; OpenRouter and DeepSeek account spend is available in their details and is not added to that total.

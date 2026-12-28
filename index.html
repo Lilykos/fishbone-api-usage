@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fishbone API Usage for Orca</title>
+<meta name="description" content="Track coding agent costs, OpenRouter and DeepSeek balances, and plan limits in your Orca sidebar. Watch the 26-second demo.">
+<meta property="og:image" content="https://lilykos.github.io/fishbone-api-usage/site/tour.jpg">
+<meta name="theme-color" content="#101018">
+<link rel="icon" href="branding/fishbone/icon.png">
+<link rel="stylesheet" href="site/style.css">
+</head>
+<body>
+<header class="wrap">
+  <a class="brand" href="./"><img src="branding/fishbone/icon.png" width="38" height="38" alt="">Fishbone API Usage</a>
+  <nav><a href="#features">Features</a><a href="#install">Install</a><a href="https://github.com/Lilykos/fishbone-api-usage">GitHub ↗</a></nav>
+</header>
+<main>
+<section class="hero wrap">
+  <div>
+    <div class="label">Plugin for Orca</div>
+    <h1>Your AI spend,<br><em>at a glance.</em></h1>
+    <p>See what your coding agents cost, how much credit you have left, and when your limits reset. All in your Orca sidebar.</p>
+    <a class="cta" href="#install">Install in Orca <span>↓</span></a>
+  </div>
+  <figure id="tour">
+    <video controls playsinline preload="none" poster="site/tour.jpg" width="1920" height="1080" aria-label="Fishbone API Usage tour with on-screen text, demo data and sound effects" src="media/fishbone-api-usage.mp4"></video>
+    <button id="play" hidden><span>▶</span> Watch tour <small>0:26</small></button>
+  </figure>
+</section>
+<svg id="wave" viewBox="0 0 1440 240" preserveAspectRatio="none" aria-hidden="true"></svg>
+<section id="features" class="wrap">
+  <div>
+    <div class="label">Inside the sidebar</div>
+    <h2>Follow the numbers.</h2>
+    <div id="views">
+      <button aria-pressed="true" data-view="overview"><strong>Balances and agent usage</strong><span>Check OpenRouter and DeepSeek balances. Switch from today to 30 days to compare agent costs while balances stay current.</span></button>
+      <button aria-pressed="false" data-view="claude"><strong>Plan limits and resets</strong><span>Check reported limits for Claude Code, Codex, and OpenCode Go. See when each window resets.</span></button>
+      <button aria-pressed="false" data-view="openrouter"><strong>Spending by model</strong><span>Explore OpenRouter’s daily spending chart and see which models account for the most spend.</span></button>
+    </div>
+  </div>
+  <div class="preview"><img id="example" src="site/overview.png" width="760" height="1536" alt="Balances and agent usage with demo data"></div>
+</section>
+<section id="install" class="wrap">
+  <div class="label">Get started</div>
+  <h2>Bring Fishbone to Orca.</h2>
+  <p>Run this command in your terminal and approve the plugin in Orca.</p>
+  <div class="command"><code>orca plugin install Lilykos/fishbone-api-usage</code><button hidden id="copy" aria-live="polite">Copy</button></div>
+  <p class="note">Requires <a href="https://orca.dev">Orca</a> 1.4.274 or later. Local agent usage works without provider keys.</p>
+</section>
+</main>
+<footer class="wrap"><span>Fishbone API Usage</span><a href="https://github.com/Lilykos/fishbone-api-usage#readme">Documentation ↗</a><a href="media/fishbone-api-usage.mp4" download>Download video ↓</a></footer>
+<script>
+const find = selector => document.querySelector(selector)
+const video = find('video'), play = find('#play')
+video.controls = false
+play.hidden = false
+play.onclick = () => {
+  play.hidden = true
+  video.controls = true
+  video.play().catch(() => { video.controls = true })
+}
+video.onended = () => {
+  video.controls = false
+  video.load()
+  play.hidden = false
+  play.focus({preventScroll:true})
+}
+for (const button of document.querySelectorAll('#views button')) {
+  button.onclick = () => {
+    find('[aria-pressed=true]').setAttribute('aria-pressed','false')
+    button.setAttribute('aria-pressed','true')
+    find('#example').src = 'site/' + button.dataset.view + '.png'
+    find('#example').alt = button.firstElementChild.textContent + ' with demo data'
+  }
+}
+const copy = find('#copy'), code = find('code')
+copy.hidden = false
+let timer
+copy.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(code.textContent)
+    copy.textContent = 'Copied!'
+  } catch {
+    window.getSelection().selectAllChildren(code)
+    copy.textContent = 'Selected'
+  }
+  clearTimeout(timer)
+  timer = setTimeout(() => copy.textContent = 'Copy', 2200)
+}
+for(let i=0;i<33;i++) {
+  const line = document.createElementNS('http://www.w3.org/2000/svg','path')
+  line.setAttribute('d', 'M0 '+(78+i*4)+' C420 '+(370-i*8)+' 950 '+(-180+i*10)+' 1440 '+(110+i*2))
+  find('#wave').append(line)
+}
+</script>
+</body>
+</html>

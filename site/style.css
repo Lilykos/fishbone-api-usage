@@ -1,0 +1,67 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--lilac:#b8afff;--rule:#ffffff21;--soft:#bbbaca}
+body{margin:0;background:radial-gradient(ellipse 58% 650px at 80% 390px,#35276b99,transparent 80%),#101018;color:#faf9ff;font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.wrap{width:min(1200px,89%);margin:auto}
+header,nav,footer,.brand,.cta,.command{display:flex;align-items:center}
+header,footer{height:96px;justify-content:space-between}
+header{border-bottom:1px solid var(--rule)}
+a{color:inherit;text-decoration:none}
+.brand{gap:12px;font-size:20px;letter-spacing:-.035em;font-weight:650}
+nav,footer{gap:30px;font-size:15px;color:var(--soft)}
+a:hover{color:var(--lilac)}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
+:focus-visible{outline:3px solid #a69aff;outline-offset:5px}
+.hero,#features{display:grid;align-items:center;grid-template-columns:42fr 58fr;gap:5%}
+.hero{padding:clamp(76px,8vw,120px) 0 26px}
+.label{text-transform:uppercase;letter-spacing:.16em;font-size:12px;font-weight:700;color:var(--lilac)}
+h1,h2{line-height:1.035;font-weight:600;letter-spacing:-.045em;margin:20px 0}
+h1{font-size:clamp(45px,5.25vw,74px)}
+em{font-family:Georgia,serif;font-weight:400;color:var(--lilac);letter-spacing:-.04em}
+p{font-size:19px;color:var(--soft);max-width:425px;margin:24px 0 32px}
+.cta{width:fit-content;gap:24px;border-radius:12px;background:#bcb3ff;color:#171335;font-weight:650;padding:12px 22px}
+.cta:hover{background:#d6cfff;color:#100d20}
+.cta span{font-size:20px}
+figure{margin:0;position:relative;box-shadow:0 30px 72px #06031585,0 0 0 1px #b2a4ff54;border-radius:20px;overflow:hidden;background:#10101b}
+video{width:100%;height:auto;display:block}
+#play{position:absolute;inset:0;width:100%;text-align:left;padding:0 0 0 6.5%;font-weight:600;font-size:clamp(14px,1.25vw,18px);background:linear-gradient(transparent 64%,#090815ad);padding-top:36%}
+#play span{display:inline-grid;place-items:center;width:2.5em;height:2.5em;border-radius:50%;color:#231b51;background:white;margin-right:7px;transition:transform .2s}
+#play:hover span{transform:scale(1.08)}
+small{color:#d2cdee;font-weight:400;margin-left:6px}
+#wave{display:block;width:100%;height:clamp(100px,14vw,235px);fill:none;stroke:#9685ff;stroke-opacity:.38;stroke-width:.9}
+#features{grid-template-columns:1fr 1fr;gap:9%;padding:55px 5% 116px}
+h2{font-size:clamp(38px,4vw,55px);margin-bottom:34px}
+#views button{display:block;text-align:left;width:100%;border-left:2px solid var(--rule);padding:17px 0 17px 25px;color:var(--soft)}
+#views button[aria-pressed=true]{border-color:var(--lilac);background:linear-gradient(90deg,#8972ff17,transparent)}
+#views strong{display:block;font-size:21px;letter-spacing:-.035em;margin-bottom:5px;color:#fff}
+#views button:hover strong,#views button[aria-pressed=true] strong{color:var(--lilac)}
+.preview{display:grid;place-items:center;background:radial-gradient(ellipse,#5548bb96,transparent 70%)}
+.preview img{display:block;width:min(100%,340px);height:auto;border-radius:18px;box-shadow:0 0 0 1px #ffffff29,0 20px 60px #0006}
+#install{text-align:center;padding:96px 0;border-block:1px solid var(--rule)}
+#install p{max-width:none;margin:20px auto}
+.command{max-width:610px;text-align:left;background:#1c1b2c;border:1px solid #48435e;padding:12px 14px 12px 24px;border-radius:16px;margin:30px auto;gap:16px;justify-content:space-between}
+code{overflow-wrap:anywhere;user-select:all}
+#copy{background:var(--lilac);color:#151126;padding:8px 15px;border-radius:9px;font-weight:600}
+#install .note{font-size:15px}
+.note a{text-decoration:underline}
+footer span{margin-right:auto}
+@media(max-width:900px){
+.hero,#features{grid-template-columns:1fr;gap:40px;max-width:660px}
+.hero{text-align:center;padding-top:52px}
+h1{font-size:clamp(43px,9vw,70px)}
+.hero p,.cta{margin-inline:auto}
+#features{padding:45px 0 80px}
+#install{padding:70px 0}
+}
+@media(max-width:620px){
+header{height:72px}
+.brand{font-size:16px;gap:7px}
+.brand img{width:30px;height:30px}
+nav a:not(:last-child){display:none}
+p{font-size:17px}
+footer{flex-wrap:wrap;gap:10px 18px;font-size:13px;padding:24px 0;height:auto}
+footer span{width:100%}
+.command{padding:12px;font-size:14px;gap:8px}
+#play{font-size:12px;padding-top:37%}
+#play span{width:2em;height:2em}
+figure{border-radius:12px}
+}
